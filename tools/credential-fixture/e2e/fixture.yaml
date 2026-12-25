@@ -1,0 +1,74 @@
+# The fixture answers as the account service and, through cluster DNS, as Gmail and Google's token URL.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: credential-fixture, namespace: fixture }
+spec:
+  selector: { matchLabels: { app: credential-fixture } }
+  template:
+    metadata: { labels: { app: credential-fixture } }
+    spec:
+      containers:
+        - name: fixture
+          image: python:3.13-slim
+          imagePullPolicy: IfNotPresent
+          command: [python, -I, /fixture/fixture.py, --bindings, /fixture/bindings.json, --host, 0.0.0.0, --port, "8600"]
+          args: [--tls-port, "8443", --cert, /tls/tls.crt, --key, /tls/tls.key, --messages, "400", --page-size, "50", --delay, "0.5"]
+          readinessProbe: { httpGet: { path: /health, port: 8600 } }
+          volumeMounts:
+            - { name: code, mountPath: /fixture }
+            - { name: tls, mountPath: /tls }
+      volumes:
+        - { name: code, configMap: { name: credential-fixture } }
+        - { name: tls, secret: { secretName: credential-fixture-tls } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: credential-fixture, namespace: fixture }
+spec:
+  selector: { app: credential-fixture }
+  ports:
+    - { name: https, port: 443, targetPort: 8443 }
+    - { name: http, port: 8600 }
+---
+# One database is both the Postgres source and the destination of every sync.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: example-db, namespace: fixture }
+data:
+  init.sql: |
+    CREATE USER fixture_reader PASSWORD 'fixture-postgres-password';
+    CREATE USER writer PASSWORD 'writer-password';
+    CREATE SCHEMA shop;
+    CREATE TABLE shop.orders AS SELECT id, 'order ' || id AS name FROM generate_series(1, 1000) id;
+    ALTER TABLE shop.orders ADD PRIMARY KEY (id);
+    GRANT USAGE ON SCHEMA shop TO fixture_reader;
+    GRANT SELECT ON ALL TABLES IN SCHEMA shop TO fixture_reader;
+    GRANT ALL ON DATABASE example TO writer;
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: example-db, namespace: fixture }
+spec:
+  selector: { matchLabels: { app: example-db } }
+  template:
+    metadata: { labels: { app: example-db } }
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:13-alpine
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: POSTGRES_DB, value: example }
+            - { name: POSTGRES_PASSWORD, value: postgres }
+          readinessProbe: { exec: { command: [pg_isready, -h, 127.0.0.1] } }
+          volumeMounts:
+            - { name: init, mountPath: /docker-entrypoint-initdb.d }
+      volumes:
+        - { name: init, configMap: { name: example-db } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: example-db, namespace: fixture }
+spec:
+  selector: { app: example-db }
+  ports: [{ port: 5432 }]

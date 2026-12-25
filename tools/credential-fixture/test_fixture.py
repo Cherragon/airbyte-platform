@@ -78,6 +78,17 @@ class FixtureTest(unittest.TestCase):
         self.assertNotEqual(first["access_token"], second["access_token"])
         self.assertEqual(self.call("GET", profile, headers={"Authorization": f"Bearer {second['access_token']}"})[0], 200)
 
+    def test_mail_can_be_listed_by_date(self):
+        headers = {"Authorization": f"Bearer {self.token(self.open(GMAIL))[1]['access_token']}"}
+
+        def listed(query):
+            _, body, _ = self.call("GET", f"/gmail/v1/users/me/messages?{urlencode({'q': query})}", headers=headers)
+            return [message["id"] for message in body["messages"]]
+
+        self.assertEqual(listed("after:1735689602 before:1735689605"), ["m00002", "m00003", "m00004"])
+        self.assertEqual(listed("after:1000000000 before:1735689600"), [])
+        self.assertEqual(listed("after:1735689600")[0], "m00000")
+
     def test_endpoints_do_not_cross_kinds(self):
         self.assertEqual(self.resolve(self.open(GMAIL))[0], 403)
         self.assertEqual(self.token(self.open(POSTGRES))[0], 403)

@@ -1,0 +1,30 @@
+# Airbyte for the end-to-end proof: every service built from this checkout, connected to the fixture.
+global:
+  image:
+    tag: credentials-e2e
+  auth:
+    enabled: true
+    security:
+      cookieSecureSetting: false
+  jobs:
+    resources:
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { memory: 1Gi }
+  env_vars:
+    CREDENTIAL_AUTHORITY_ENABLED: "true"
+    CREDENTIAL_AUTHORITY_CONTROL_URL: https://credential-fixture.fixture.svc.cluster.local/control/v1
+    CREDENTIAL_AUTHORITY_CONTROL_TOKEN: fixture-control
+    CREDENTIAL_AUTHORITY_DATA_URL: https://credential-fixture.fixture.svc.cluster.local
+    CREDENTIAL_AUTHORITY_CA_FILE: /etc/credential-authority/ca.pem
+server: &trust
+  extraVolumes:
+    - name: credential-authority-ca
+      configMap: { name: credential-authority-ca }
+  extraVolumeMounts:
+    - name: credential-authority-ca
+      mountPath: /etc/credential-authority
+      readOnly: true
+workloadApiServer: *trust
+cron: *trust
+manifestServer:
+  enabled: false

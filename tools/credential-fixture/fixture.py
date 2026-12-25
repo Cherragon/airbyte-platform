@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
+FIRST_MESSAGE = 1735689600  # 2025-01-01, in seconds
 MAX_BODY = 4096
 SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 TOKEN_FIELDS = {"tenant_id", "workspace_id", "grant_type", "client_id", "client_secret"}
@@ -244,16 +245,20 @@ class FakeGmail:
             "labelIds": ["INBOX"],
             "snippet": f"message {index}",
             "historyId": str(index),
-            "internalDate": str(1735689600000 + index * 1000),
+            "internalDate": str((FIRST_MESSAGE + index) * 1000),
             "payload": {"partId": "", "mimeType": "text/plain", "body": {"size": 10, "data": text}},
             "sizeEstimate": 100,
         }
 
     def listing(self, kind, prefix, query, size):
-        start = int(query.get("pageToken", ["0"])[0])
+        # Message times are one second apart, so a date filter selects a range of indexes.
+        limits = dict(term.split(":") for term in query.get("q", [""])[0].split())
+        first = max(0, int(limits.get("after", FIRST_MESSAGE)) - FIRST_MESSAGE)
+        size = max(first, min(size, int(limits.get("before", FIRST_MESSAGE + size)) - FIRST_MESSAGE))
+        start = int(query.get("pageToken", [first])[0])
         end = min(start + self.page_size, size)
         items = [{"id": f"{prefix}{i:05d}", "threadId": f"t{i:05d}"} for i in range(start, end)]
-        result = {kind: items, "resultSizeEstimate": size}
+        result = {kind: items, "resultSizeEstimate": size - first}
         if end < size:
             result["nextPageToken"] = str(end)
         return result
