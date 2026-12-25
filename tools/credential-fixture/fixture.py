@@ -25,6 +25,7 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
+PROVIDER_TOKEN_PATHS = {"/token", "/o/oauth2/token"}  # at oauth2.googleapis.com and accounts.google.com
 FIRST_MESSAGE = 1735689600  # 2025-01-01, in seconds
 MAX_BODY = 4096
 SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
@@ -382,8 +383,8 @@ def handler(authority, gmail, control_token):
                     return self.control(authority.open)
                 if path == "/control/v1/attempts/settle":
                     return self.control(authority.settle)
-                if path == "/token":
-                    # Stands in for the provider's own token URL. A managed connector must never call it.
+                if path in PROVIDER_TOKEN_PATHS:
+                    # Stands in for the provider's own token URLs. A managed connector must never call them.
                     self.body()
                     raise Refused(400, "invalid_grant")
                 if path == "/test/faults":

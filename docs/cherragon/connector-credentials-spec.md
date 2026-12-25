@@ -445,6 +445,9 @@ R5 must move existing sources first. Removing the forks before that would break 
 To confirm during implementation:
 
 - Each connector works on CDK 7.53.0. That version is still subject to the joint ABF-00 review.
+- Tokens given to Amazon Seller Partner must stay valid for more than a minute, because it can wait that long between choosing a token and using it. Reported by the CDK work, not yet checked through Airbyte.
+- PayPal logs in with the user's own client ID and secret, so its profile should use stored secrets, not renewable tokens.
+- In Airbyte's cloud deployment mode, the CDK blocks private addresses, which would include a private account service. Self-managed mode is not affected.
 - The Elastic License 2.0 terms fit how Cherragon will offer this distribution. This needs a legal answer, not an engineering one.
 
 ## Appendix: code this design relies on

@@ -15,6 +15,7 @@ import time
 import urllib.error
 import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 WORK = Path(sys.argv[1]).resolve()
 SCENARIOS = sys.argv[2:] or ["postgres", "gmail", "outage", "disconnected", "revoked", "secrets"]
@@ -24,6 +25,7 @@ POSTGRES_ACCOUNT, GMAIL_ACCOUNT = "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01", "0b9f5
 SOURCE_POSTGRES, SOURCE_GMAIL = "decd338e-5647-4c0b-adf4-da0e75f5a750", "f7833dac-fc18-4feb-a2a9-94b22001edc6"
 DESTINATION_POSTGRES = "25c5221d-dce2-4163-ade9-739ef790f503"
 MASK = "**********"
+PROVIDER_TOKEN_URLS = ["https://oauth2.googleapis.com/token", "https://accounts.google.com/o/oauth2/token"]
 DB = "example-db.fixture.svc.cluster.local"
 
 
@@ -218,7 +220,27 @@ def gmail_count(schema):
     return sql(f"SELECT count(*), count(DISTINCT id) FROM {schema}.messages_details")
 
 
+def provider_token_calls(events):
+    return [event for url in PROVIDER_TOKEN_URLS for event in calls(events, urlsplit(url).path)]
+
+
+def provider_token_calls_are_noticed():
+    """Calls the provider's token URLs on purpose, so that seeing no calls later means something."""
+    before = len(journal())
+    code = (
+        "import ssl, sys, urllib.request as u\n"
+        "ca = ssl.create_default_context(cadata=sys.stdin.read())\n"
+        "for url in sys.argv[1:]:\n"
+        "    try: u.urlopen(u.Request(url, b'x=y'), context=ca, timeout=10)\n"
+        "    except u.HTTPError: pass\n"
+    )
+    ca = (WORK / "ca.pem").read_text()
+    kubectl("-n", "fixture", "exec", "-i", "deploy/credential-fixture", "--", "python", "-c", code, *PROVIDER_TOKEN_URLS, text=ca)
+    check(len(provider_token_calls(journal()[before:])) == len(PROVIDER_TOKEN_URLS), "calls to the provider's own token URLs are noticed")
+
+
 def gmail(airbyte):
+    provider_token_calls_are_noticed()
     source_id = gmail_source(airbyte, "gmail")
     saved = saved_config(source_id)
     connection = airbyte.connection("gmail_out", source_id, ["messages_details"])
@@ -227,7 +249,7 @@ def gmail(airbyte):
     events = journal()[before:]
     tokens = [e for e in calls(events, "/v1/credentials/token") if e["status"] == 200]
     check(len(tokens) >= 4, "the connector renews its token at least three times in one sync", len(tokens))
-    check(not calls(events, "/token"), "the provider's own token URL is never called")
+    check(not provider_token_calls(events), "the provider's own token URLs are never called")
     check(gmail_count("gmail_out") == "400|400", "all 400 messages arrive once", gmail_count("gmail_out"))
     check(saved_config(source_id) == saved, "the saved source is unchanged by the sync")
     all_attempts_end()
