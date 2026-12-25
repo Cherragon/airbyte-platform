@@ -1,0 +1,1856 @@
+{
+  "schemaVersion": 1,
+  "task": "ABF-00-P",
+  "plan": {
+    "id": "ABF-PLAN-01",
+    "revision": "0.6",
+    "section": "2.1"
+  },
+  "recordedOn": "2026-12-25",
+  "status": "proposed; requires independent review of the joint ABF-00 baseline",
+  "repository": {
+    "fork": "Cherragon/airbyte-platform",
+    "upstream": "airbytehq/airbyte-platform",
+    "branch": "feat/abf-standalone-foundation",
+    "baseSha": "63d665f6442d2b821fe3ed2a33b209c1b4132da3",
+    "upstreamMainShaWhenChecked": "63d665f6442d2b821fe3ed2a33b209c1b4132da3",
+    "latestPublicTag": {
+      "name": "v2.0.0",
+      "commit": "c46502e96e66083687b15861e05fe8777a9afb59",
+      "isAncestorOfBase": true
+    }
+  },
+  "upstreamRelease": {
+    "version": "2.6.1",
+    "released": "2026-12-14",
+    "notes": "https://github.com/airbytehq/airbyte/blob/master/docs/release_notes/self-managed/v-2.6.md",
+    "publicSourceCommit": null,
+    "provenance": "unavailable",
+    "chart": {
+      "repository": "https://airbytehq.github.io/charts",
+      "sourceRepository": "airbytehq/charts",
+      "sourceCommit": "3adb52e62e3531c4ab4430758f09e0f9042fb664",
+      "packages": [
+        {
+          "name": "airbyte",
+          "version": "2.6.1",
+          "appVersion": "2.6.1",
+          "sha256": "45a916f8fc53a99557157fa420e0c47b689af24ae20072e8443ad24936b5096a"
+        },
+        {
+          "name": "airbyte-data-plane",
+          "version": "2.6.1",
+          "appVersion": "2.6.1",
+          "sha256": "28072e0c635049ff1c0e07d9238f6ce052b29a82fb95e14ba8b23858c3dcc0cc"
+        }
+      ]
+    }
+  },
+  "proposedSource": {
+    "commit": "63d665f6442d2b821fe3ed2a33b209c1b4132da3",
+    "relation": "closest public revision found; between 2.5.0 and 2.6.0; NOT 2.6.1",
+    "mustNotBeLabelled": [
+      "2.6.0",
+      "2.6.1"
+    ],
+    "incidentWindow": true,
+    "preWindowFallback": "1602d556e574b9bd60732a2828432d0a3343abd4",
+    "commitsToReview": "1602d556e574b9bd60732a2828432d0a3343abd4..63d665f6442d2b821fe3ed2a33b209c1b4132da3"
+  },
+  "toolchain": {
+    "gradle": "9.4.1",
+    "jdk": "21",
+    "node": "22.23.4",
+    "pnpm": "8.6.12",
+    "python": "3.10.14",
+    "docker": "with buildx",
+    "gradleHeap": "-Xmx8g"
+  },
+  "gradlePlugins": {
+    "declaredVersions": null,
+    "proposed": {
+      "io.airbyte.gradle.*": "0.79.0",
+      "com.dorongold.task-tree": "2.1.1",
+      "com.github.eirnym.js2p": "1.0",
+      "org.openapi.generator": "7.10.0",
+      "org.jetbrains.kotlin.plugin.allopen": "2.2.21"
+    },
+    "otherSourceFixes": [
+      {
+        "file": "airbyte-api/server-api/build.gradle.kts",
+        "line": 95,
+        "reason": "SnakeYAML 2.x has no no-argument Constructor or Representer",
+        "replacement": "Constructor(org.yaml.snakeyaml.LoaderOptions()), Representer(DumperOptions())"
+      }
+    ],
+    "dockerRequiredToCompile": "airbyte-db/jooq code generation uses Testcontainers",
+    "airbytePluginJarSha256": {
+      "0.77.0": "81e0e77d374d33b130a5d41cdcea3b094721f153e3efc14b59e373b8f23d6b19",
+      "0.79.0": "0161d5fac870576b774fe307b3364274d3e935bbac3c866b5c5e290a75b09e29",
+      "0.80.0": "dc2cf416917a085a7355b620f1bfeca8d88b3b2109c42cf2765305a302ef13fa"
+    }
+  },
+  "components": [
+    {
+      "image": "airbyte/async-profiler",
+      "gradleModule": ":oss:airbyte-async-profiler",
+      "dir": "airbyte-async-profiler",
+      "buildTask": ":oss:airbyte-async-profiler:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage"
+      ],
+      "upstream261": {
+        "ref": "airbyte/async-profiler:2.6.1",
+        "digest": "sha256:a849d98480293f6945ae587e4c6fb2e9b2f79c0741130823bcd8ca13d7ad51d9",
+        "platforms": {
+          "linux/amd64": "sha256:816f5002fc789fa68c99f66abfaf3b0bfebc436d5e711ee62c96e6c5ea19ed41",
+          "linux/arm64": "sha256:37d51e810b71bac73e5defe359b380589433aa3241b3718f818828d02cf857fd"
+        },
+        "created": "2026-12-14T20:41:40.26398778Z"
+      }
+    },
+    {
+      "image": "airbyte/bootloader",
+      "gradleModule": ":oss:airbyte-bootloader",
+      "dir": "airbyte-bootloader",
+      "buildTask": ":oss:airbyte-bootloader:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ],
+      "upstream261": {
+        "ref": "airbyte/bootloader:2.6.1",
+        "digest": "sha256:87d4951dbcf6376121dcf719ff6f666baf1ce27fd62d49eefb7eec1e10c1cc64",
+        "platforms": {
+          "linux/amd64": "sha256:93ad5b979e9e1a363d45aaea0d006e6a03d03b9e45e2f8c4ee4285278ced3ea6",
+          "linux/arm64": "sha256:92fc0eaa2b09d9d8eb82b7db5791bd97c9a837e7cc06038e59d8e5293bb67953"
+        },
+        "created": "2026-12-14T20:41:40.781840672Z"
+      }
+    },
+    {
+      "image": "airbyte/connector-rollout-client",
+      "gradleModule": ":oss:airbyte-connector-rollout-client",
+      "dir": "airbyte-connector-rollout-client",
+      "buildTask": ":oss:airbyte-connector-rollout-client:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-connector-rollout-shared"
+      ],
+      "upstream261": {
+        "ref": "airbyte/connector-rollout-client:2.6.1",
+        "digest": "sha256:4ddb84f38efb19a854768868dbaab0edb282905245e94f08cdeaea1c7e79fb50",
+        "platforms": {
+          "linux/amd64": "sha256:2f540429d431450f391b3c3b1652d8e1118acd3b478da6afd4a76a2dfc5d78ee",
+          "linux/arm64": "sha256:2d4a13d3aaa16207928a8c1c38be985cab071c330c7317b07a3b372ebd2e2194"
+        },
+        "created": "2026-12-14T20:43:12.012155563Z"
+      }
+    },
+    {
+      "image": "airbyte/connector-rollout-worker",
+      "gradleModule": ":oss:airbyte-connector-rollout-worker",
+      "dir": "airbyte-connector-rollout-worker",
+      "buildTask": ":oss:airbyte-connector-rollout-worker:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-connector-rollout-shared"
+      ],
+      "upstream261": {
+        "ref": "airbyte/connector-rollout-worker:2.6.1",
+        "digest": "sha256:9d68123a7c2dd4668eaeca83469201293f66f78b182155f389df114d497d302d",
+        "platforms": {
+          "linux/amd64": "sha256:a1c5a09e1619dbf4ffae6eb2f3e3e43ca87b8a4daa335a01c7f29b4e4b03a059",
+          "linux/arm64": "sha256:6dc4bb2a46554f00b721cc0f309895433f1da9758e12bd0cfe2b89f701f422e6"
+        },
+        "created": "2026-12-14T20:41:59.154475262Z"
+      }
+    },
+    {
+      "image": "airbyte/connector-sidecar",
+      "gradleModule": ":oss:airbyte-connector-sidecar",
+      "dir": "airbyte-connector-sidecar",
+      "buildTask": ":oss:airbyte-connector-sidecar:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/connector-sidecar:2.6.1",
+        "digest": "sha256:a739183f3c607121e7fe20ac24ca8950cfa54565f4466895e22f66c3c9ed4813",
+        "platforms": {
+          "linux/amd64": "sha256:7f043aae3a8f11c90dcf2b08b2e2d93f48d142e2f438f8b375b7749805bba3bd",
+          "linux/arm64": "sha256:4801f6a7b293229c4d19c411448ee5328f72c1974fd1c11c489263c867dcfcdc"
+        },
+        "created": "2026-12-14T20:41:40.794738901Z"
+      }
+    },
+    {
+      "image": "airbyte/container-orchestrator",
+      "gradleModule": ":oss:airbyte-container-orchestrator",
+      "dir": "airbyte-container-orchestrator",
+      "buildTask": ":oss:airbyte-container-orchestrator:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/container-orchestrator:2.6.1",
+        "digest": "sha256:ceb3f5a7fa7e1c77bb559a4ba66953b9f86754497204df550aff463ed2042c1e",
+        "platforms": {
+          "linux/amd64": "sha256:5ee6e9cbbbe8b718a8160a3e4e0b10ca0061c3808e4ed66c06342a09daca30c4",
+          "linux/arm64": "sha256:d2cc8781382edbdb50c6d8797d5f21259b17ec24c1f9450bc48b030d81eb32cf"
+        },
+        "created": "2026-12-14T20:41:59.268823811Z"
+      }
+    },
+    {
+      "image": "airbyte/cron",
+      "gradleModule": ":oss:airbyte-cron",
+      "dir": "airbyte-cron",
+      "buildTask": ":oss:airbyte-cron:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ],
+      "upstream261": {
+        "ref": "airbyte/cron:2.6.1",
+        "digest": "sha256:c6dada2aae77d65e2247f2bac2d0d47e4b936d89f71a89a78a9403592339333c",
+        "platforms": {
+          "linux/amd64": "sha256:4972aca8811cccbbcd3bd242b065ae2089d781b95074d7cb0e226577f30d44ef",
+          "linux/arm64": "sha256:b193771e32b1a8a7ef4e631bc32052a03c86506e3776fde421d5e7ec5c037a6c"
+        },
+        "created": "2026-12-14T20:42:13.635266995Z"
+      }
+    },
+    {
+      "image": "airbyte/db",
+      "gradleModule": ":oss:airbyte-db:db-lib",
+      "dir": "airbyte-db/db-lib",
+      "buildTask": ":oss:airbyte-db:db-lib:dockerBuildImage",
+      "baseImageBuildArg": null,
+      "defaultBase": "postgres:13-alpine",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation"
+      ],
+      "upstream261": {
+        "ref": "airbyte/db:2.6.1",
+        "digest": "sha256:6d8f51890f4a25a9969079bde0d1b119c85b2f9c1ed58973bad6fbb59a970f03",
+        "platforms": {
+          "linux/amd64": "sha256:6c1c238f62025f35d89e6a58c29692ed2be0419db59955e4406f083b6522511d",
+          "linux/arm64": "sha256:bbf7d2f36ad79f30f041fa7594f6ced4053bdbc03e9bfc29bf9b27fa36ce768d"
+        },
+        "created": "2026-12-14T20:41:03.145882505Z"
+      }
+    },
+    {
+      "image": "airbyte/direct-job-runner",
+      "gradleModule": ":oss:airbyte-direct-job-runner",
+      "dir": "airbyte-direct-job-runner",
+      "buildTask": ":oss:airbyte-direct-job-runner:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [
+        ":oss:airbyte-api:manifest-server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/direct-job-runner:2.6.1",
+        "digest": "sha256:a18e435b5e80d28cb84dce981ca0c95d5a9d7b08f8648e37b2fcbc855dcfa9e2",
+        "platforms": {
+          "linux/amd64": "sha256:e00febc60e9aa05fa76716f48b97b3f722d79038a1a985dd6aa4e83deda5030e",
+          "linux/arm64": "sha256:767c29f1324d399e7c0d156cc928846dbe54688c2bebffba61a0e0a054f8ea20"
+        },
+        "created": "2026-12-14T20:42:58.151496744Z"
+      }
+    },
+    {
+      "image": "airbyte/featureflag-server",
+      "gradleModule": ":oss:airbyte-featureflag-server",
+      "dir": "airbyte-featureflag-server",
+      "buildTask": ":oss:airbyte-featureflag-server:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage"
+      ],
+      "upstream261": {
+        "ref": "airbyte/featureflag-server:2.6.1",
+        "error": "<HTTPError 401: 'Unauthorized'>"
+      }
+    },
+    {
+      "image": "airbyte/keycloak",
+      "gradleModule": ":oss:airbyte-keycloak",
+      "dir": "airbyte-keycloak",
+      "buildTask": ":oss:airbyte-keycloak:dockerBuildImage",
+      "baseImageBuildArg": null,
+      "defaultBase": "airbyte/mirrored-keycloak:26.7.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [],
+      "upstream261": {
+        "ref": "airbyte/keycloak:2.6.1",
+        "digest": "sha256:4d6b69cf405d8b5b81e68651fe4772394f64d843547e266701a51debe8dfc17c",
+        "platforms": {
+          "linux/amd64": "sha256:da33123828bdfba9cc917261d9f177afd8ba3cc7e1686db5a4c19b5de6ca9e58",
+          "linux/arm64": "sha256:53113417111b1f228090ef52562a9656348e27ce1b6a5222980464101203ed1f"
+        },
+        "created": "2026-12-14T20:41:05.273799113Z"
+      }
+    },
+    {
+      "image": "airbyte/metrics-reporter",
+      "gradleModule": ":oss:airbyte-metrics:reporter",
+      "dir": "airbyte-metrics/reporter",
+      "buildTask": ":oss:airbyte-metrics:reporter:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": false,
+      "projectDependencies": [
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-metrics:metrics-lib"
+      ],
+      "upstream261": {
+        "ref": "airbyte/metrics-reporter:2.6.1",
+        "digest": "sha256:d18ce9252a3e794feaeb40d342829561cbfb4e6be0bf8b2dd7c1b346c9e3a91c",
+        "platforms": {
+          "linux/amd64": "sha256:2613c1eda80c25204568e3b086afb38e3791aa6ccb04acbff6db8a8a1e6be51c",
+          "linux/arm64": "sha256:1a32ef13017824f4703fbbac8188ce776715bb323caa0dadce8fc7230148483d"
+        },
+        "created": "2026-12-14T20:42:24.332808165Z"
+      }
+    },
+    {
+      "image": "airbyte/server",
+      "gradleModule": ":oss:airbyte-server",
+      "dir": "airbyte-server",
+      "buildTask": ":oss:airbyte-server:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:public-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-audit-logging",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-server",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-workload",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-oauth",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-statistics",
+        ":oss:airbyte-worker-models",
+        ":oss:airbyte-workload-api-server"
+      ],
+      "upstream261": {
+        "ref": "airbyte/server:2.6.1",
+        "digest": "sha256:f3ef32bb6cf413df65b16bec545454939cc9b01f9484c242975fa7fec49cd32f",
+        "platforms": {
+          "linux/amd64": "sha256:4c823dc1269c73ad97e51892ffb36aa22ad7b23de2701a6f524e6f90cde2ca8f",
+          "linux/arm64": "sha256:d864a2c08e17cbbb4949ce46acc5cf3211cace04ea9a9c21b07c9ecfd0fba0ff"
+        },
+        "created": "2026-12-14T20:41:56.640725996Z"
+      }
+    },
+    {
+      "image": "airbyte/worker",
+      "gradleModule": ":oss:airbyte-workers",
+      "dir": "airbyte-workers",
+      "buildTask": ":oss:airbyte-workers:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-micronaut-temporal",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/worker:2.6.1",
+        "digest": "sha256:238a5c23adba6276a3f694bfb63fa5e7d726c34ef0b10d8f0d7d34f31c2b5f8e",
+        "platforms": {
+          "linux/amd64": "sha256:f788ef76159831ee1c9ceb86c5a17ae563ed7b21a4d58d1a18f6c8b1e6fd12c3",
+          "linux/arm64": "sha256:a6cae986d6634eb0a9798849d4e62ab94ffca51bffd1df4756364e6e44dd1b56"
+        },
+        "created": "2026-12-14T20:42:24.325819734Z"
+      }
+    },
+    {
+      "image": "airbyte/workload-api-server",
+      "gradleModule": ":oss:airbyte-workload-api-server",
+      "dir": "airbyte-workload-api-server",
+      "buildTask": ":oss:airbyte-workload-api-server:dockerBuildImage",
+      "baseImageBuildArg": "JDK_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-server",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-workload",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ],
+      "upstream261": {
+        "ref": "airbyte/workload-api-server:2.6.1",
+        "digest": "sha256:a86522361dfbe358510d176faaff14ee58062aea88b94a53fec03216c5b9979a",
+        "platforms": {
+          "linux/amd64": "sha256:0e16a202abcc9b2893ba817a1a15169fd5bff228cab00fbf6bb0762515f6f63a",
+          "linux/arm64": "sha256:70bfad354748d8523b7d21bbeb441b71a91002d065b97fef0eac95c8357cda4a"
+        },
+        "created": "2026-12-14T20:42:36.030240621Z"
+      }
+    },
+    {
+      "image": "airbyte/workload-init-container",
+      "gradleModule": ":oss:airbyte-workload-init-container",
+      "dir": "airbyte-workload-init-container",
+      "buildTask": ":oss:airbyte-workload-init-container:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/workload-init-container:2.6.1",
+        "digest": "sha256:d935625624c71f63d5482a551f4a7730c02543a816a83296ea9462cfd34cee41",
+        "platforms": {
+          "linux/amd64": "sha256:c45c537375e18d1e03346dfe0305afa21372f9187a3ebc76238a289d2b54f708",
+          "linux/arm64": "sha256:a5ec3bbfbe4e82c7052173b3e9a5e6febffe91e60ffae36fc54d564ad034ec1d"
+        },
+        "created": "2026-12-14T20:42:58.273623481Z"
+      }
+    },
+    {
+      "image": "airbyte/workload-launcher",
+      "gradleModule": ":oss:airbyte-workload-launcher",
+      "dir": "airbyte-workload-launcher",
+      "buildTask": ":oss:airbyte-workload-launcher:dockerBuildImage",
+      "baseImageBuildArg": "JAVA_BASE_IMAGE_VERSION",
+      "defaultBase": "airbyte/airbyte-base-java-image:3.3",
+      "renderedByDefaultChart": true,
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ],
+      "upstream261": {
+        "ref": "airbyte/workload-launcher:2.6.1",
+        "digest": "sha256:d2a71dcfbe3e4033308e14ecdee1a299f57984fa0f61f1745a7bd77c2212cc2b",
+        "platforms": {
+          "linux/amd64": "sha256:3904f303ceb08dd5572d88eef321202eab60ced03d86165607babf5bc6088425",
+          "linux/arm64": "sha256:7360eca1039dbaa65453099d711ba4bb95645ff2cc69d8c39c196c1939c4e4b0"
+        },
+        "created": "2026-12-14T20:42:36.150387383Z"
+      }
+    }
+  ],
+  "modules": {
+    ":oss:airbyte-analytics": {
+      "dir": "airbyte-analytics",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-data"
+      ]
+    },
+    ":oss:airbyte-api": {
+      "dir": "airbyte-api",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-api:commons": {
+      "dir": "airbyte-api/commons",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-api:manifest-server-api": {
+      "dir": "airbyte-api/manifest-server-api",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut"
+      ]
+    },
+    ":oss:airbyte-api:problems-api": {
+      "dir": "airbyte-api/problems-api",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-api:public-api": {
+      "dir": "airbyte-api/public-api",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-commons"
+      ]
+    },
+    ":oss:airbyte-api:server-api-client": {
+      "dir": "airbyte-api/server-api-client",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut"
+      ]
+    },
+    ":oss:airbyte-api:server-api": {
+      "dir": "airbyte-api/server-api",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut"
+      ]
+    },
+    ":oss:airbyte-api:workload-api": {
+      "dir": "airbyte-api/workload-api",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:commons",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut"
+      ]
+    },
+    ":oss:airbyte-async-profiler": {
+      "dir": "airbyte-async-profiler",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage"
+      ]
+    },
+    ":oss:airbyte-audit-logging": {
+      "dir": "airbyte-audit-logging",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-server",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-data",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag"
+      ]
+    },
+    ":oss:airbyte-base-java-image": {
+      "dir": "airbyte-base-java-image",
+      "kind": "other",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-base-nginx-image": {
+      "dir": "airbyte-base-nginx-image",
+      "kind": "other",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-bootloader": {
+      "dir": "airbyte-bootloader",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ]
+    },
+    ":oss:airbyte-commons-auth": {
+      "dir": "airbyte-commons-auth",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-commons-converters": {
+      "dir": "airbyte-commons-converters",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers"
+      ]
+    },
+    ":oss:airbyte-commons-entitlements": {
+      "dir": "airbyte-commons-entitlements",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-data",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag"
+      ]
+    },
+    ":oss:airbyte-commons-micronaut-security": {
+      "dir": "airbyte-commons-micronaut-security",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons"
+      ]
+    },
+    ":oss:airbyte-commons-micronaut": {
+      "dir": "airbyte-commons-micronaut",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-commons-protocol": {
+      "dir": "airbyte-commons-protocol",
+      "kind": "other",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation"
+      ]
+    },
+    ":oss:airbyte-commons-server": {
+      "dir": "airbyte-commons-server",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:manifest-server-api",
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-connector-rollout-client",
+        ":oss:airbyte-connector-rollout-shared",
+        ":oss:airbyte-csp-check",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-oauth",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-commons-storage": {
+      "dir": "airbyte-commons-storage",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-commons-temporal-core": {
+      "dir": "airbyte-commons-temporal-core",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-commons-temporal": {
+      "dir": "airbyte-commons-temporal",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-data",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-commons-with-dependencies": {
+      "dir": "airbyte-commons-with-dependencies",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-commons-worker": {
+      "dir": "airbyte-commons-worker",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-commons-workload": {
+      "dir": "airbyte-commons-workload",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-commons": {
+      "dir": "airbyte-commons",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-config:config-models": {
+      "dir": "airbyte-config/config-models",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-json-validation"
+      ]
+    },
+    ":oss:airbyte-config:config-persistence": {
+      "dir": "airbyte-config/config-persistence",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-config:config-secrets": {
+      "dir": "airbyte-config/config-secrets",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-config:init": {
+      "dir": "airbyte-config/init",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-persistence:job-persistence"
+      ]
+    },
+    ":oss:airbyte-config:specs": {
+      "dir": "airbyte-config/specs",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation"
+      ]
+    },
+    ":oss:airbyte-configuration-processor": {
+      "dir": "airbyte-configuration-processor",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-connector-rollout-client": {
+      "dir": "airbyte-connector-rollout-client",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-connector-rollout-shared"
+      ]
+    },
+    ":oss:airbyte-connector-rollout-shared": {
+      "dir": "airbyte-connector-rollout-shared",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-data",
+        ":oss:airbyte-persistence:job-persistence"
+      ]
+    },
+    ":oss:airbyte-connector-rollout-worker": {
+      "dir": "airbyte-connector-rollout-worker",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-connector-rollout-shared"
+      ]
+    },
+    ":oss:airbyte-connector-sidecar": {
+      "dir": "airbyte-connector-sidecar",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-container-orchestrator": {
+      "dir": "airbyte-container-orchestrator",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-cron": {
+      "dir": "airbyte-cron",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ]
+    },
+    ":oss:airbyte-csp-check": {
+      "dir": "airbyte-csp-check",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-data": {
+      "dir": "airbyte-data",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-db:db-lib": {
+      "dir": "airbyte-db/db-lib",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation"
+      ]
+    },
+    ":oss:airbyte-db:jooq": {
+      "dir": "airbyte-db/jooq",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-db:db-lib"
+      ]
+    },
+    ":oss:airbyte-direct-job-runner": {
+      "dir": "airbyte-direct-job-runner",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:manifest-server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-domain:models": {
+      "dir": "airbyte-domain/models",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-domain:services": {
+      "dir": "airbyte-domain/services",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-featureflag"
+      ]
+    },
+    ":oss:airbyte-featureflag-server": {
+      "dir": "airbyte-featureflag-server",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage"
+      ]
+    },
+    ":oss:airbyte-featureflag": {
+      "dir": "airbyte-featureflag",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut"
+      ]
+    },
+    ":oss:airbyte-json-validation": {
+      "dir": "airbyte-json-validation",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons"
+      ]
+    },
+    ":oss:airbyte-keycloak": {
+      "dir": "airbyte-keycloak",
+      "kind": "other",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-mappers": {
+      "dir": "airbyte-mappers",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-metrics:metrics-lib": {
+      "dir": "airbyte-metrics/metrics-lib",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models"
+      ]
+    },
+    ":oss:airbyte-metrics:reporter": {
+      "dir": "airbyte-metrics/reporter",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-micronaut-temporal": {
+      "dir": "airbyte-micronaut-temporal",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons-temporal-core"
+      ]
+    },
+    ":oss:airbyte-notification": {
+      "dir": "airbyte-notification",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib"
+      ]
+    },
+    ":oss:airbyte-oauth": {
+      "dir": "airbyte-oauth",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-data",
+        ":oss:airbyte-json-validation"
+      ]
+    },
+    ":oss:airbyte-persistence:job-persistence": {
+      "dir": "airbyte-persistence/job-persistence",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-oauth"
+      ]
+    },
+    ":oss:airbyte-pmd-rules": {
+      "dir": "airbyte-pmd-rules",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-server": {
+      "dir": "airbyte-server",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:public-api",
+        ":oss:airbyte-api:server-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-audit-logging",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-entitlements",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-server",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-workload",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-domain:models",
+        ":oss:airbyte-domain:services",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-oauth",
+        ":oss:airbyte-persistence:job-persistence",
+        ":oss:airbyte-statistics",
+        ":oss:airbyte-worker-models",
+        ":oss:airbyte-workload-api-server"
+      ]
+    },
+    ":oss:airbyte-statistics": {
+      "dir": "airbyte-statistics",
+      "kind": "lib",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-test-utils": {
+      "dir": "airbyte-test-utils",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-featureflag"
+      ]
+    },
+    ":oss:airbyte-tests": {
+      "dir": "airbyte-tests",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-container-orchestrator",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-test-utils"
+      ]
+    },
+    ":oss:airbyte-webapp": {
+      "dir": "airbyte-webapp",
+      "kind": "other",
+      "projectDependencies": []
+    },
+    ":oss:airbyte-worker-models": {
+      "dir": "airbyte-worker-models",
+      "kind": "lib",
+      "projectDependencies": [
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-featureflag"
+      ]
+    },
+    ":oss:airbyte-workers": {
+      "dir": "airbyte-workers",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-micronaut-security",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-temporal",
+        ":oss:airbyte-commons-temporal-core",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-config:init",
+        ":oss:airbyte-config:specs",
+        ":oss:airbyte-data",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-json-validation",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-micronaut-temporal",
+        ":oss:airbyte-notification",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-workload-api-server": {
+      "dir": "airbyte-workload-api-server",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:problems-api",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-auth",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-server",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-workload",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-persistence",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-data",
+        ":oss:airbyte-db:db-lib",
+        ":oss:airbyte-db:jooq",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-persistence:job-persistence"
+      ]
+    },
+    ":oss:airbyte-workload-init-container": {
+      "dir": "airbyte-workload-init-container",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-protocol",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-mappers",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ]
+    },
+    ":oss:airbyte-workload-launcher": {
+      "dir": "airbyte-workload-launcher",
+      "kind": "app",
+      "projectDependencies": [
+        ":oss:airbyte-analytics",
+        ":oss:airbyte-api:server-api-client",
+        ":oss:airbyte-api:workload-api",
+        ":oss:airbyte-commons",
+        ":oss:airbyte-commons-converters",
+        ":oss:airbyte-commons-micronaut",
+        ":oss:airbyte-commons-storage",
+        ":oss:airbyte-commons-with-dependencies",
+        ":oss:airbyte-commons-worker",
+        ":oss:airbyte-config:config-models",
+        ":oss:airbyte-config:config-secrets",
+        ":oss:airbyte-featureflag",
+        ":oss:airbyte-metrics:metrics-lib",
+        ":oss:airbyte-worker-models"
+      ]
+    }
+  },
+  "auxiliaryImages": [
+    {
+      "ref": "airbyte/manifest-server:7.28.2",
+      "digest": "sha256:deec511b51c35f8bb304223b42f46b9cff67bd3b19f11e2f0e298f8dfaa0cd3a",
+      "platforms": {
+        "linux/amd64": "sha256:5e2db3ea4d46e4cc1e0c1978ef7559f72e499b74d322a914cbe1a9a5a0e7842f",
+        "linux/arm64": "sha256:7474984ca6ad53771ce54cd0ab36de044cbffd49842d1b7af85679a80d2f7d5c"
+      },
+      "created": "2026-08-21T21:03:23.00631308Z"
+    },
+    {
+      "ref": "airbyte/manifest-server:7.50.1",
+      "digest": "sha256:b8ed8c7f2839e9b756bd9bd6ada6d3301999e33c25f1851cea26591823b348db",
+      "platforms": {
+        "linux/amd64": "sha256:04f85b156c404d6ef4fcef1daddcd921d38dbd6c76d3d501582db1df6be064c5",
+        "linux/arm64": "sha256:7e1e7f634d853f88fd0893cef30116f86b665610aa562b20f7dc19cb73b1e0b6"
+      },
+      "created": "2026-11-24T22:54:20.777300538Z"
+    },
+    {
+      "ref": "airbyte/source-declarative-manifest:7.28.2",
+      "digest": "sha256:f30cf2745046c06dd1e903742d835d13faea085354690679d06cab083d5a63c7",
+      "platforms": {
+        "linux/amd64": "sha256:1a7b4d31cfcdacf6262d23e107c34911acb30ee25561ff5c22e89655a428c8a5",
+        "linux/arm64": "sha256:0ea7eccf630d222c7fcc1715dfa4a6cd39b1cf655d5c1374c75ed40b1680b7f5"
+      },
+      "created": "2026-08-21T21:03:15.310818968Z"
+    },
+    {
+      "ref": "airbyte/source-declarative-manifest:7.50.1",
+      "error": "<HTTPError 404: 'Not Found'>"
+    },
+    {
+      "ref": "airbyte/airbyte-base-java-image:3.3",
+      "digest": "sha256:0737e78fa6038669f64eb1ba67971ee9f3f22f0b201a3f186a4ce770beafca99",
+      "platforms": {
+        "linux/amd64": "sha256:dda3b6259801bd872222cdcc6f2b21c43201be0d08420b779f049887dfafa445",
+        "linux/arm64": "sha256:35295c74aed66fd5891f0632db612599df75d3e1094dd2bfcb05478004f55de4"
+      },
+      "created": "2026-11-17T23:35:55.488986428Z"
+    },
+    {
+      "ref": "airbyte/airbyte-base-java-image:3.3.19",
+      "digest": "sha256:0737e78fa6038669f64eb1ba67971ee9f3f22f0b201a3f186a4ce770beafca99",
+      "platforms": {
+        "linux/amd64": "sha256:dda3b6259801bd872222cdcc6f2b21c43201be0d08420b779f049887dfafa445",
+        "linux/arm64": "sha256:35295c74aed66fd5891f0632db612599df75d3e1094dd2bfcb05478004f55de4"
+      },
+      "created": "2026-11-17T23:35:55.488986428Z"
+    },
+    {
+      "ref": "airbyte/airbyte-base-nginx-image:3.3",
+      "digest": "sha256:9a00b415dca36272102cc52d444bfcc834b26d728f445b23a1bdced3463320bc",
+      "platforms": {
+        "linux/amd64": "sha256:1c0cb3fa103b906b788d85161c87160dc40909040b5ab49a5c160b6d8df8acae",
+        "linux/arm64": "sha256:665da1f4e4947ff627b6b285d888266bf7a948051febe5ff9c30d924fc48bce2"
+      },
+      "created": "2026-10-31T00:40:31.127310287Z"
+    },
+    {
+      "ref": "airbyte/mirrored-keycloak:26.7.3",
+      "digest": "sha256:ff4257d0d64efbe99ed1ddfaf07765cc3c36dc7518bf8324d41961327f441c54",
+      "platforms": {
+        "linux/amd64": "sha256:88943b6ad06d6293a239f0dfca5acec64218c9b3ab327bf9c936acf408a6ae3b",
+        "linux/arm64": "sha256:a9a5820e4daea7dec93adfb631fc386c93cb57d6572cddd5eb06d4acd629794b",
+        "linux/ppc64le": "sha256:748b2adbf83680740c72cf9dc8af3fd685bcd9b453f7b365b3ba736c65027406"
+      },
+      "created": "2026-08-31T09:31:27.514173434Z"
+    },
+    {
+      "ref": "temporalio/server:1.30.8",
+      "digest": "sha256:54c59485b185ad787061f9a2ed72bd31c8efeae2d4144c61f22873df52c3c781",
+      "platforms": {
+        "linux/amd64": "sha256:68774a625753c480151acf0bd5df6b6e19f6e41947a0c350d1fae7e87429fdc2",
+        "linux/arm64": "sha256:6ca0c73d747380c33f80ed8b2cc2dc126b757697b3b426314958d1ed314c5135"
+      },
+      "created": "2026-10-10T00:08:28.7816425Z"
+    },
+    {
+      "ref": "airbyte/minio:RELEASE.2023-11-20T22-40-07Z",
+      "digest": "sha256:fdae972eaf0e84c1305c2be0bf656bc05ba47c42bb39d9e7abbd022357ed1c02",
+      "platforms": {
+        "linux/amd64": "sha256:43f0b6778f46564d6d4b01f08011f8503feb23d5a1045815f8cbf2585b925bb2",
+        "linux/arm64": "sha256:c734fa62f5f408450f8f25ca82eab58111e11e461b9ea00f768fb1b101473c4a"
+      },
+      "created": "2023-11-21T01:03:43.011048709Z"
+    },
+    {
+      "ref": "airbyte/utils:2.6.1",
+      "error": "<HTTPError 404: 'Not Found'>"
+    },
+    {
+      "ref": "library/postgres:13-alpine",
+      "digest": "sha256:fb9065b6e3e213bdc07edd372a5b2a26245840b7fb65d1fd8b6700106d51805c",
+      "platforms": {
+        "linux/amd64": "sha256:7c756f61b83d9c2c24e22cd42115a91f2c13872f46b98ee81b8fe86beebbd77f",
+        "linux/arm": "sha256:bb6e33d06b17ba84943bc5a8109f419f47d335393101614c68b898d12bb93724",
+        "linux/arm64": "sha256:3119f20c52c059928a1f3455ef0c4ce57fa4f4c39562f0bf4c5ead414ad55b84",
+        "linux/386": "sha256:2b6536146817dca52e52b3a45afe6791df64b577c96f4e06393c53062fef5b72",
+        "linux/ppc64le": "sha256:4b7416d8cd64487f37f6c81786518bb4b3196a4df92eaf337d7920697fc179a6",
+        "linux/riscv64": "sha256:dbac80994f90664a252a912998f80f8e958698e963201257f38223e349e217e7",
+        "linux/s390x": "sha256:c28630c161202a03002af7f6e1b3d760f27c6b7fa781cd11134be0fc96f2fd3d"
+      },
+      "created": "2025-11-13T21:11:13.995987437Z"
+    },
+    {
+      "ref": "temporalio/admin-tools:1.30.8",
+      "digest": "sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c",
+      "platforms": {
+        "linux/amd64": "sha256:e7d005f554e5a9c4fb0329b5883812042c5a8e251cff587fe15b746281e64332",
+        "linux/arm64": "sha256:6d00b9f363d9e9e55211d9d0ea4a193bb2064f0d8d6bff6d19ec48386096bb74"
+      },
+      "created": "2026-10-10T00:08:30.259819761Z"
+    }
+  ],
+  "cdk": {
+    "license": "MIT",
+    "platformPin": {
+      "version": "7.28.2",
+      "commit": "9cc7b80fe43dead1d3159261405642eeb58a8ec0",
+      "pinnedIn": [
+        "airbyte-connector-builder-resources/CDK_VERSION",
+        "airbyte-api/manifest-server-api/build.gradle.kts",
+        "charts/v2/airbyte/values.yaml"
+      ]
+    },
+    "release261ManifestServer": {
+      "version": "7.50.1",
+      "digest": "sha256:b8ed8c7f2839e9b756bd9bd6ada6d3301999e33c25f1851cea26591823b348db",
+      "gitTag": null,
+      "pypi": null,
+      "sdmImage": null,
+      "sourceCommit": "9b547097da5e8c1eb3fefee4aceafa98cd7f2d39",
+      "provenance": "all 496 airbyte_cdk files match by git blob hash (linux/arm64)"
+    },
+    "proposedTarget": {
+      "version": "7.53.0",
+      "commit": "e47853c69dda434e0e0e398dd79705aed3b4cbd4",
+      "manifestServerDigest": "sha256:592e25175ecf4336860e3ee27e8f0d87f58a37dcac4de790a66240911cfd3d83",
+      "sdmDigest": "sha256:822aa650fe143876f56bf4f5ad3d93526b9fe89c1016b3e3444f7951111f5e99",
+      "python": ">=3.11,<3.15",
+      "status": "proposed by ABF-00-P and ABF-00-C; pending joint review"
+    },
+    "fallbackTarget": {
+      "version": "7.50.4",
+      "commit": "0cda4f1454e83d11abb563013688aa523b7b7922",
+      "manifestServerDigest": "sha256:e8aabcb1ba704bddb07506f0e2b244d47c536a6a43ffd9f05bda7ec3ab2d1ea1",
+      "sdmDigest": "sha256:930fbcd5580bc48388c048922a66dfd5c7170f4ee4ca5c01a99506d17652737e",
+      "python": ">=3.11,<3.15"
+    },
+    "protocol": {
+      "platformLibrary": "0.19.0",
+      "supportedRange": "0.0.0-0.3.0"
+    },
+    "manifestServerAuth": {
+      "algorithm": "HS256",
+      "platformClaims": [
+        "sub",
+        "typ",
+        "exp"
+      ],
+      "platformSendsAud": false,
+      "sharedSecretEnv": "AB_JWT_SIGNATURE_SECRET",
+      "from7.50.x": {
+        "dedicatedSecretEnv": "AB_MANIFEST_SERVER_JWT_SIGNATURE_SECRET",
+        "missingSecret": "503",
+        "requireAudienceEnv": "AB_MANIFEST_SERVER_JWT_REQUIRE_AUDIENCE",
+        "requireAudienceMustStay": "false (default) until the platform sends aud"
+      }
+    },
+    "localSeedSdmVersions": [
+      "0.90.0",
+      "1.7.0",
+      "2.1.0",
+      "3.10.4",
+      "4.3.0"
+    ],
+    "bundledManifestOnlyConnectors": {
+      "total": 513,
+      "byCdkMajor": {
+        "5": 3,
+        "6": 42,
+        "7": 468
+      },
+      "newestCdk": "7.48.0",
+      "cdk7NewerThanServer": {
+        "7.28.2": 448,
+        "7.53.0": 0
+      },
+      "directJobRunnerRule": "same CDK major, and server version at least the connector's"
+    }
+  },
+  "testConnectors": [
+    {
+      "image": "airbyte/source-faker",
+      "tag": "7.2.3",
+      "digest": "sha256:29da74a9d982dfd52328706f758167685318cf5c5e37e6ee6f85e2102c5ce3ab"
+    },
+    {
+      "image": "airbyte/destination-dev-null",
+      "tag": "0.9.9",
+      "digest": "sha256:100f6a294663121c3ddef145ce0c993be85546d863852dc4a58b0dadd3759ad7"
+    },
+    {
+      "image": "airbyte/source-postgres",
+      "tag": "3.8.13",
+      "digest": "sha256:d3621798d29992319fe959a644be270e81a7d94bbdc41169873f8763236b58e7"
+    },
+    {
+      "image": "airbyte/destination-postgres",
+      "tag": "3.0.26",
+      "digest": "sha256:5189dfc9b217b99dc192779c532c7af18fdf382f2512a89c67a16ef1ea53ad13"
+    },
+    {
+      "image": "airbyte/source-pokeapi",
+      "tag": "0.3.79",
+      "digest": "sha256:3036248b0d96e67df16291a72146a766b80bf02836d0d78ed26218f80eb0c7ed",
+      "type": "manifest-only"
+    }
+  ],
+  "license": {
+    "platform": "Elastic-2.0",
+    "airbyte-json-validation": "MIT",
+    "charts": "Elastic-2.0 (chart annotation)",
+    "cdk": "MIT",
+    "abctl": "MIT",
+    "legalReviewRequired": true
+  },
+  "verification": [
+    {
+      "result": "PASS",
+      "check": "Fork, upstream main and base SHA match",
+      "command": "git ls-remote https://github.com/airbytehq/airbyte-platform.git refs/heads/main"
+    },
+    {
+      "result": "PASS",
+      "check": "v2.0.0 is an ancestor of the base",
+      "command": "git merge-base --is-ancestor v2.0.0 63d665f6442d2b821fe3ed2a33b209c1b4132da3"
+    },
+    {
+      "result": "PASS",
+      "check": "Both 2.6.1 chart packages match the checksums in the chart index",
+      "command": "shasum -a 256 airbyte-2.6.1.tgz airbyte-data-plane-2.6.1.tgz"
+    },
+    {
+      "result": "PASS",
+      "check": "Helm lint of both charts, from this source and from 2.6.1 (0 failed)",
+      "command": "docker run --rm -v \"$PWD/charts/v2:/c:ro\" alpine/helm:3.19.0 lint /c/airbyte /c/airbyte-data-plane"
+    },
+    {
+      "result": "PASS",
+      "check": "The test values in section 8 render with the expected images, version and settings",
+      "command": "docker run --rm -v \"$PWD:/w:ro\" alpine/helm:3.19.0 template abf /w/charts/v2/airbyte -f /w/values-abf.yaml"
+    },
+    {
+      "result": "PASS",
+      "check": "2.6.1 image digests resolved from Docker Hub, except those marked in the JSON file",
+      "command": "docker buildx imagetools inspect airbyte/server:2.6.1"
+    },
+    {
+      "result": "PASS",
+      "check": "Migrations and configuration resources in bootloader:2.6.1 match this source, with the differences in section 2",
+      "command": "Layer download and file comparison"
+    },
+    {
+      "result": "PASS",
+      "check": "Manifest Server 7.50.1 source match (496 files, arm64)",
+      "command": "Layer download and git blob hash comparison"
+    },
+    {
+      "result": "FAIL",
+      "check": "Unmodified source: com.dorongold.task-tree was not found at build.gradle.kts:32",
+      "command": "./gradlew --no-scan projects"
+    },
+    {
+      "result": "FAIL",
+      "check": "With the root plugin versions added: org.jetbrains.kotlin.plugin.allopen was not found in airbyte-server",
+      "command": "./gradlew --no-scan projects"
+    },
+    {
+      "result": "FAIL",
+      "check": "With all plugin versions added: server-api/build.gradle.kts:95 does not compile against SnakeYAML 2.x",
+      "command": "./gradlew --no-scan :oss:airbyte-server:compileKotlin"
+    },
+    {
+      "result": "PARTIAL",
+      "check": "With both edits from section 6: every module configured and 24 modules compiled their Kotlin code. generateConfigsDatabaseJooq and generateJobsDatabaseJooq then failed, because the test container had no Docker access. The run was stopped after that, so the bootloader and server were not compiled",
+      "command": "./gradlew --no-scan --continue :oss:airbyte-bootloader:dockerCopyDistribution :oss:airbyte-bootloader:dockerCopyDockerfile :oss:airbyte-server:compileKotlin"
+    }
+  ],
+  "blockers": [
+    "B1",
+    "B2",
+    "B3",
+    "B4",
+    "B5",
+    "B6",
+    "B7",
+    "B8"
+  ]
+}
