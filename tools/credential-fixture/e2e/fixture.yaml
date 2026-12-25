@@ -11,8 +11,33 @@ spec:
         - name: fixture
           image: python:3.13-slim
           imagePullPolicy: IfNotPresent
-          command: [python, -I, /fixture/fixture.py, --bindings, /fixture/bindings.json, --host, 0.0.0.0, --port, "8600"]
-          args: [--tls-port, "8443", --cert, /tls/tls.crt, --key, /tls/tls.key, --messages, "400", --page-size, "50", --delay, "0.5"]
+          command:
+            [
+              python,
+              -I,
+              /fixture/fixture.py,
+              --bindings,
+              /fixture/bindings.json,
+              --host,
+              0.0.0.0,
+              --port,
+              "8600",
+            ]
+          args:
+            [
+              --tls-port,
+              "8443",
+              --cert,
+              /tls/tls.crt,
+              --key,
+              /tls/tls.key,
+              --messages,
+              "400",
+              --page-size,
+              "50",
+              --delay,
+              "0.5",
+            ]
           readinessProbe: { httpGet: { path: /health, port: 8600 } }
           volumeMounts:
             - { name: code, mountPath: /fixture }

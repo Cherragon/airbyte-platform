@@ -6,7 +6,10 @@
     "name": "Fixture Postgres",
     "provider": "postgres",
     "kind": "username_password",
-    "value": {"username": "fixture_reader", "password": "fixture-postgres-password"}
+    "value": {
+      "username": "fixture_reader",
+      "password": "fixture-postgres-password"
+    }
   },
   {
     "binding_id": "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a02",
@@ -34,6 +37,9 @@
     "name": "Fixture structured secret",
     "provider": "example",
     "kind": "structured",
-    "value": {"access_key_id": "fixture-key-id", "secret_access_key": "fixture-key-secret"}
+    "value": {
+      "access_key_id": "fixture-key-id",
+      "secret_access_key": "fixture-key-secret"
+    }
   }
 ]

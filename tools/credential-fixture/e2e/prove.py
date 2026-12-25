@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Proves that Airbyte runs connectors with accounts held by an external service.
 
-Usage: prove.py <work-dir> [postgres] [gmail] [outage] [revoked] [secrets]
+Usage: prove.py <work-dir> [postgres] [gmail] [outage] [disconnected] [revoked] [secrets]
 
 Uses the cluster made by up.sh with the same work directory. With no names it runs every scenario.
 """
@@ -17,8 +17,7 @@ import urllib.request
 from pathlib import Path
 
 WORK = Path(sys.argv[1]).resolve()
-SCENARIOS = sys.argv[2:] or ["postgres", "gmail", "outage", "revoked", "secrets"]
-API, FIXTURE = "http://127.0.0.1:18001", "http://127.0.0.1:18600"
+SCENARIOS = sys.argv[2:] or ["postgres", "gmail", "outage", "disconnected", "revoked", "secrets"]
 
 TENANT, WORKSPACE = "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001", "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001"
 POSTGRES_ACCOUNT, GMAIL_ACCOUNT = "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01", "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a02"
@@ -64,7 +63,7 @@ class Airbyte:
             "client_id": base64.b64decode(secret["instance-admin-client-id"]).decode(),
             "client_secret": base64.b64decode(secret["instance-admin-client-secret"]).decode(),
         }
-        self.workspace = self("workspaces/list", {})["workspaces"][0]["workspaceId"]
+        self.workspace = self("workspaces/list_by_organization_id", {"organizationId": "00000000-0000-0000-0000-000000000000"})["workspaces"][0]["workspaceId"]
 
     def raw(self, path, body):
         # Tokens last minutes, so each call uses a new one.
@@ -95,6 +94,8 @@ class Airbyte:
         return result
 
     def connection(self, name, source_id, streams):
+        # Rows of an earlier run would look like duplicates.
+        sql(f"DROP SCHEMA IF EXISTS {name} CASCADE")
         found = self.discover(source_id)
         catalog = found["catalog"]
         for stream in catalog["streams"]:
@@ -130,7 +131,7 @@ class Airbyte:
         deadline = time.time() + minutes * 60
         while time.time() < deadline:
             job = self("jobs/get", {"id": job_id})
-            if job["job"]["status"] in ("succeeded", "failed", "cancelled", "incomplete"):
+            if job["job"]["status"] in ("succeeded", "failed", "cancelled"):
                 return job
             time.sleep(5)
         check(False, f"job {job_id} finishes within {minutes} minutes")
@@ -170,7 +171,8 @@ def saved_config(source_id):
 def all_attempts_end():
     deadline = time.time() + 150
     while time.time() < deadline:
-        active = [a for a in fixture("/test/attempts")["attempts"].values() if a["status"] == "active"]
+        attempts = fixture("/test/attempts")["attempts"]
+        active = [a for key, a in attempts.items() if a["status"] == "active" and key not in EARLIER]
         if not active:
             break
         time.sleep(5)
@@ -203,8 +205,8 @@ def postgres(airbyte):
     result = airbyte("sources/check_connection", {"sourceId": source_id})
     check(result["status"] == "succeeded", "CHECK works on the saved source", json.dumps(result)[:1500])
 
-    airbyte.sync(airbyte.connection("pg_out", source_id, ["orders"]))
-    check(sql("SELECT count(*), count(DISTINCT id) FROM pg_out.orders") == "1000|1000", "all 1000 rows arrive once")
+    airbyte.sync(airbyte.connection("shop_out", source_id, ["orders"]))
+    check(sql("SELECT count(*), count(DISTINCT id) FROM shop_out.orders") == "1000|1000", "all 1000 rows arrive once")
     all_attempts_end()
 
 
@@ -231,84 +233,106 @@ def gmail(airbyte):
     all_attempts_end()
 
 
-def wait_for_tokens(since, count):
-    deadline = time.time() + 600
-    while time.time() < deadline:
-        if len(calls(journal()[since:], "/v1/credentials/token")) >= count:
+def wait_for_reading(airbyte, job_id, since):
+    """Waits for the job's second token. Its connection check takes the first."""
+    deadline, failed = time.time() + 600, []
+    while time.time() < deadline and not failed:
+        if len(calls(journal()[since:], "/v1/credentials/token")) >= 2:
             return
+        failed = failures(airbyte("jobs/get", {"id": job_id}))
         time.sleep(1)
-    check(False, "the sync starts to read")
+    check(False, "the sync starts to read", failed)
 
 
 def outage(airbyte):
     connection = airbyte.connection("gmail_outage", gmail_source(airbyte, "gmail outage"), ["messages_details"])
     before = len(journal())
     job_id = airbyte.start(connection)
-    wait_for_tokens(before, 2)
-    for _ in range(4):
-        fixture("/test/faults", {"endpoint": "token", "status": 503})
+    wait_for_reading(airbyte, job_id, before)
+    fixture("/test/faults", {"endpoint": "token", "status": 503, "seconds": 120})
     job = airbyte.wait(job_id)
     check(job["job"]["status"] == "succeeded" and len(job["attempts"]) == 1, "an outage of the account service is waited out", failures(job))
     refused = [e for e in calls(journal()[before:], "/v1/credentials/token") if e["status"] == 503]
-    check(len(refused) == 4, "the outage happened during the sync", len(refused))
+    lasted = refused[-1]["at"] - refused[0]["at"] if refused else 0
+    check(lasted > 60, "the sync kept asking during the two-minute outage", lasted)
     check(gmail_count("gmail_outage") == "400|400", "all 400 messages arrive once", gmail_count("gmail_outage"))
     all_attempts_end()
 
 
-def revoked(airbyte):
-    connection = airbyte.connection("gmail_revoked", gmail_source(airbyte, "gmail revoked"), ["messages_details"])
+def lose_account(airbyte, name, status):
+    """Takes the account away in the middle of a sync, and returns how the sync failed."""
+    connection = airbyte.connection(f"gmail_{name}", gmail_source(airbyte, f"gmail {name}"), ["messages_details"])
     before = len(journal())
     job_id = airbyte.start(connection)
     try:
-        wait_for_tokens(before, 2)
-        fixture("/test/bindings", {"binding_id": GMAIL_ACCOUNT, "status": "revoked"})
-        deadline = time.time() + 600
-        while not (found := failures(airbyte("jobs/get", {"id": job_id}))) and time.time() < deadline:
-            time.sleep(5)
+        wait_for_reading(airbyte, job_id, before)
+        fixture("/test/bindings", {"binding_id": GMAIL_ACCOUNT, "status": status})
+        job = airbyte.wait(job_id)
     finally:
         fixture("/test/bindings", {"binding_id": GMAIL_ACCOUNT, "status": "active"})
-    airbyte.raw("jobs/cancel", {"id": job_id})
-    print("       " + json.dumps(found)[:1200])
-    check(any("connect" in (f["externalMessage"] or "").lower() for f in found), "a sync whose account is revoked says to reconnect it")
+    check(job["job"]["status"] == "failed" and len(job["attempts"]) == 1, "the sync stops without trying again", job["job"]["status"])
+    found = [f for f in failures(job) if f["failureOrigin"] == "source" and f["failureType"] == "config_error"]
     all_attempts_end()
+    return found
+
+
+def disconnected(airbyte):
+    found = lose_account(airbyte, "disconnected", "disconnected")
+    check(any("Reconnect the account" in f["externalMessage"] for f in found), "it says to reconnect the account", json.dumps(found)[:2000])
+
+
+def revoked(airbyte):
+    # The provider refuses the current token at once, so the connector reports the provider's answer.
+    found = lose_account(airbyte, "revoked", "revoked")
+    check(any("Unauthorized" in f["externalMessage"] for f in found), "it says that access is not authorized", json.dumps(found)[:2000])
 
 
 def secrets(_):
     """Looks for the fixture's secrets everywhere Airbyte keeps something."""
     known = ["fixture-postgres-password", "fixture-access-", "fixture-control"]
-    dump = kubectl("-n", "airbyte", "exec", "airbyte-db-0", "--", "pg_dump", "-U", "airbyte", "db-airbyte")
+    dump = kubectl("-n", "airbyte", "exec", "airbyte-db-0", "--", "pg_dumpall", "-U", "airbyte")
     check("account:" + POSTGRES_ACCOUNT in dump, "the database dump covers sources")
+    # Temporal keeps what its workflows were given as bytes, which a dump shows in hexadecimal.
+    check(b"messages_details".hex() in dump, "the database dump covers workflows")
     logs = ""
     for pod in json.loads(kubectl("-n", "airbyte", "get", "pods", "-o", "json"))["items"]:
         with contextlib.suppress(subprocess.CalledProcessError):
             logs += kubectl("-n", "airbyte", "logs", pod["metadata"]["name"], "--all-containers")
-    job_logs = kubectl("-n", "airbyte", "exec", "airbyte-minio-0", "--", "sh", "-c", "find / -path /proc -prune -o -path '*job-logging*' -type f -exec cat {} + 2>/dev/null | tr -d '\\000'")
-    check("messages_details" in job_logs, "the search covers job logs")
+    # The storage image has a shell and `cat`, but no `find`.
+    read_all = "shopt -s globstar; for f in /storage/airbyte-bucket/**; do [ -f \"$f\" ] && cat \"$f\"; done; true"
+    command = ["kubectl", "--kubeconfig", str(WORK / "kubeconfig"), "-n", "airbyte", "exec", "airbyte-minio-0", "--", "bash", "-c", read_all]
+    stored = subprocess.run(command, capture_output=True, check=True).stdout.decode(errors="replace")
+    check("Marking stream messages_details as RUNNING" in stored, "the search covers job logs", len(stored))
     for secret in known:
-        for place, text in (("database", dump), ("service and pod logs", logs), ("job logs", job_logs)):
-            check(secret not in text, f"{secret} is not in the {place}")
+        for place, text in (("database", dump), ("service and pod logs", logs), ("job logs and outputs", stored)):
+            check(secret not in text and secret.encode().hex() not in text, f"{secret} is not in the {place}")
 
 
 @contextlib.contextmanager
-def forward(namespace, service, ports, ready):
-    command = ["kubectl", "--kubeconfig", str(WORK / "kubeconfig"), "-n", namespace, "port-forward", service, ports]
-    process = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def forward(namespace, service, port, health):
+    """Forwards a free local port to a service, and gives its address once it is healthy."""
+    command = ["kubectl", "--kubeconfig", str(WORK / "kubeconfig"), "-n", namespace, "port-forward", service, f":{port}"]
+    process = subprocess.Popen(command, stdout=subprocess.PIPE, text=True)
     try:
+        # The first line reads: Forwarding from 127.0.0.1:<port> -> <target port>
+        address = "http://" + process.stdout.readline().removeprefix("Forwarding from ").split(" ")[0]
         for _ in range(60):
             with contextlib.suppress(OSError):
-                if request(ready, timeout=5)[0] < 500:
+                if request(address + health, timeout=5)[0] == 200:
                     break
             time.sleep(1)
-        yield
+        yield address
     finally:
         process.terminate()
 
 
 def main():
+    global API, FIXTURE, EARLIER
     with (
-        forward("airbyte", "svc/airbyte-airbyte-server-svc", "18001:8001", f"{API}/api/v1/health"),
-        forward("fixture", "svc/credential-fixture", "18600:8600", f"{FIXTURE}/health"),
+        forward("airbyte", "svc/airbyte-airbyte-server-svc", 8001, "/api/v1/health") as API,
+        forward("fixture", "svc/credential-fixture", 8600, "/health") as FIXTURE,
     ):
+        EARLIER = set(fixture("/test/attempts")["attempts"])  # not opened by this run
         airbyte = Airbyte()
         airbyte("account_workspace_mappings/set", {"workspaceId": airbyte.workspace, "accountTenantId": TENANT, "accountWorkspaceId": WORKSPACE})
         for name in SCENARIOS:

@@ -4,7 +4,7 @@ Design and task breakdown for the Cherragon Airbyte distribution.
 
 | | |
 |---|---|
-| Status | Draft for review. Design only; no code has been written. |
+| Status | Being implemented on local branches. The ABF-00 approval gate was waived for this work by the owner on 2026-12-25. |
 | Date | 2026-12-25 |
 | Platform revision read | `c5fc719fd0` (base `63d665f644`) |
 | CDK revision read | `v7.53.0` |
@@ -103,14 +103,16 @@ Many of the 501 also offer a login through an API key or password alongside othe
 
 ### 4.1 Saved reference
 
-A source stores a reference, never a secret. The platform already stores secrets as per-field references through `secret_config` and `secret_reference`, with a storage ID for each reference. Account becomes a new storage type in that system.
+A source stores a reference, never a secret. Each field that the connected account fills holds:
 
-- Add `ACCOUNT` to `SecretStorageType` (domain model, database enum and `config.yaml`).
-- The coordinate is `account:<binding_id>#<part>`, where `part` names a component such as `value`, `username`, `password` or `oauth`.
-- An `ACCOUNT` storage is read-only. Writes and deletes through it are refused.
-- It is **never a workspace's default storage**. Otherwise secrets pasted into other sources would be sent to it.
+```json
+{ "_secret": "account:<binding_id>/<profile_id>#<part>" }
+```
 
-`SecretStorageScopeType` has only organization and workspace scopes, so one `ACCOUNT` storage row is created for each organization that uses the feature.
+- `part` names a component: `username` and `password` for a login, the key names for a structured secret, and `value` for everything else.
+- This is the shape Airbyte already uses for a secret kept in an outside store, so reading, copying and showing a source need no new storage type and no new rows.
+- The coordinate is parsed strictly. Only an exact match counts as a reference to a connected account.
+- The profile is part of the reference, so the Workload API can check it again when a job starts.
 
 ### 4.2 Choosing a credential
 
@@ -124,18 +126,20 @@ A source create, update or check request names the credential explicitly:
 }
 ```
 
+Reading a source returns the same list, and shows a mask in the fields the account fills.
+
 The server then:
 
 1. Confirms the caller may edit sources in the workspace, using the existing source authorization rules.
 2. Maps the Airbyte workspace to its Account tenant and workspace.
 3. Asks the authority to describe the binding: provider, kind, granted scopes and status. No secret is returned.
 4. Confirms the provider matches the profile and the required scopes are granted.
-5. Writes references into the profile's fields and placeholders into its non-secret fields.
-6. Validates the result against the connector spec as usual.
+5. Writes references into the profile's fields and fixed values into its non-secret fields.
+6. Validates the result against the connector spec as usual, with a text placeholder in place of each reference.
 
-`SecretCoordinateInputValidator` must refuse a raw `account:` coordinate typed into a config field. The `credentialBindings` field is the only way in, so a user cannot reference a binding that was never checked.
+A raw `account:` coordinate typed into a config field is refused, in both forms Airbyte accepts for outside secrets. The `credentialBindings` field is the only way in, so a user cannot reference a binding that was never checked.
 
-**Workspace mapping.** A new table, `account_workspace_mapping`, holds `workspace_id`, `account_tenant_id` and `account_workspace_id`. Only an instance administrator can change it. Jobs never accept tenant IDs from a request.
+**Workspace mapping.** A new table, `account_workspace_mapping`, holds `workspace_id`, `account_tenant_id` and `account_workspace_id`. Only an instance administrator can change it, through `POST /api/v1/account_workspace_mappings/set`. Jobs never accept tenant IDs from a request.
 
 ### 4.3 Credential profiles
 
@@ -151,12 +155,14 @@ A profile describes how one connector consumes one kind of credential. Profiles 
 | Secret fields | `credentials.client_id`, `client_secret`, `client_refresh_token` |
 | Placeholder fields | any required non-secret field, with a schema-valid value |
 | Account details | extra values such as an instance URL |
-| Tested images | image digests that passed qualification |
+| Image | the Cherragon-built image, for renewable mode only |
 
 - Generate a first draft from each connector's `advanced_auth` block where one exists. This covers 33 of the 63 renewable connectors. Write the other 30 by hand from their manifests.
 - Declared scopes are a starting point, not the answer. Gmail's spec declares `gmail.modify`, which is wider than reading needs.
 - Generate the **scope documentation** from this catalogue, so the connection screen and the runtime check use the same list.
 - Some connectors need more than a token, for example an instance URL. The profile names the value, and Account returns it as non-secret details. If Account cannot, the user types it as today.
+
+The catalogue is `credential-profiles.yaml` in `airbyte-domain:services`. `CREDENTIAL_AUTHORITY_PROFILES_FILE` replaces it. A mistake in it stops startup.
 
 Only a profile for a known connector definition can be used. Without one, the source keeps today's manual setup.
 
@@ -170,31 +176,35 @@ The **Workload API** opens attempts. It already authenticates data planes, store
 
 | Request | Response |
 |---|---|
-| `workloadId` | For each binding: attempt ID, tenant and workspace IDs, expiry, authority URL |
-| For each binding: SHA-256 digest of a new 32-byte secret | |
+| `workloadId` | Authority URL and, for a private certificate authority, its certificate |
+| For each binding: its profile and the SHA-256 digest of a new 32-byte secret | For each binding: attempt ID, mode, tenant and workspace IDs, expiry |
 
 The Workload API:
 
 1. Confirms the calling data plane owns the workload, using the existing `WorkloadIdRule`, and that the workload is not finished.
-2. Reads the bindings from the **stored workload input**, not from the request. This also covers a check on a source that has not been saved yet.
-3. Confirms the connector image is allowed for the mode (section 8).
+2. Confirms the **stored workload input** contains each requested binding. This also covers a check on a source that has not been saved yet.
+3. Confirms the connector is not custom, matches the profile and, for renewable mode, runs on the profile's image.
 4. Opens one attempt per binding with the authority. The operation is check, discover or read.
 5. Records the attempt in a new `credential_attempt` table: attempt ID, workload ID, binding ID, status and expiry. No secret or digest is stored.
 
 If the init container restarts, it makes a new secret and opens a new attempt. The older attempt for that workload and binding is cancelled first.
 
-The attempt expires at the job's maximum duration plus one hour, capped by Account's limit (73 hours by default for stored credentials).
+| Attempt | Expires after |
+|---|---|
+| Material or fixed token | 15 minutes. It is only used while the job starts |
+| Renewable, check or discover | 2 hours |
+| Renewable, read | 73 hours, set with `CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION` |
 
 ### 5.2 Filling the config
 
-`ConnectorSecretsHydrator.hydrateConfig` is the single place that check, discover and sync already use. It gains one branch for `ACCOUNT` references. The branch must run before the current `isConfiguredFromEnvironment` check.
+`ConnectorSecretsHydrator.hydrateConfig` is the single place that check, discover and sync already use. It gains one branch for account references, which never reach the usual secret stores.
 
-The hydrator needs the workload ID to open an attempt, so `SecretHydrationContext` gains it. Other callers, such as the direct job runner and server-side hydration, refuse `ACCOUNT` references with a clear error in this version.
+Only the workload init container can collect them, and only for a source. Destinations and other callers, such as the direct job runner, fail with a clear error.
 
 | Mode | Action |
 |---|---|
-| Material | Call `/v1/credentials/resolve`, write each part into its field, then settle the attempt |
-| Fixed token | Call `/v1/credentials/token`, write the token into its field, then settle. Fail if the token could expire before the job's maximum duration |
+| Material | Call `/v1/credentials/resolve`, write each part into its field |
+| Fixed token | Call `/v1/credentials/token`, write the token into its field. Fail if the token could expire before the job's maximum duration |
 | Renewable token | Write a fixed placeholder into the secret fields and create the attempt file |
 
 Nested fields and several bindings in one source are supported, such as a database password plus an SSH key. A resolved part goes to exactly the field its reference occupies.
@@ -213,12 +223,13 @@ Renewable tokens need the attempt inside the connector container. The init conta
     "client_id": "<attempt id>",
     "client_secret": "<attempt secret>",
     "expires_at": "<timestamp>",
-    "ca_file": "<optional path>"
+    "ca_file": "<optional path>",
+    "allow_http": "<true only in local tests>"
   }
 }
 ```
 
-The launcher sets `AIRBYTE_MANAGED_CREDENTIALS_FILE` to its path on source connector containers.
+The launcher sets `AIRBYTE_MANAGED_CREDENTIALS_FILE` to its path when the source uses a connected account. The file itself exists only in renewable mode.
 
 **Why a separate file and not a config field:** connectors validate the config against their own schema, may print parts of it, and can send the whole config back to be saved. A separate file avoids all three.
 
@@ -234,7 +245,7 @@ Version 1 allows one renewable credential per source. None of the 63 manifests d
 
 Connectors can ask the platform to save an updated config. That config contains real values, so saving it would replace the reference with a copied secret.
 
-The init container records which fields hold `ACCOUNT` references. `ConnectorConfigUpdater` replaces those fields with Airbyte's existing secrets mask before saving, which already means "keep the stored value". Other changed fields are saved normally. Both callers need this: the sync orchestrator and the check/discover sidecar.
+`ConnectorConfigUpdater` therefore sets `preserveCredentialBindings` on its source update. The server then puts back every saved reference, whatever value arrived for it. Other changed fields are saved normally. This covers both callers: the sync orchestrator and the check/discover sidecar.
 
 ## 6. CDK: token renewal
 
@@ -277,9 +288,9 @@ A low-code connector image is the `source-declarative-manifest` base image plus 
 
 1. Build the Cherragon base image from the CDK fork.
 2. Rebuild each connector from that base with its **published manifest and components unchanged**. Record the digest of each input.
-3. Point the connector definition at the rebuilt image.
+3. Name the rebuilt image in the connector's profile.
 
-The other sources keep their upstream images. Rebuilding also moves a connector to the newer CDK, so each one needs the regression check in section 10.
+The platform runs that image only for sources that use the profile. Every other source, including manual ones for the same connector, keeps its upstream image and the connector definition does not change. Rebuilding also moves a connector to the newer CDK, so each one needs the regression check in section 10.
 
 Python connectors are outside this hook. Each needs its own small change, or remains on manual setup.
 
@@ -314,7 +325,7 @@ It is a test module, is not in the Helm chart, and its image is not published.
 3. **Provider match.** A binding can only be used by a profile for the same provider.
 4. **Server address.** Where a user can type the API host, the profile must limit it to the provider's domains. Databases are excluded, because their host belongs with the login.
 5. **No secret in logs, metrics, errors, workload records, database rows or images.**
-6. **HTTPS outside tests.** A private certificate authority is supported through a mounted CA file. Certificate checks cannot be disabled.
+6. **HTTPS outside tests.** A private certificate authority is supported through a certificate file on the server, which jobs receive when they start. Certificate checks cannot be disabled.
 7. **Fail closed.** If the authority is unavailable at start, the job fails as a temporary error. It never falls back to an old secret.
 
 As in Airbyte today, material secrets exist in the job's private config volume while the pod runs.
@@ -362,10 +373,12 @@ End-to-end acceptance:
 2. **Renewable OAuth:** a Gmail connector against the fake API, with tokens that expire at least three times in one sync. No records are lost or duplicated, and the provider token URL is never called.
 3. **Rotating connector:** one of the 26, showing the saved config does not change after a sync.
 4. **Session login:** one session-token connector on its unmodified upstream image.
-5. **Revoked mid-sync:** the job stops with a clear message.
+5. **Account lost mid-sync:** the job stops without retrying. If the account was disconnected at the authority, the message says to reconnect it. If the provider itself revoked access, the provider refuses the current token first, so its own "Unauthorized" error is shown.
 6. **Authority outage:** a two-minute outage during a sync recovers.
 7. **Secret search:** known fake secrets do not appear in logs, the database, workload records or images.
 8. **Feature off:** existing tests pass and behaviour is unchanged.
+
+`tools/credential-fixture/README.md` says how to run 1, 2, 5, 6 and 7. Items 3 and 4 have no scenario yet.
 
 ## 11. Tasks
 
@@ -377,7 +390,8 @@ IDs are local to this document and need mapping to the ABF plan. Each task is on
 |---|---|---|---|
 | F1 | Fixture provider and contract tests | – | It serves both data endpoints, the control operations and every fault in section 7 |
 | P1 | `CredentialAuthority` interface, settings and feature switch | F1 | A client passes the contract tests against the fixture |
-| P2 | `ACCOUNT` storage type, `account_workspace_mapping` and `credential_attempt` tables | – | Migrations pass on a new and an existing database |
+| P0 | Make the public source build outside Airbyte's private repository | – | The platform compiles |
+| P2 | `account_workspace_mapping` and `credential_attempt` tables | – | Migrations pass on a new and an existing database |
 | P3 | Profile catalogue, loader and generator from `advanced_auth` | – | Postgres and Gmail profiles load; an invalid profile stops startup |
 
 ### Phase 2: stored credentials, proven with Postgres
@@ -430,8 +444,6 @@ R5 must move existing sources first. Removing the forks before that would break 
 
 To confirm during implementation:
 
-- `airbyte-workload-api-server` does not list `airbyte-domain:services` as a direct dependency today. The new attempt service belongs there, so P5 adds it.
-- The secrets mask keeps an `ACCOUNT` reference unchanged through a full source update (P7 tests this).
 - Each connector works on CDK 7.53.0. That version is still subject to the joint ABF-00 review.
 - The Elastic License 2.0 terms fit how Cherragon will offer this distribution. This needs a legal answer, not an engineering one.
 

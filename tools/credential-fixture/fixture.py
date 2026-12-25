@@ -77,9 +77,18 @@ class Authority:
         with self.lock:
             self.journal.append({"at": time.time(), **event})
 
+    def add_fault(self, fault):
+        """Makes an endpoint fail for the next call, for `count` calls, or for `seconds`."""
+        with self.lock:
+            self.faults.append(fault | ({"until": time.time() + fault["seconds"]} if "seconds" in fault else {}))
+
     def take_fault(self, endpoint):
         with self.lock:
             for fault in self.faults:
+                if "until" in fault:
+                    if fault["endpoint"] == endpoint and time.time() < fault["until"]:
+                        return dict(fault)
+                    continue
                 if fault["endpoint"] == endpoint and fault.get("count", 1) > 0:
                     fault["count"] = fault.get("count", 1) - 1
                     return dict(fault)
@@ -226,8 +235,9 @@ class Authority:
             issued = self.tokens.get(token)
             if issued is None:
                 return False
-            active = self.bindings[issued["binding_id"]].get("status", "active") == "active"
-            return active and (issued["expires_at"] is None or issued["expires_at"] > time.time())
+            # "disconnected" ends access at the account service only. "revoked" ends it at the provider too.
+            accepted = self.bindings[issued["binding_id"]].get("status") != "revoked"
+            return accepted and (issued["expires_at"] is None or issued["expires_at"] > time.time())
 
 
 class FakeGmail:
@@ -377,7 +387,7 @@ def handler(authority, gmail, control_token):
                     self.body()
                     raise Refused(400, "invalid_grant")
                 if path == "/test/faults":
-                    authority.faults.append(self.json_body())
+                    authority.add_fault(self.json_body())
                     return {"ok": True}
                 if path == "/test/bindings":
                     changes = self.json_body()

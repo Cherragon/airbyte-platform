@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Starts an isolated Airbyte in its own kind cluster, with the fixture as its account service.
 #
-# Usage: up.sh <work-dir> [fixture|airbyte]
-# With no part it sets up both. Repeat a part to apply a change to it.
+# Usage: up.sh <work-dir> [fixture|images|install]
+# With no part it does all three in order. Repeat a part to apply a change to it.
 # The work directory receives the cluster's kubeconfig and throwaway certificates. The user's own
 # kubeconfig is never touched. Remove everything with:
 #   kind delete cluster --name cherragon-credentials-e2e --kubeconfig <work-dir>/kubeconfig
@@ -18,6 +18,7 @@ arch=$(docker version --format "{{.Server.Arch}}")
 cluster=cherragon-credentials-e2e
 node_image=kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f
 gmail_image=cherragon/source-gmail:managed-local
+gmail_base=${GMAIL_BASE_IMAGE:-$gmail_image} # built by bin/build_managed_connector.py in the Python CDK
 export KUBECONFIG=$work/kubeconfig
 
 # Certificates for the fixture, and for the names of the Google services it stands in for.
@@ -43,7 +44,7 @@ fixture() {
   # The connector under test is unchanged, except that it trusts the fake Gmail's certificate.
   mkdir -p "$work/gmail"
   cp "$work/ca.pem" "$work/gmail/ca.pem"
-  printf 'FROM %s\nUSER root\nCOPY ca.pem /tmp/ca.pem\nRUN cat /tmp/ca.pem >> "$(python -m certifi)"\nUSER airbyte\n' "$gmail_image" >"$work/gmail/Dockerfile"
+  printf 'FROM %s\nUSER root\nCOPY ca.pem /tmp/ca.pem\nRUN cat /tmp/ca.pem >> "$(python -m certifi)"\nUSER airbyte\n' "$gmail_base" >"$work/gmail/Dockerfile"
   docker build -q -t cherragon/source-gmail:e2e-trust "$work/gmail"
   load python:3.13-slim postgres:13-alpine cherragon/source-gmail:e2e-trust
   docker exec "$cluster-control-plane" ctr --namespace=k8s.io images tag --force \
@@ -69,11 +70,14 @@ fixture() {
   kubectl -n fixture rollout status deployment --timeout=180s
 }
 
-airbyte() {
+images() {
   local services=(server worker workload-api-server workload-launcher cron bootloader container-orchestrator connector-sidecar workload-init-container db)
   services=("${services[@]/#/airbyte/}")
   load "${services[@]/%/:credentials-e2e}" airbyte/source-postgres:3.8.11 airbyte/destination-postgres:3.0.24 \
     temporalio/server:1.30.8 temporalio/admin-tools:1.30.8 airbyte/minio:RELEASE.2023-11-20T22-40-07Z
+}
+
+install_airbyte() {
   kind get kubeconfig --name "$cluster" --internal >"$work/kubeconfig-internal"
   docker run --rm --network kind -v "$repo/charts/v2/airbyte:/chart:ro" -v "$here/values.yaml:/values.yaml:ro" \
     -v "$work/kubeconfig-internal:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig alpine/helm:3.19.0 \
@@ -82,10 +86,12 @@ airbyte() {
 }
 
 case $part in
-  fixture | airbyte) "$part" ;;
+  fixture | images) "$part" ;;
+  install) install_airbyte ;;
   all)
     fixture
-    airbyte
+    images
+    install_airbyte
     ;;
   *) echo "unknown part: $part" >&2 && exit 2 ;;
 esac

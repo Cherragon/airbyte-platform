@@ -120,6 +120,21 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual((status, described["provider"], described["kind"]), (200, "google", "oauth"))
         self.assertNotIn("value", self.control("bindings/describe", {**SCOPE, "binding_id": POSTGRES})[1])
 
+    def test_an_outage_lasts_as_long_as_asked(self):
+        attempt = self.open(GMAIL)
+        self.call("POST", "/test/faults", json.dumps({"endpoint": "token", "status": 503, "seconds": 1}))
+        self.assertEqual([self.token(attempt)[0] for _ in range(3)], [503] * 3)
+        time.sleep(1.1)
+        self.assertEqual(self.token(attempt)[0], 200)
+
+    def test_a_disconnected_account_keeps_its_last_token_and_a_revoked_one_does_not(self):
+        attempt = self.open(GMAIL)
+        headers = {"Authorization": f"Bearer {self.token(attempt)[1]['access_token']}"}
+        for status, expected in (("disconnected", 200), ("revoked", 401)):
+            self.call("POST", "/test/bindings", json.dumps({"binding_id": GMAIL, "status": status}))
+            self.assertEqual(self.token(attempt)[0], 403)
+            self.assertEqual(self.call("GET", "/gmail/v1/users/me/profile", headers=headers)[0], expected)
+
     def test_revoked_binding_and_faults(self):
         attempt = self.open(GMAIL)
         self.call("POST", "/test/faults", json.dumps({"endpoint": "token", "status": 503, "count": 1, "retry_after": 1}))
