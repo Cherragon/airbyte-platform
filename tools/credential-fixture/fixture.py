@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Fake account service and fake provider, for tests only.
+
+Implements the wire contract in Account's `credential-token.v1.yaml` for
+`/v1/credentials/token` and `/v1/credentials/resolve`, plus a plain HTTP version of the control
+operations Airbyte needs (describe, open, settle). It holds fake data only. Never deploy it.
+
+Standard library only, so any repository or container with Python 3.11+ can run it:
+
+    python3 fixture.py --bindings bindings.example.json --port 8600
+"""
+
+import argparse
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import ssl
+import threading
+import time
+import uuid
+from base64 import urlsafe_b64encode
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, parse_qsl, urlsplit
+
+MAX_BODY = 4096
+SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+TOKEN_FIELDS = {"tenant_id", "workspace_id", "grant_type", "client_id", "client_secret"}
+RESOLVE_FIELDS = {"tenant_id", "workspace_id", "client_id", "client_secret"}
+MATERIAL_KINDS = {"api_key", "bearer_token", "username_password", "structured"}
+OPERATIONS = {"check", "discover", "read"}
+
+
+class Refused(Exception):
+    def __init__(self, status, error, headers=None):
+        super().__init__(error)
+        self.status, self.error, self.headers = status, error, headers or {}
+
+
+def is_uuid(value):
+    try:
+        return isinstance(value, str) and str(uuid.UUID(value)) == value and uuid.UUID(value).int != 0
+    except ValueError:
+        return False
+
+
+def parse_time(value):
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError("a time needs a zone")
+    return parsed.timestamp()
+
+
+def unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError("duplicate field")
+    return result
+
+
+class Authority:
+    """Bindings, attempts and issued provider tokens. All state is in memory."""
+
+    def __init__(self, bindings):
+        self.lock = threading.RLock()
+        self.bindings = {binding["binding_id"]: dict(binding) for binding in bindings}
+        self.attempts = {}
+        self.tokens = {}
+        self.current = {}
+        self.faults = []
+        self.journal = []
+
+    def record(self, **event):
+        with self.lock:
+            self.journal.append({"at": time.time(), **event})
+
+    def take_fault(self, endpoint):
+        with self.lock:
+            for fault in self.faults:
+                if fault["endpoint"] == endpoint and fault.get("count", 1) > 0:
+                    fault["count"] = fault.get("count", 1) - 1
+                    return dict(fault)
+        return {}
+
+    # Control operations.
+
+    def binding(self, body):
+        binding = self.bindings.get(body.get("binding_id"))
+        if (
+            binding is None
+            or binding["tenant_id"] != body.get("tenant_id")
+            or binding["workspace_id"] != body.get("workspace_id")
+        ):
+            raise Refused(404, "not_found")
+        return binding
+
+    def describe(self, body):
+        with self.lock:
+            binding = self.binding(body)
+            return {
+                "binding_id": binding["binding_id"],
+                "name": binding.get("name", binding["provider"]),
+                "provider": binding["provider"],
+                "kind": binding["kind"],
+                "status": binding.get("status", "active"),
+                "scopes": binding.get("scopes", []),
+                "details": binding.get("details", {}),
+                "parts": self.parts(binding),
+            }
+
+    @staticmethod
+    def parts(binding):
+        if binding["kind"] == "username_password":
+            return ["password", "username"]
+        if binding["kind"] == "structured":
+            return sorted(binding["value"])
+        return ["value"]
+
+    def open(self, body):
+        digest = body.get("authentication_digest", "")
+        if (
+            not is_uuid(body.get("attempt_id"))
+            or not is_uuid(body.get("operation_id"))
+            or body.get("operation") not in OPERATIONS
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+        ):
+            raise Refused(400, "invalid_request")
+        try:
+            expires_at = parse_time(body["expires_at"])
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise Refused(400, "invalid_request") from None
+        if expires_at <= time.time():
+            raise Refused(400, "invalid_request")
+        with self.lock:
+            binding = self.binding(body)
+            if binding.get("status", "active") != "active":
+                raise Refused(403, "access_denied")
+            attempt = {
+                "tenant_id": body["tenant_id"],
+                "workspace_id": body["workspace_id"],
+                "binding_id": body["binding_id"],
+                "operation": body["operation"],
+                "operation_id": body["operation_id"],
+                "digest": digest,
+                "expires_at": expires_at,
+                "status": "active",
+            }
+            existing = self.attempts.setdefault(body["attempt_id"], attempt)
+            if existing != attempt:
+                raise Refused(409, "conflict")
+        return {"attempt_id": body["attempt_id"], "status": "active", "expires_at": body["expires_at"]}
+
+    def settle(self, body):
+        if body.get("status") not in {"settled", "canceled"}:
+            raise Refused(400, "invalid_request")
+        with self.lock:
+            attempt = self.attempts.get(body.get("attempt_id"))
+            if attempt is None or attempt["tenant_id"] != body.get("tenant_id"):
+                raise Refused(404, "not_found")
+            if attempt["status"] == "active":
+                attempt["status"] = body["status"]
+            return {"attempt_id": body["attempt_id"], "status": attempt["status"]}
+
+    # Data operations, as in credential-token.v1.yaml.
+
+    def authenticate(self, fields):
+        if not all(is_uuid(fields.get(name)) for name in ("tenant_id", "workspace_id", "client_id")):
+            raise Refused(400, "invalid_request")
+        secret = fields.get("client_secret")
+        if not isinstance(secret, str) or not SECRET_PATTERN.fullmatch(secret):
+            raise Refused(400, "invalid_request")
+        attempt = self.attempts.get(fields["client_id"])
+        digest = hashlib.sha256(secret.encode()).hexdigest()
+        if (
+            attempt is None
+            or not hmac.compare_digest(attempt["digest"], digest)
+            or attempt["tenant_id"] != fields["tenant_id"]
+            or attempt["workspace_id"] != fields["workspace_id"]
+            or attempt["status"] != "active"
+            or attempt["expires_at"] <= time.time()
+        ):
+            raise Refused(401, "invalid_client")
+        binding = self.bindings[attempt["binding_id"]]
+        if binding.get("status", "active") != "active":
+            raise Refused(403, "access_denied")
+        return attempt, binding
+
+    def token(self, fields):
+        if set(fields) != TOKEN_FIELDS or fields["grant_type"] != "client_credentials":
+            raise Refused(400, "invalid_request")
+        with self.lock:
+            attempt, binding = self.authenticate(fields)
+            if binding["kind"] != "oauth":
+                raise Refused(403, "access_denied")
+            now = time.time()
+            ttl = binding.get("token_ttl_seconds", 3600)
+            token, expires_at = self.current.get(binding["binding_id"], (None, 0))
+            # Account also refuses to hand out a token that is about to expire.
+            if token is None or (ttl is not None and expires_at - now < ttl / 4):
+                token = "fixture-access-" + secrets.token_urlsafe(24)
+                expires_at = None if ttl is None else now + ttl
+                self.current[binding["binding_id"]] = (token, expires_at or 0)
+                self.tokens[token] = {"binding_id": binding["binding_id"], "expires_at": expires_at}
+            response = {"access_token": token, "token_type": "Bearer"}
+            if ttl is not None:
+                usable = min((expires_at - now) / 2, attempt["expires_at"] - now)
+                response["expires_in"] = max(1, int(usable))
+            return response
+
+    def resolve(self, fields):
+        if set(fields) != RESOLVE_FIELDS:
+            raise Refused(400, "invalid_request")
+        with self.lock:
+            _, binding = self.authenticate(fields)
+            if binding["kind"] not in MATERIAL_KINDS:
+                raise Refused(403, "access_denied")
+            return {"kind": binding["kind"], "value": binding["value"]}
+
+    def valid_provider_token(self, header):
+        token = (header or "").removeprefix("Bearer ")
+        with self.lock:
+            issued = self.tokens.get(token)
+            if issued is None:
+                return False
+            active = self.bindings[issued["binding_id"]].get("status", "active") == "active"
+            return active and (issued["expires_at"] is None or issued["expires_at"] > time.time())
+
+
+class FakeGmail:
+    """The Gmail API routes that `source-gmail` reads."""
+
+    def __init__(self, messages, page_size, delay):
+        self.messages, self.page_size, self.delay = messages, page_size, delay
+
+    @staticmethod
+    def message(index):
+        text = urlsafe_b64encode(f"message {index}".encode()).decode()
+        return {
+            "id": f"m{index:05d}",
+            "threadId": f"t{index:05d}",
+            "labelIds": ["INBOX"],
+            "snippet": f"message {index}",
+            "historyId": str(index),
+            "internalDate": str(1735689600000 + index * 1000),
+            "payload": {"partId": "", "mimeType": "text/plain", "body": {"size": 10, "data": text}},
+            "sizeEstimate": 100,
+        }
+
+    def listing(self, kind, prefix, query, size):
+        start = int(query.get("pageToken", ["0"])[0])
+        end = min(start + self.page_size, size)
+        items = [{"id": f"{prefix}{i:05d}", "threadId": f"t{i:05d}"} for i in range(start, end)]
+        result = {kind: items, "resultSizeEstimate": size}
+        if end < size:
+            result["nextPageToken"] = str(end)
+        return result
+
+    def get(self, path, query):
+        time.sleep(self.delay)
+        parts = path.removeprefix("/gmail/v1/users/").split("/")[1:]
+        if parts == ["profile"]:
+            return {"emailAddress": "fixture@example.test", "messagesTotal": self.messages, "threadsTotal": self.messages, "historyId": "1"}
+        if parts == ["messages"]:
+            return self.listing("messages", "m", query, self.messages)
+        if parts == ["threads"]:
+            return self.listing("threads", "t", query, self.messages)
+        if len(parts) == 2 and parts[0] == "messages":
+            return self.message(int(parts[1][1:]))
+        if len(parts) == 2 and parts[0] == "threads":
+            index = int(parts[1][1:])
+            return {"id": parts[1], "historyId": str(index), "messages": [self.message(index)]}
+        if parts == ["labels"]:
+            return {"labels": [{"id": "INBOX", "name": "INBOX", "type": "system"}]}
+        if len(parts) == 2 and parts[0] == "labels":
+            return {"id": parts[1], "name": parts[1], "type": "system", "messagesTotal": self.messages}
+        if parts == ["drafts"]:
+            return {"drafts": []}
+        raise Refused(404, "not_found")
+
+
+def handler(authority, gmail, control_token):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "credential-fixture"
+
+        def log_message(self, *_):
+            """Requests go to the journal, which never holds a secret."""
+
+        def reply(self, status, body, headers=None):
+            raw = json.dumps(body).encode()
+            self.send_response(status)
+            for name, value in {
+                "Content-Type": "application/json",
+                "Content-Length": str(len(raw)),
+                "Cache-Control": "no-store",
+                "Pragma": "no-cache",
+                **(headers or {}),
+            }.items():
+                self.send_header(name, value)
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def body(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > MAX_BODY and not self.path.startswith("/test/"):
+                self.close_connection = True
+                raise Refused(400, "invalid_request")
+            return self.rfile.read(length)
+
+        def json_body(self):
+            try:
+                body = json.loads(self.body(), object_pairs_hook=unique_object)
+            except ValueError:
+                raise Refused(400, "invalid_request") from None
+            if not isinstance(body, dict):
+                raise Refused(400, "invalid_request")
+            return body
+
+        def form_body(self):
+            media_type = (self.headers.get("Content-Type") or "").split(";")[0].strip()
+            if media_type != "application/x-www-form-urlencoded":
+                self.body()
+                raise Refused(400, "invalid_request")
+            try:
+                return unique_object(parse_qsl(self.body().decode("ascii"), keep_blank_values=True, strict_parsing=True))
+            except ValueError:
+                raise Refused(400, "invalid_request") from None
+
+        def data(self, endpoint, read_fields, operation):
+            fields = read_fields()
+            fault = authority.take_fault(endpoint)
+            time.sleep(fault.get("delay", 0))
+            if urlsplit(self.path).query or self.headers.get("Authorization"):
+                raise Refused(400, "invalid_request")
+            if fault.get("status"):
+                error = {401: "invalid_client", 403: "access_denied", 400: "invalid_request"}.get(fault["status"], "temporarily_unavailable")
+                retry = {"Retry-After": str(fault["retry_after"])} if "retry_after" in fault else {}
+                raise Refused(fault["status"], error, retry)
+            response = operation(fields)
+            if fault.get("omit_expires_in"):
+                response.pop("expires_in", None)
+            return response
+
+        def control(self, operation):
+            body = self.json_body()
+            expected = f"Bearer {control_token}"
+            if not hmac.compare_digest(self.headers.get("Authorization") or "", expected):
+                raise Refused(401, "unauthenticated")
+            fault = authority.take_fault("control")
+            if fault.get("status"):
+                raise Refused(fault["status"], "temporarily_unavailable")
+            return operation(body)
+
+        def route(self, method):
+            path = urlsplit(self.path).path
+            if method == "POST":
+                if path == "/v1/credentials/token":
+                    return self.data("token", self.form_body, authority.token)
+                if path == "/v1/credentials/resolve":
+                    return self.data("resolve", self.json_body, authority.resolve)
+                if path == "/control/v1/bindings/describe":
+                    return self.control(authority.describe)
+                if path == "/control/v1/attempts/open":
+                    return self.control(authority.open)
+                if path == "/control/v1/attempts/settle":
+                    return self.control(authority.settle)
+                if path == "/token":
+                    # Stands in for the provider's own token URL. A managed connector must never call it.
+                    self.body()
+                    raise Refused(400, "invalid_grant")
+                if path == "/test/faults":
+                    authority.faults.append(self.json_body())
+                    return {"ok": True}
+                if path == "/test/bindings":
+                    changes = self.json_body()
+                    with authority.lock:
+                        authority.bindings.setdefault(changes["binding_id"], {}).update(changes)
+                    return {"ok": True}
+            if method == "GET":
+                if path == "/health":
+                    return {"ok": True}
+                if path == "/test/journal":
+                    return {"events": authority.journal}
+                if path == "/test/attempts":
+                    return {"attempts": {k: {n: v for n, v in a.items() if n != "digest"} for k, a in authority.attempts.items()}}
+                if path.startswith("/gmail/v1/users/"):
+                    if not authority.valid_provider_token(self.headers.get("Authorization")):
+                        raise Refused(401, "UNAUTHENTICATED")
+                    return gmail.get(path, parse_qs(urlsplit(self.path).query))
+            self.body()
+            raise Refused(404, "not_found")
+
+        def handle_method(self, method):
+            path, status, headers = urlsplit(self.path).path, 200, {}
+            try:
+                body = self.route(method)
+            except Refused as refused:
+                status, body, headers = refused.status, {"error": refused.error}, refused.headers
+            if not path.startswith("/test/") and path != "/health":
+                authority.record(method=method, path=path, status=status)
+            self.reply(status, body, headers)
+
+        def do_GET(self):
+            self.handle_method("GET")
+
+        def do_POST(self):
+            self.handle_method("POST")
+
+    return Handler
+
+
+def serve(bindings, host="127.0.0.1", port=0, control_token="fixture-control", messages=60, page_size=10, delay=0.0):
+    """Bind the fixture. Returns the server and its authority; the caller runs `serve_forever`."""
+    authority = Authority(bindings)
+    server = ThreadingHTTPServer((host, port), handler(authority, FakeGmail(messages, page_size, delay), control_token))
+    server.daemon_threads = True
+    return server, authority
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--bindings", required=True, help="JSON file with a list of bindings")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8600)
+    parser.add_argument("--tls-port", type=int, help="also serve HTTPS on this port, with the same state")
+    parser.add_argument("--control-token", default="fixture-control")
+    parser.add_argument("--cert")
+    parser.add_argument("--key")
+    parser.add_argument("--messages", type=int, default=60, help="fake Gmail messages")
+    parser.add_argument("--page-size", type=int, default=10)
+    parser.add_argument("--delay", type=float, default=0.0, help="seconds each fake Gmail call takes")
+    args = parser.parse_args()
+    with open(args.bindings, encoding="utf-8") as file:
+        bindings = json.load(file)
+    server, _ = serve(bindings, args.host, args.port, args.control_token, args.messages, args.page_size, args.delay)
+    if args.tls_port:
+        secure = ThreadingHTTPServer((args.host, args.tls_port), server.RequestHandlerClass)
+        secure.daemon_threads = True
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.cert, args.key)
+        secure.socket = context.wrap_socket(secure.socket, server_side=True)
+        threading.Thread(target=secure.serve_forever, daemon=True).start()
+    print(f"credential fixture on {args.host}:{server.server_address[1]}, started {datetime.now(timezone.utc).isoformat()}", flush=True)
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
