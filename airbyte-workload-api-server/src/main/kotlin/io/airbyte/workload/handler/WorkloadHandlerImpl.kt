@@ -8,6 +8,7 @@ import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.WorkloadType
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.services.DataplaneGroupService
+import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.featureflag.Empty
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.UseDeadlineInWorkloadMonitorQueries
@@ -47,6 +48,7 @@ class WorkloadHandlerImpl(
   private val airbyteWorkloadApiClientConfig: AirbyteWorkloadApiClientConfig,
   private val featureFlagClient: FeatureFlagClient,
   private val dataplaneGroupService: DataplaneGroupService,
+  private val credentialAttemptService: CredentialAttemptService,
 ) : WorkloadHandler {
   override fun getWorkload(workloadId: String): ApiWorkload {
     val workload = getDomainWorkload(workloadId)
@@ -155,6 +157,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.cancelWorkload(workloadId, source, reason)
     }
+    credentialAttemptService.endForWorkload(workloadId, canceled = true)
   }
 
   override fun failWorkload(
@@ -166,6 +169,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.failWorkload(workloadId, source, reason, dataplaneVersion)
     }
+    credentialAttemptService.endForWorkload(workloadId, canceled = false)
   }
 
   override fun succeedWorkload(
@@ -175,6 +179,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.succeedWorkload(workloadId, dataplaneVersion)
     }
+    credentialAttemptService.endForWorkload(workloadId, canceled = false)
   }
 
   override fun setWorkloadStatusToRunning(

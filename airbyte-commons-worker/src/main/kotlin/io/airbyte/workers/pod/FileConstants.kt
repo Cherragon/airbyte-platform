@@ -28,6 +28,10 @@ object FileConstants {
   const val NAMESPACE_MAPPING_FILE = "namespace-mapping.json"
   const val INPUT_STATE_FILE = "inputState.json"
 
+  // lets a source renew tokens from a connected account
+  const val MANAGED_CREDENTIALS_FILE = "managedCredentials.json"
+  const val MANAGED_CREDENTIALS_CA_FILE = "managedCredentialsCa.pem"
+
   // marker files
   const val TERMINATION_MARKER_FILE = "TERMINATED"
   const val KUBE_CP_SUCCESS_MARKER_FILE = "FINISHED_UPLOADING"

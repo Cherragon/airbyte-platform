@@ -222,7 +222,7 @@ class ReplicationInputHydrator(
     try {
       val sourceConfig =
         InlinedConfigWithSecretRefs(replicationActivityInput.sourceConfiguration!!).toConfigWithRefs()
-      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext)
+      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext.copy(isSource = true))
     } catch (e: SecretCoordinateException) {
       val attrs =
         mutableListOf(

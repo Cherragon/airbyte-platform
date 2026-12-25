@@ -1,0 +1,171 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.initContainer.hydration
+
+import com.fasterxml.jackson.core.JsonPointer
+import com.fasterxml.jackson.databind.node.TextNode
+import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReference
+import io.airbyte.initContainer.system.FileClient
+import io.airbyte.micronaut.runtime.AirbyteContextConfig
+import io.airbyte.workload.api.client.WorkloadApiClient
+import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
+import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.util.UUID
+
+class WorkloadCredentialHydratorTest {
+  private val workloadApi: WorkloadApiClient = mockk()
+  private val authority: CredentialAuthorityDataClient = mockk()
+  private val files = mutableMapOf<String, String>()
+  private val fileClient: FileClient =
+    mockk {
+      every { writeInputFile(any(), any(), any()) } answers { files["${thirdArg<String>()}/${firstArg<String>()}"] = secondArg() }
+    }
+  private val request = slot<WorkloadCredentialsOpenRequest>()
+  private val bindingId = UUID.randomUUID()
+
+  @Test
+  fun `a login is collected once and split into its parts`() {
+    opens(WorkloadCredentialMode.MATERIAL)
+    val secret = slot<String>()
+    every { authority.resolve(any(), any(), capture(secret)) } returns mapOf("username" to "reader", "password" to "hunter2")
+
+    val values = hydrator("sync").valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
+
+    assertEquals(mapOf("/username" to "reader", "/password" to "hunter2"), values.map { it.key.toString() to it.value.asText() }.toMap())
+    verify(exactly = 1) { authority.resolve(any(), any(), any()) }
+    val sent = request.captured.credentials.single()
+    assertEquals(sha256(secret.captured), sent.authenticationDigest)
+    assertTrue(secret.captured.matches(Regex("[A-Za-z0-9_-]{43}")))
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `a renewable login gives the connector a file and placeholders`() {
+    val opened = opens(WorkloadCredentialMode.RENEWABLE_TOKEN, caCertificate = "PEM")
+
+    val values = hydrator("sync").valuesFor(references("gmail.oauth", "/credentials/client_id" to "value"))
+
+    assertEquals(TextNode.valueOf(MANAGED_CREDENTIAL_PLACEHOLDER), values.values.single())
+    assertEquals("PEM", files["/source/managedCredentialsCa.pem"])
+    val file = Jsons.deserialize(files.getValue("/source/managedCredentials.json"))
+    val oauth = file.path("oauth")
+    assertEquals(1, file.path("version").asInt())
+    assertEquals("https://authority/v1/credentials/token", oauth.path("token_url").asText())
+    assertEquals(
+      opened.attempts
+        .single()
+        .attemptId
+        .toString(),
+      oauth.path("client_id").asText(),
+    )
+    assertEquals("/source/managedCredentialsCa.pem", oauth.path("ca_file").asText())
+    assertEquals(
+      request.captured.credentials
+        .single()
+        .authenticationDigest,
+      sha256(oauth.path("client_secret").asText()),
+    )
+    assertFalse(oauth.has("allow_http"))
+  }
+
+  @Test
+  fun `checks and discovers read the file from the config directory`() {
+    opens(WorkloadCredentialMode.RENEWABLE_TOKEN)
+
+    hydrator("check").valuesFor(references("gmail.oauth", "/client_id" to "value"))
+
+    assertEquals(setOf("/config/managedCredentials.json"), files.keys)
+  }
+
+  @Test
+  fun `a token that cannot be renewed must outlive the job`() {
+    opens(WorkloadCredentialMode.FIXED_TOKEN)
+    val references = references("example.token", "/token" to "value")
+    every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofDays(30))
+    assertEquals(
+      "token",
+      hydrator("sync")
+        .valuesFor(references)
+        .values
+        .single()
+        .asText(),
+    )
+
+    every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofMinutes(5))
+    assertThrows<AccountCredentialException> { hydrator("sync").valuesFor(references) }
+  }
+
+  @Test
+  fun `a missing part is an error, not an empty field`() {
+    opens(WorkloadCredentialMode.MATERIAL)
+    every { authority.resolve(any(), any(), any()) } returns mapOf("password" to "hunter2")
+
+    val error =
+      assertThrows<AccountCredentialException> { hydrator("sync").valuesFor(references("postgres.login", "/username" to "username")) }
+
+    assertFalse(error.message!!.contains("hunter2"))
+  }
+
+  private fun hydrator(operation: String) =
+    WorkloadCredentialHydrator(workloadApi, authority, fileClient, AirbyteContextConfig(workloadId = "workload"), operation)
+
+  private fun references(
+    profileId: String,
+    vararg fields: Pair<String, String>,
+  ) = fields.associate { (pointer, part) -> JsonPointer.compile(pointer) to AccountCredentialReference(bindingId, profileId, part) }
+
+  private fun opens(
+    mode: WorkloadCredentialMode,
+    caCertificate: String? = null,
+  ): WorkloadCredentialsOpenResponse {
+    val attemptId = UUID.randomUUID()
+    val now = OffsetDateTime.now()
+
+    fun responseFor(profileId: String) =
+      WorkloadCredentialsOpenResponse(
+        authorityUrl = "https://authority",
+        caCertificate = caCertificate,
+        allowHttp = false,
+        attempts =
+          listOf(
+            WorkloadCredentialAttempt(
+              attemptId = attemptId,
+              bindingId = bindingId,
+              profileId = profileId,
+              mode = mode,
+              tenantId = UUID(1, 1),
+              accountWorkspaceId = UUID(2, 2),
+              expiresAt = now.plusHours(1),
+              jobEndsBy = now.plusHours(1),
+            ),
+          ),
+      )
+    every { workloadApi.workloadCredentialsOpen(capture(request)) } answers {
+      responseFor(
+        request.captured.credentials
+          .single()
+          .profileId,
+      )
+    }
+    return responseFor("")
+  }
+
+  private fun sha256(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+}

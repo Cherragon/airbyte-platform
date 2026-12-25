@@ -21,6 +21,8 @@ import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadClaimRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadDepthResponse
 import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.airbyte.workload.api.domain.WorkloadHeartbeatRequest
@@ -90,6 +92,9 @@ class WorkloadApiClient internal constructor(
     api
       .dataplaneLogUploadAuthorization(DataplaneLogUploadAuthorizationRequest(dataplaneId))
       .bodyOrNull(dataplaneLogUploadAuthorizationRetryPolicy, nullableSuccessCode = 204)
+
+  fun workloadCredentialsOpen(workloadCredentialsOpenRequest: WorkloadCredentialsOpenRequest): WorkloadCredentialsOpenResponse =
+    api.workloadCredentialsOpen(workloadCredentialsOpenRequest).body()
 
   fun workloadHeartbeat(workloadHeartbeatRequest: WorkloadHeartbeatRequest) = api.workloadHeartbeat(workloadHeartbeatRequest).unit()
 

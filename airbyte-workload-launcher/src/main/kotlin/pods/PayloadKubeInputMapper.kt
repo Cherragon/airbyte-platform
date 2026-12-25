@@ -10,6 +10,7 @@ import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.ContainerOrchestratorDevImage
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.micronaut.runtime.AirbyteWorkerConfig
+import io.airbyte.micronaut.runtime.DEFAULT_CONNECTOR_CONFIG_DIR
 import io.airbyte.workers.input.getAttemptId
 import io.airbyte.workers.input.getJobId
 import io.airbyte.workers.input.getOrganizationId
@@ -17,6 +18,7 @@ import io.airbyte.workers.input.usesCustomConnector
 import io.airbyte.workers.models.CheckConnectionInput
 import io.airbyte.workers.models.DiscoverCatalogInput
 import io.airbyte.workers.models.SpecInput
+import io.airbyte.workers.pod.FileConstants
 import io.airbyte.workload.launcher.pipeline.stages.model.SyncPayload
 import io.airbyte.workload.launcher.pods.factories.ResourceRequirementsFactory
 import io.airbyte.workload.launcher.pods.factories.RuntimeEnvVarFactory
@@ -86,7 +88,8 @@ class PayloadKubeInputMapper(
     val sourceImage = input.sourceLauncherConfig.dockerImage.withImageRegistry()
     val sourceReqs = resourceRequirementsFactory.replSource(input)
     val sourceRuntimeEnvVars =
-      runTimeEnvVarFactory.replicationConnectorEnvVars(input.sourceLauncherConfig, sourceReqs, input.useFileTransfer)
+      runTimeEnvVarFactory.replicationConnectorEnvVars(input.sourceLauncherConfig, sourceReqs, input.useFileTransfer) +
+        runTimeEnvVarFactory.managedCredentialEnvVars(input.sourceConfiguration, FileConstants.SOURCE_DIR)
 
     val destinationImage = input.destinationLauncherConfig.dockerImage.withImageRegistry()
     val destinationReqs = resourceRequirementsFactory.replDestination(input)
@@ -171,7 +174,9 @@ class PayloadKubeInputMapper(
         connectionId = input.launcherConfig.connectionId,
       )
 
-    val runtimeEnvVars = runTimeEnvVarFactory.checkConnectorEnvVars(input.launcherConfig, input.getOrganizationId(), workloadId)
+    val runtimeEnvVars =
+      runTimeEnvVarFactory.checkConnectorEnvVars(input.launcherConfig, input.getOrganizationId(), workloadId) +
+        runTimeEnvVarFactory.managedCredentialEnvVars(input.checkConnectionInput.connectionConfiguration, DEFAULT_CONNECTOR_CONFIG_DIR)
     val connectorReqs = resourceRequirementsFactory.checkConnector(input)
     val initReqs = resourceRequirementsFactory.checkInit(input)
 
@@ -218,7 +223,9 @@ class PayloadKubeInputMapper(
         workerConfigs = workerConfigs,
         connectionId = input.launcherConfig.connectionId,
       )
-    val runtimeEnvVars = runTimeEnvVarFactory.discoverConnectorEnvVars(input.launcherConfig, input.discoverCatalogInput, workloadId)
+    val runtimeEnvVars =
+      runTimeEnvVarFactory.discoverConnectorEnvVars(input.launcherConfig, input.discoverCatalogInput, workloadId) +
+        runTimeEnvVarFactory.managedCredentialEnvVars(input.discoverCatalogInput.connectionConfiguration, DEFAULT_CONNECTOR_CONFIG_DIR)
     val connectorReqs = resourceRequirementsFactory.discoverConnector(input)
     val initReqs = resourceRequirementsFactory.discoverInit(input)
 

@@ -20,6 +20,8 @@ import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadClaimRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadDepthResponse
 import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.airbyte.workload.api.domain.WorkloadHeartbeatRequest
@@ -44,6 +46,7 @@ import io.airbyte.workload.common.DefaultDeadlineValues
 import io.airbyte.workload.common.WorkloadQueueService
 import io.airbyte.workload.handler.WorkloadHandler
 import io.airbyte.workload.logging.LogUploadAuthorizationService
+import io.airbyte.workload.services.WorkloadCredentialService
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
@@ -71,6 +74,7 @@ open class WorkloadApi(
   private val workloadQueueService: WorkloadQueueService,
   private val defaultDeadlineValues: DefaultDeadlineValues,
   private val logUploadAuthorizationService: LogUploadAuthorizationService,
+  private val workloadCredentialService: WorkloadCredentialService,
 ) {
   /**
    * Create a workload
@@ -339,6 +343,22 @@ open class WorkloadApi(
       HttpResponse.ok(authorization)
     }
   }
+
+  /**
+   * Gives a running workload temporary access to the connected accounts its source uses.
+   *
+   * @throws 409 if the workload has already finished
+   * @throws 422 if the workload may not use one of the accounts
+   * @throws 503 if the credential authority is not available
+   */
+  @POST
+  @Path("/credentials/open")
+  @Consumes("application/json")
+  @Produces("application/json")
+  @AuthorizeOperation(access = RouteAccessPolicy.PROTECTED, rule = WorkloadIdRule::class)
+  open fun workloadCredentialsOpen(
+    @Body request: WorkloadCredentialsOpenRequest,
+  ): WorkloadCredentialsOpenResponse = workloadCredentialService.open(request)
 
   /**
    * Heartbeat from a workload

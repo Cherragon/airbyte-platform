@@ -19,6 +19,7 @@ import io.airbyte.workers.ReplicationInputHydrator
 import io.airbyte.workers.helper.BackfillHelper
 import io.airbyte.workers.helper.MapperSecretHydrationHelper
 import io.airbyte.workers.helper.ResumableFullRefreshStatsHelper
+import io.airbyte.workers.hydration.AccountCredentialHydrator
 import io.airbyte.workers.hydration.ConnectorSecretsHydrator
 import io.airbyte.workers.input.ReplicationInputMapper
 import io.micronaut.context.annotation.Factory
@@ -57,6 +58,7 @@ class ApplicationBeanFactory {
     secretsRepositoryReader: SecretsRepositoryReader,
     airbyteSecretsManagerConfig: AirbyteSecretsManagerConfig,
     defaultSecretPersistence: SecretPersistence,
+    accountCredentialHydrator: AccountCredentialHydrator,
   ): ConnectorSecretsHydrator =
     ConnectorSecretsHydrator(
       secretsRepositoryReader = secretsRepositoryReader,
@@ -64,6 +66,7 @@ class ApplicationBeanFactory {
       useRuntimeSecretPersistence = airbyteSecretsManagerConfig.useRuntimeSecretPersistence,
       environmentSecretPersistence = defaultSecretPersistence,
       runtimeSecretPersistenceFactory = runtimeSecretPersistenceFactory,
+      accountCredentialHydrator = accountCredentialHydrator,
     )
 
   @Singleton

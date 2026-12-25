@@ -10,6 +10,8 @@ import io.airbyte.api.client.model.generated.ScopeType
 import io.airbyte.api.client.model.generated.SecretPersistenceConfig
 import io.airbyte.api.client.model.generated.SecretPersistenceConfigGetRequestBody
 import io.airbyte.api.client.model.generated.SecretStorageIdRequestBody
+import io.airbyte.config.secrets.AccountCredentialReference
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.SecretsHelpers
 import io.airbyte.config.secrets.SecretsRepositoryReader
@@ -29,6 +31,7 @@ class ConnectorSecretsHydrator(
   private val useRuntimeSecretPersistence: Boolean,
   private val environmentSecretPersistence: SecretPersistence,
   private val runtimeSecretPersistenceFactory: RuntimeSecretPersistenceFactory,
+  private val accountCredentialHydrator: AccountCredentialHydrator? = null,
 ) {
   fun getPersistenceByStorageId(secretStorageId: UUID): SecretPersistence {
     val secretStorageRead = airbyteApiClient.secretStorageApi.getSecretStorage(SecretStorageIdRequestBody(secretStorageId))
@@ -79,6 +82,25 @@ class ConnectorSecretsHydrator(
   }
 
   fun hydrateConfig(
+    config: ConfigWithSecretReferences,
+    context: SecretHydrationContext,
+  ): JsonNode? {
+    val accountCredentials = AccountCredentialReferences.find(config.originalConfig)
+    if (accountCredentials.isEmpty()) return hydrateFromSecretStorage(config, context)
+
+    check(context.isSource) { "Only sources can use connected accounts." }
+    val hydrator = checkNotNull(accountCredentialHydrator) { "Connected accounts cannot be used here." }
+    val otherSecrets =
+      config.copy(
+        referencedSecrets =
+          config.referencedSecrets.filterValues { AccountCredentialReference.parse(it.secretCoordinate.fullCoordinate) == null },
+      )
+    return hydrateFromSecretStorage(otherSecrets, context)?.let {
+      AccountCredentialReferences.replace(it, hydrator.valuesFor(accountCredentials))
+    }
+  }
+
+  private fun hydrateFromSecretStorage(
     config: ConfigWithSecretReferences,
     context: SecretHydrationContext,
   ): JsonNode? {
