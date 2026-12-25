@@ -1729,7 +1729,21 @@
       "2.1.0",
       "3.10.4",
       "4.3.0"
-    ]
+    ],
+    "bundledManifestOnlyConnectors": {
+      "total": 513,
+      "byCdkMajor": {
+        "5": 3,
+        "6": 42,
+        "7": 468
+      },
+      "newestCdk": "7.48.0",
+      "cdk7NewerThanServer": {
+        "7.28.2": 448,
+        "7.53.0": 0
+      },
+      "directJobRunnerRule": "same CDK major, and server version at least the connector's"
+    }
   },
   "testConnectors": [
     {

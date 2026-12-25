@@ -246,10 +246,12 @@ Requirements:
    - With no secret, 7.50.4 and later return 503, while `/health` still returns 200, so probes will not catch it. Version 7.28.2 allowed every request.
    - An invalid manifest now returns a generic error instead of the validation text (ABF-00-C), so the Builder loses that message.
 5. **Plain `X.Y.Z` versions.** A tag such as `7.53.0-cherragon.1`, or one with a digest, disables the direct job runner's Manifest Server check path. Runtime image discovery ignores suffixed tags too.
+   - That path also needs the server to have the same CDK major as the connector and a version at least as new. With 7.28.2, 448 of the 468 bundled CDK 7 manifest-only connectors are too new and fall back to separate pods. With 7.53.0, none are too new; the newest uses 7.48.0. The runner is off by default in the chart, and its other conditions were not checked per connector.
 6. **Runtime image.** `airbyte/source-declarative-manifest` is hard-coded, with one version per CDK major.
    - By default a cron job picks the newest version from Docker Hub, so the runtime can change without a deployment.
    - Local seeding has versions only for majors 0 to 4, so it does not support CDK 7 manifests.
    - A pinned or Cherragon-built runtime therefore needs a platform change in a later task.
+   - Older majors are still in use. Of the 513 bundled manifest-only connectors, 42 are built on CDK 6 runtime images and 3 on CDK 5. A single Cherragon 7.x build does not replace those, so keep the upstream images available, pinned by digest.
 7. **Injected configuration.** Keep `__injected_declarative_manifest`, `__injected_components_py` and `__injected_components_py_checksums`.
 8. **Protocol.** The platform library is 0.19.0 and supports protocol 0.0.0 to 0.3.0.
 
