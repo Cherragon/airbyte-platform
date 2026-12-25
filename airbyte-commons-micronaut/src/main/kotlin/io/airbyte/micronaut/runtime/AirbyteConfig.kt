@@ -28,6 +28,7 @@ const val CONNECTOR_REGISTRY_PREFIX = "$AIRBYTE_PREFIX.connector-registry"
 const val CONNECTOR_ROLLOUT_PREFIX = "$AIRBYTE_PREFIX.connector-rollout"
 const val CONTAINER_PREFIX = "$AIRBYTE_PREFIX.container"
 const val CONTROL_PLANE_PREFIX = "$AIRBYTE_PREFIX.control-plane"
+const val CREDENTIAL_AUTHORITY_PREFIX = "$AIRBYTE_PREFIX.credential-authority"
 const val DATA_DOG_PREFIX = "$AIRBYTE_PREFIX.datadog"
 const val DATA_PLANE_PREFIX = "$AIRBYTE_PREFIX.data-plane"
 const val DATAPLANE_GROUPS_PREFIX = "$AIRBYTE_PREFIX.dataplane-groups"
@@ -95,6 +96,7 @@ internal const val DEFAULT_CONNECTOR_ROLLOUT_WAIT_BETWEEN_SYNC_RESULTS_QUERIES_S
 internal const val DEFAULT_CONNECTOR_ROLLOUT_EXPIRATION_SECONDS = 360
 internal const val DEFAULT_CONTEXT_ATTEMPT_ID = 0
 internal const val DEFAULT_CONTEXT_JOB_ID = 0L
+internal const val DEFAULT_CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION = "PT73H"
 internal const val DEFAULT_DATA_DOG_ORCHESTRATOR_DISABLED_INTEGRATIONS =
   "GRPC,GRPC_CLIENT,GRPC_SERVER,NETTY,NETTY_4_1,GOOGLE_HTTP_CLIENT,HTTPURLCONNECTION,URLCONNECTION"
 internal const val DEFAULT_DATA_PLANE_QUEUE_CHECK = "CHECK_CONNECTION"
@@ -815,6 +817,43 @@ data class AirbytePodSweeperConfig(
 
 interface SecretsManagerConfig {
   fun toEnvVarMap(): Map<String, String>
+}
+
+/**
+ * The external service that owns connected accounts. Off by default.
+ *
+ * Only the server, the workload API and cron need these settings. Jobs are told where to go.
+ */
+@ConfigurationProperties(CREDENTIAL_AUTHORITY_PREFIX)
+data class AirbyteCredentialAuthorityConfig(
+  val enabled: Boolean = false,
+  /** Where the platform describes accounts and opens and ends access to them. */
+  val controlUrl: String = "",
+  val controlToken: String = "",
+  /** Where jobs collect secrets and tokens. */
+  val dataUrl: String = "",
+  /** PEM certificates to trust at both addresses. Blank means the usual public ones. */
+  val caFile: String = "",
+  /** For local testing only. */
+  val allowHttp: Boolean = false,
+  /** Replaces the bundled credential profiles. */
+  val profilesFile: String = "",
+  /** The longest a sync may keep renewing tokens. */
+  val maxAttemptDuration: Duration = Duration.parse(DEFAULT_CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION),
+) {
+  init {
+    if (enabled) {
+      require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
+      listOf(controlUrl, dataUrl).forEach {
+        require(it.startsWith("https://") || (allowHttp && it.startsWith("http://"))) {
+          "$CREDENTIAL_AUTHORITY_PREFIX.control-url and data-url must be HTTPS addresses"
+        }
+      }
+    }
+  }
+
+  override fun toString(): String =
+    "AirbyteCredentialAuthorityConfig(enabled=$enabled, controlUrl=$controlUrl, controlToken=${controlToken.mask()}, dataUrl=$dataUrl)"
 }
 
 @ConfigurationProperties(SECRET_PREFIX)

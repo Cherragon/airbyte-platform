@@ -95,5 +95,9 @@ object DatabaseConstants {
 
   const val AIRBYTE_RELEASE_TABLE: String = "airbyte_release"
 
+  const val ACCOUNT_WORKSPACE_MAPPING_TABLE: String = "account_workspace_mapping"
+
+  const val CREDENTIAL_ATTEMPT_TABLE: String = "credential_attempt"
+
   const val DATA_SUBJECT_DELETION_REQUEST_TABLE: String = "data_subject_deletion_request"
 }

@@ -2,6 +2,14 @@
 // It is also not used by any piece of code to generate anything.
 // It doesn't contain the enums created in the database and the default values might also be buggy.
 
+create table "public"."account_workspace_mapping" (
+  "workspace_id" uuid not null,
+  "account_tenant_id" uuid not null,
+  "account_workspace_id" uuid not null,
+  "created_at" timestamp(6) with time zone not null default current_timestamp,
+  "updated_at" timestamp(6) with time zone not null default current_timestamp,
+  constraint "account_workspace_mapping_pkey" primary key ("workspace_id")
+);
 create table "public"."active_declarative_manifest" (
   "actor_definition_id" uuid not null,
   "version" bigint not null,
@@ -297,6 +305,21 @@ create table "public"."connector_rollout" (
   "filters" jsonb,
   "tag" varchar(256),
   constraint "pk_connector_rollout" primary key ("id")
+);
+create table "public"."credential_attempt" (
+  "id" uuid not null,
+  "workload_id" varchar(256) not null,
+  "workspace_id" uuid not null,
+  "account_tenant_id" uuid not null,
+  "account_workspace_id" uuid not null,
+  "binding_id" uuid not null,
+  "profile_id" varchar(128) not null,
+  "operation" varchar(32) not null,
+  "status" varchar(32) not null,
+  "expires_at" timestamp(6) with time zone not null,
+  "created_at" timestamp(6) with time zone not null default current_timestamp,
+  "updated_at" timestamp(6) with time zone not null default current_timestamp,
+  constraint "credential_attempt_pkey" primary key ("id")
 );
 create table "public"."data_subject_deletion_request" (
   "id" uuid not null,
@@ -886,6 +909,8 @@ where ((job_id IS NOT NULL));
 create index "connector_builder_project_workspace_idx" on "public"."connector_builder_project"("workspace_id" asc);
 create unique index "actor_definition_id_state_tag_unique_idx" on "public"."connector_rollout"("actor_definition_id" asc, "tag" asc)
 where (((state)::text = ANY ((ARRAY['initialized'::character varying, 'in_progress'::character varying, 'paused'::character varying, 'workflow_started'::character varying, 'finalizing'::character varying, 'errored'::character varying])::text[])));
+create index "credential_attempt_open_workload_idx" on "public"."credential_attempt"("workload_id" asc)
+where (((status)::text = 'open'::text));
 create unique index "idx_data_subject_deletion_request_email_active" on "public"."data_subject_deletion_request"("email_hash" asc)
 where ((status = ANY (ARRAY['previewed'::data_subject_deletion_status, 'running'::data_subject_deletion_status])));
 create index "idx_data_subject_deletion_request_email_hash" on "public"."data_subject_deletion_request"("email_hash" asc);
@@ -985,6 +1010,7 @@ create index "workload_status_idx" on "public"."workload"("status" asc);
 create index "dataplane_group_priority_poll_deadline_idx" on "public"."workload_queue"("dataplane_group" asc, "priority" asc, "poll_deadline" asc)
 where ((acked_at IS NULL));
 create index "workload_id_idx" on "public"."workload_queue"("workload_id" asc);
+alter table "public"."account_workspace_mapping" add constraint "account_workspace_mapping_workspace_id_fkey" foreign key ("workspace_id") references "public"."workspace" ("id");
 alter table "public"."active_declarative_manifest" add constraint "active_declarative_manifest_actor_definition_id_version_fkey" foreign key ("actor_definition_id", "version") references "public"."declarative_manifest" ("actor_definition_id", "version");
 alter table "public"."actor" add constraint "actor_actor_definition_id_fkey" foreign key ("actor_definition_id") references "public"."actor_definition" ("id");
 alter table "public"."actor" add constraint "actor_workspace_id_fkey" foreign key ("workspace_id") references "public"."workspace" ("id");
