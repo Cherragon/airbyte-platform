@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.server.handlers
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.api.problems.model.generated.ProblemManualSyncTooFrequentData
 import io.airbyte.api.problems.throwable.generated.ActorNotReadyProblem
 import io.airbyte.api.problems.throwable.generated.BadRequestProblem
@@ -41,6 +42,7 @@ import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionScheduleHelper
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
 import io.airbyte.commons.server.handlers.helpers.JobCreationAndStatusUpdateHelper
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.server.helpers.SecretSanitizer
 import io.airbyte.commons.server.scheduler.EventRunner
 import io.airbyte.commons.server.scheduler.SynchronousResponse
@@ -129,6 +131,7 @@ open class SchedulerHandler
     private val dataWorkerUsageService: DataWorkerUsageService,
     private val connectionScheduleHelper: ConnectionScheduleHelper,
     private val jobService: JobService,
+    private val sourceCredentialBindings: SourceCredentialBindings,
   ) {
     private val jobCreationAndStatusUpdateHelper =
       JobCreationAndStatusUpdateHelper(
@@ -175,7 +178,7 @@ open class SchedulerHandler
       val partialConfig =
         secretSanitizer.sanitizePartialConfig(
           sourceConfig.workspaceId,
-          sourceConfig.connectionConfiguration,
+          withCredentialBindings(sourceConfig),
           sourceVersion.spec,
         )
 
@@ -200,6 +203,20 @@ open class SchedulerHandler
       )
     }
 
+    private fun withCredentialBindings(sourceConfig: SourceCoreConfig): JsonNode =
+      sourceCredentialBindings.apply(
+        workspaceId = sourceConfig.workspaceId,
+        sourceDefinitionId = sourceConfig.sourceDefinitionId,
+        // The ID may be of a source that has not been saved yet, or that belongs to someone else.
+        persisted =
+          sourceConfig.sourceId
+            ?.let { sourceService.getSourceConnectionIfExists(it).orElse(null) }
+            ?.takeIf { it.workspaceId == sourceConfig.workspaceId && it.sourceDefinitionId == sourceConfig.sourceDefinitionId }
+            ?.configuration,
+        incoming = sourceConfig.connectionConfiguration,
+        bindings = sourceConfig.credentialBindings,
+      )
+
     fun checkSourceConnectionFromSourceIdForUpdate(sourceUpdate: SourceUpdate): CheckConnectionRead {
       val updatedSource =
         configurationUpdate.source(sourceUpdate.sourceId, sourceUpdate.name, sourceUpdate.connectionConfiguration)
@@ -208,16 +225,30 @@ open class SchedulerHandler
       val sourceVersion =
         actorDefinitionVersionHelper.getSourceVersion(sourceDef, updatedSource.workspaceId, updatedSource.sourceId)
 
+      val updatedConfiguration =
+        sourceCredentialBindings.apply(
+          workspaceId = updatedSource.workspaceId,
+          sourceDefinitionId = updatedSource.sourceDefinitionId,
+          persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration,
+          incoming = updatedSource.configuration,
+          bindings = sourceUpdate.credentialBindings,
+        )
+
       // validate the provided updated config
       jsonSchemaValidator.ensure(
         sourceVersion.spec.connectionSpecification,
-        sourceUpdate.connectionConfiguration,
+        if (sourceUpdate.credentialBindings.isNullOrEmpty()) {
+          sourceUpdate.connectionConfiguration
+        } else {
+          configWithTextualSecretPlaceholders(updatedConfiguration, sourceVersion.spec.connectionSpecification)
+        },
       )
 
       val sourceCoreConfig =
         SourceCoreConfig(
           sourceId = updatedSource.sourceId,
-          connectionConfiguration = updatedSource.configuration,
+          connectionConfiguration = updatedConfiguration,
+          credentialBindings = sourceUpdate.credentialBindings,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           workspaceId = updatedSource.workspaceId,
         )
@@ -449,7 +480,7 @@ open class SchedulerHandler
       val partialConfig =
         secretSanitizer.sanitizePartialConfig(
           sourceCreate.workspaceId,
-          sourceCreate.connectionConfiguration,
+          withCredentialBindings(sourceCreate),
           sourceVersion.spec,
         )
 

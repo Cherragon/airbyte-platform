@@ -69,6 +69,7 @@ import io.airbyte.commons.server.handlers.helpers.ActorDefinitionHandlerHelper
 import io.airbyte.commons.server.handlers.helpers.ApplySchemaChangeHelper
 import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
+import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.helpers.CatalogConfigDiffHelper
 import io.airbyte.commons.server.helpers.ConnectionHelpers
 import io.airbyte.commons.server.helpers.ConnectionHelpers.generateApiCatalogWithTwoFields
@@ -273,6 +274,7 @@ internal class WebBackendConnectionsHandlerTest {
         secretStorageService,
         secretReferenceService,
         currentUserService,
+        passThroughCredentialBindings(),
       )
 
     wbHandler =

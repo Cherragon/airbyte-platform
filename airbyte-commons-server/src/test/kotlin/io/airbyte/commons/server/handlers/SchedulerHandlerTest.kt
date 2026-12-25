@@ -60,6 +60,7 @@ import io.airbyte.commons.server.errors.ValueConflictKnownException
 import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionScheduleHelper
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
+import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.helpers.DestinationHelpers
 import io.airbyte.commons.server.helpers.SecretSanitizer
 import io.airbyte.commons.server.helpers.SourceHelpers
@@ -243,6 +244,7 @@ internal class SchedulerHandlerTest {
     connectionService = mockk(relaxUnitFun = true)
     destinationService = mockk(relaxUnitFun = true)
     sourceService = mockk(relaxUnitFun = true)
+    every { sourceService.getSourceConnectionIfExists(any()) } returns Optional.empty()
     operationService = mockk(relaxUnitFun = true)
 
     every { connectionService.getStandardSync(any()) } returns StandardSync().withStatus(StandardSync.Status.ACTIVE)
@@ -338,6 +340,7 @@ internal class SchedulerHandlerTest {
         dataWorkerUsageService,
         connectionScheduleHelper,
         jobService,
+        passThroughCredentialBindings(),
       )
   }
 

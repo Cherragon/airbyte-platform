@@ -49,6 +49,8 @@ class ConnectorConfigUpdater(
           name = source.name,
           secretId = null,
           resourceAllocation = source.resourceAllocation,
+          // The connector ran with real credentials, so its config must not replace the references to them.
+          preserveCredentialBindings = true,
         ),
       )
 

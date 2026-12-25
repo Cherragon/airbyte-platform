@@ -11,6 +11,7 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.md5
 import io.airbyte.commons.server.errors.ConflictException
 import io.airbyte.commons.server.handlers.helpers.ContextBuilder
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.temporal.scheduling.DiscoverCommandInput
 import io.airbyte.commons.version.Version
 import io.airbyte.config.ActorContext
@@ -51,6 +52,7 @@ import io.airbyte.data.services.shared.NetworkSecurityTokenKey
 import io.airbyte.db.instance.configs.jooq.generated.enums.ActorType
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.Context
@@ -93,6 +95,8 @@ class JobInputService(
   private val replicationFeatureFlags: ReplicationFeatureFlags,
   private val featureFlagClient: FeatureFlagClient,
   private val attemptService: AttemptService,
+  private val credentialProfiles: CredentialProfileCatalogue,
+  private val sourceCredentialBindings: SourceCredentialBindings,
 ) {
   fun getSpecInput(
     dockerImage: String,
@@ -230,6 +234,18 @@ class JobInputService(
         configuration != null -> configuration
         actorInfo.storedConfiguration != null -> actorInfo.storedConfiguration
         else -> throw IllegalArgumentException("No configuration provided and no stored configuration available")
+      }.let {
+        if (configuration == null || actorInfo.actorType != ActorType.source) {
+          it
+        } else {
+          sourceCredentialBindings.apply(
+            workspaceId = actorInfo.workspaceId,
+            sourceDefinitionId = actorInfo.actorDefinitionId,
+            persisted = actorInfo.storedConfiguration,
+            incoming = it,
+            bindings = null,
+          )
+        }
       }
 
     // Get definition metadata
@@ -300,7 +316,10 @@ class JobInputService(
       actorId = actorInfo.actorId,
       workspaceId = actorInfo.workspaceId,
       configuration = configWithOAuth,
-      dockerImage = ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
+      dockerImage =
+        ActorDefinitionVersionHelper.getDockerImageName(definitionVersion).let {
+          if (actorInfo.actorType == ActorType.source) credentialProfiles.imageFor(effectiveConfiguration, it) else it
+        },
       protocolVersion = Version(definitionVersion.protocolVersion),
       isCustomConnector =
         when (actorInfo.actorType) {
@@ -350,7 +369,8 @@ class JobInputService(
       getIntegrationLauncherConfig(
         jobId = currentJob.id.toString(),
         workspaceId = source.workspaceId,
-        dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion),
+        dockerImage =
+          credentialProfiles.imageFor(source.configuration, ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)),
         protocolVersion = Version(sourceDefinitionVersion.protocolVersion),
         isCustomConnector = sourceDefinition.custom,
         attemptId = attemptNumber,
@@ -782,7 +802,8 @@ class JobInputService(
   ): DiscoverCommandInput.DiscoverCatalogInput {
     val (source, sourceDefinition, sourceDefinitionVersion, resourceRequirements) = getSourceInformation(sourceId)
 
-    val dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)
+    val dockerImage =
+      credentialProfiles.imageFor(source.configuration, ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion))
     val configWithOauthParams: JsonNode =
       oAuthConfigSupplier.injectSourceOAuthParameters(
         sourceDefinition.sourceDefinitionId,

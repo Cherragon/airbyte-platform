@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.server.handlers.helpers
 
+import io.airbyte.api.server.generated.models.SourceCredentialBinding
 import io.airbyte.api.server.generated.models.SourceRead
 import io.airbyte.api.server.generated.models.SourceSearch
 import io.airbyte.commons.json.Jsons
@@ -37,6 +38,13 @@ internal class SourceMatcherTest {
     val search = SourceSearch(connectionConfiguration = Jsons.jsonNode(mapOf("host" to "localhost")))
 
     assertEquals(sourceRead, SourceMatcher(search).match(sourceRead))
+  }
+
+  @Test
+  fun `search finds a source that uses a connected account`() {
+    val source = sourceRead.copy(credentialBindings = listOf(SourceCredentialBinding(UUID.randomUUID(), "postgres.login")))
+
+    assertEquals(source, SourceMatcher(SourceSearch(name = source.name)).match(source))
   }
 
   @Test

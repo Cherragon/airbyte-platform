@@ -69,7 +69,7 @@ internal class ConnectorConfigUpdaterTest {
     val newConfiguration = Config().withAdditionalProperty("key", "new_value")
     val configJson = Jsons.jsonNode(newConfiguration.additionalProperties)
 
-    val expectedSourceUpdate = SourceUpdate(SOURCE_ID, configJson, SOURCE_NAME, null, null)
+    val expectedSourceUpdate = SourceUpdate(SOURCE_ID, configJson, SOURCE_NAME, preserveCredentialBindings = true)
 
     every { mSourceApi.updateSource(any()) } returns
       SourceRead(
