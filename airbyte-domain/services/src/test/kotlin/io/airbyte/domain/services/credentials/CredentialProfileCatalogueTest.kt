@@ -17,7 +17,7 @@ import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 
 class CredentialProfileCatalogueTest {
-  private val catalogue = CredentialProfileCatalogue(ENABLED)
+  private val catalogue = catalogue(ENABLED)
 
   private val valid =
     """
@@ -42,12 +42,10 @@ class CredentialProfileCatalogueTest {
   }
 
   @Test
-  fun `only a source that renews tokens runs on the shared image`() {
-    assertEquals(RUNTIME_IMAGE, catalogue.runtimeImageFor(using("gmail.oauth")))
-    listOf(using("postgres.login"), using("no.longer.exists"), Jsons.emptyObject(), null).forEach {
-      assertNull(catalogue.runtimeImageFor(it))
-    }
-    assertNull(CredentialProfileCatalogue(ENABLED.copy(runtimeImage = "")).runtimeImageFor(using("gmail.oauth")))
+  fun `only exact registered profiles are approved`() {
+    assertEquals(true, catalogue.supportsProfile(GMAIL, "gmail.oauth"))
+    assertEquals(false, catalogue.supportsProfile(POSTGRES, "gmail.oauth"))
+    assertEquals(false, catalogue(ENABLED.copy(runtimeInventory = "")).supportsProfile(GMAIL, "gmail.oauth"))
   }
 
   @Test
@@ -58,20 +56,20 @@ class CredentialProfileCatalogueTest {
         .withWorkspaceId(UUID.randomUUID())
         .withSourceDefinitionId(catalogue.find("gmail.oauth")!!.sourceDefinitionId)
         .withConfiguration(using("gmail.oauth"))
-    val version = ActorDefinitionVersion().withVersionId(UUID.randomUUID())
+    val version = credentialVersion(GMAIL)
     val image = "airbyte/source-gmail:1"
     val selection = catalogue.jobSelection(source, version, image)
-    assertEquals(RUNTIME_IMAGE, catalogue.jobRuntime(selection, source, version, image))
-    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(null, source, version, image) }
-    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(selection, source, version, "airbyte/source-gmail:2") }
+    assertEquals(RUNTIME_IMAGE, catalogue.verifyJobSelection(selection, source, version, image)?.path("runtimeImage")?.textValue())
+    assertThrows<CredentialBindingRejectedException> { catalogue.verifyJobSelection(null, source, version, image) }
+    assertThrows<CredentialBindingRejectedException> { catalogue.verifyJobSelection(selection, source, version, "airbyte/source-gmail:2") }
     assertThrows<CredentialBindingRejectedException> {
-      catalogue.jobRuntime(selection, source, ActorDefinitionVersion().withVersionId(UUID.randomUUID()), image)
+      catalogue.verifyJobSelection(selection, source, ActorDefinitionVersion().withVersionId(UUID.randomUUID()), image)
     }
-    val anotherRuntime = CredentialProfileCatalogue(ENABLED.copy(runtimeImage = RUNTIME_IMAGE.replace("7.53.0", "7.54.0")))
-    assertThrows<CredentialBindingRejectedException> { anotherRuntime.jobRuntime(selection, source, version, image) }
+    val anotherRuntime = catalogue(ENABLED.copy(runtimeInventory = ENABLED.runtimeInventory.replace("7.53.0", "7.54.0")))
+    assertThrows<CredentialBindingRejectedException> { anotherRuntime.verifyJobSelection(selection, source, version, image) }
     source.configuration = Jsons.emptyObject()
-    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(selection, source, version, image) }
-    assertNull(catalogue.jobRuntime(null, source, version, image))
+    assertThrows<CredentialBindingRejectedException> { catalogue.verifyJobSelection(selection, source, version, image) }
+    assertNull(catalogue.verifyJobSelection(null, source, version, image))
   }
 
   @Test
@@ -82,12 +80,12 @@ class CredentialProfileCatalogueTest {
         .withWorkspaceId(UUID.randomUUID())
         .withSourceDefinitionId(catalogue.find("postgres.login")!!.sourceDefinitionId)
         .withConfiguration(using("postgres.login"))
-    val version = ActorDefinitionVersion().withVersionId(UUID.randomUUID())
-    val image = "airbyte/source-postgres:1"
-    val withoutRuntime = CredentialProfileCatalogue(ENABLED.copy(runtimeImage = ""))
+    val version = credentialVersion(POSTGRES)
+    val image = "airbyte/source-postgres:3"
+    val withoutRuntime = catalogue
     val selection = withoutRuntime.jobSelection(source, version, image)
-    assertEquals(1, selection?.path("version")?.asInt())
-    assertNull(withoutRuntime.jobRuntime(selection, source, version, image))
+    assertEquals(2, selection?.path("version")?.asInt())
+    assertNull(withoutRuntime.verifyJobSelection(selection, source, version, image)?.path("runtimeImage")?.textValue())
   }
 
   @Test
@@ -95,6 +93,19 @@ class CredentialProfileCatalogueTest {
     listOf("example/runtime:7.53.0", "example/runtime@sha256:${"a".repeat(64)}", "example/runtime:latest@sha256:${"a".repeat(64)}").forEach {
       assertThrows<IllegalArgumentException>(it) { ENABLED.copy(runtimeImage = it) }
     }
+  }
+
+  @Test
+  fun `inventory rejects invalid and ambiguous executable approvals`() {
+    val parse = io.airbyte.data.services.ManagedRuntimeInventory.Companion::parse
+    assertEquals(1, parse(ENABLED.runtimeInventory).releases.size)
+    listOf(
+      ENABLED.runtimeInventory.replace("7.53.0", "8.53.0"),
+      ENABLED.runtimeInventory.replace("registry.example/runtime", "example/runtime"),
+      ENABLED.runtimeInventory.replace("OAuthAuthenticator", "CustomAuthenticator"),
+      ENABLED.runtimeInventory.replace("airbyte/source-gmail:1", "airbyte/source-gmail:latest"),
+      """{"releases":[],"releases":[]}""",
+    ).forEach { invalid -> assertThrows<Exception> { parse(invalid) } }
   }
 
   @Test
@@ -110,5 +121,9 @@ class CredentialProfileCatalogueTest {
     ).forEach { assertThrows<Exception>(it) { CredentialProfileCatalogue.parse(it) } }
   }
 
-  private fun using(profileId: String) = json("""{"field": {"_secret": "account:$BINDING/$profileId#value"}}""")
+  private fun using(profileId: String) = if (profileId == "gmail.oauth") {
+    json("""{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/$profileId#value"},"client_secret":{"_secret":"account:$BINDING/$profileId#value"},"client_refresh_token":{"_secret":"account:$BINDING/$profileId#value"}}}""")
+  } else {
+    json("""{"username":{"_secret":"account:$BINDING/$profileId#username"},"password":{"_secret":"account:$BINDING/$profileId#password"}}""")
+  }
 }

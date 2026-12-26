@@ -78,8 +78,8 @@ class ConnectorPodFactoryTest {
     val source = pod.spec.containers.single { it.image == RUNTIME_IMAGE }
 
     assertEquals(CredentialRuntime.COPY_CONTAINER_NAME, copy.name)
-    assertEquals("main-image", copy.image)
-    assertEquals("7.53.0", copy.env.single().value)
+    assertEquals("main-image@sha256:${"b".repeat(64)}", copy.image)
+    assertEquals("7.53.0", copy.env.single { it.name == "RUNTIME_CDK_VERSION" }.value)
     assertEquals(listOf(CredentialRuntime.CODE_VOLUME_NAME), copy.volumeMounts.map { it.name })
     assertEquals(
       listOf("manifest.yaml", "components.py"),
@@ -378,13 +378,14 @@ class ConnectorPodFactoryTest {
     ) = factory.create(
       allLabels,
       nodeSelectors,
-      kubePodInfo,
+      if (credentialRuntimeImage == null) kubePodInfo else kubePodInfo.copy(mainContainerInfo = kubePodInfo.mainContainerInfo!!.copy(image = "main-image@sha256:${"b".repeat(64)}")),
       annotations,
       connectorContainerReqs,
       initContainerReqs,
       runtimeEnvVars,
       workspaceId,
       credentialRuntimeImage,
+      if (credentialRuntimeImage == null) null else CredentialRuntime.Identity("c".repeat(64), "7.53.0"),
     )
   }
 }

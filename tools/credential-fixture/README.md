@@ -29,3 +29,45 @@ python3 tools/credential-fixture/e2e/prove.py <work-dir>
 ```
 
 `up.sh` describes how to remove everything again.
+
+## Exact runtime approval (descriptor v2)
+
+Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. Set
+`CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` to a JSON document with three lists:
+
+* `releases`: `releaseId`, `major`, `version` (plain CDK semver), `repository`
+  (explicit registry), `digest` (OCI manifest digest).
+* `connectors`: `approvalId`, `definitionId`, `sourceImage` (upstream repo:tag),
+  `sourceDigest`, `specSha256` (canonical JSON of persisted ConnectorSpecification),
+  `profileId`. For a renewable profile also provide `runtimeReleaseId`,
+  `manifestSha256` (SHA-256 of the actual published manifest bytes), and
+  `authenticators` (a mapping from resolved JSON Pointer to the authenticator type).
+  Material and fixed-token profiles must not select a shared runtime.
+* `builder`: `approvalId`, `workspaceId`, `projectId`, `manifestSha256` (canonical
+  manifest JSON), `specSha256`, `runtimeReleaseId`. An approved Builder definition is
+  immutable; publish a new approved definition for rotation. Managed Builder test-read
+  and connected-account use are refused until a separately qualified Manifest Server
+  and explicit admission exist.
+
+IDs cannot be reused for altered artifacts. Remove/change approvals to refuse old queued
+work, then enqueue new work explicitly. The upstream default-by-major records are not
+modified by this inventory. Standard connectors continue to use the existing path.
+When using the isolated proof, first prepare the images and supply an exact fixture
+inventory through `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` for the install step.
+The installer checks its loaded runtime's digest against that inventory; source and
+runtime manifest digests must be measured rather than invented. The local fixture's
+older proof is not evidence for this new release contract.
+
+The platform and CDK agree on a private JSON attempt file, version 2, for token jobs.
+`scope` holds operation (CHECK/DISCOVER/READ), workload_id, airbyte_workspace_id,
+source_id (nullable only for a new CHECK), definition_id, definition_version_id,
+runtime_release_id, runtime_version, manifest_sha256, credential_ref, authenticators, mode ("token").
+`oauth` holds the single-attempt data endpoint, tenant/workspace/attempt IDs,
+short-lived capability, expiry and optional CA path. No capability appears in the
+queued selection. The CDK will not infer permission from a config placeholder.
+Custom/dynamic components, selective/compound/unqualified auth bindings, session
+query/body injection, API-key query/body injection, single-use updater and client
+credential/profile assertion grants are not qualified for the shared token adapter.
+Approved simple bearer and header API-key/session forms preserve header formatting.
+Audit each approved profile's destination/config fields; an inventory entry alone is
+not a connector qualification or production approval.

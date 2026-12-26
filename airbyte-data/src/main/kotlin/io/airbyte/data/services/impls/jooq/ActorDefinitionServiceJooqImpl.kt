@@ -579,7 +579,8 @@ class ActorDefinitionServiceJooqImpl
         .where(
           Tables.ACTOR_DEFINITION_VERSION.DOCKER_REPOSITORY
             .equal(AirbyteCatalogConstants.AIRBYTE_SOURCE_DECLARATIVE_MANIFEST_IMAGE)
-            .and(Tables.ACTOR_DEFINITION_VERSION.DOCKER_IMAGE_TAG.equal(currentImageTag)),
+            .and(Tables.ACTOR_DEFINITION_VERSION.DOCKER_IMAGE_TAG.equal(currentImageTag))
+            .and(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN.isNull),
         ).execute()
     }
 

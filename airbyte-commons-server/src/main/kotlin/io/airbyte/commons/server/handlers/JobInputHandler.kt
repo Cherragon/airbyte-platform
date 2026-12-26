@@ -98,7 +98,7 @@ open class JobInputHandler(
       val config = getJobSyncConfig(jobId, job.config)
 
       var sourceVersion: ActorDefinitionVersion? = null
-      var sourceCredentialRuntime: String? = null
+      var sourceCredentialSelection: JsonNode? = null
 
       val connectionId = UUID.fromString(job.scope)
       val standardSync = connectionService.getStandardSync(connectionId)
@@ -122,7 +122,7 @@ open class JobInputHandler(
             source.workspaceId,
             source.sourceId,
           )
-        sourceCredentialRuntime = credentialProfiles.jobRuntime(
+        sourceCredentialSelection = credentialProfiles.verifyJobSelection(
           config.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION],
           source,
           checkNotNull(sourceVersion),
@@ -161,7 +161,7 @@ open class JobInputHandler(
           sourceVersion,
           attemptSyncConfig.sourceConfiguration,
           sourceDefinitionName,
-          sourceCredentialRuntime,
+          sourceCredentialSelection,
         )
 
       val destinationLauncherConfig =
@@ -354,7 +354,7 @@ open class JobInputHandler(
     @Nullable sourceVersion: ActorDefinitionVersion?,
     sourceConfiguration: JsonNode,
     sourceDefinitionName: String?,
-    sourceCredentialRuntime: String?,
+    sourceCredentialSelection: JsonNode?,
   ): IntegrationLauncherConfig {
     val configReplacer = ConfigReplacer()
 
@@ -364,12 +364,13 @@ open class JobInputHandler(
         .withAttemptId(attempt.toLong())
         .withConnectionId(connectionId)
         .withWorkspaceId(config.workspaceId)
-        .withDockerImage(config.sourceDockerImage)
-        .withCredentialRuntimeImage(sourceCredentialRuntime)
+        .withDockerImage(sourceCredentialSelection?.path("pinnedSourceImage")?.textValue() ?: config.sourceDockerImage)
+        .withCredentialRuntimeImage(sourceCredentialSelection?.path("runtimeImage")?.textValue())
         .withConnectorDefinitionName(sourceDefinitionName)
         .withProtocolVersion(config.sourceProtocolVersion)
         .withIsCustomConnector(config.isSourceCustomConnector)
 
+    sourceCredentialSelection?.let { sourceLauncherConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) }
     if (sourceVersion != null) {
       sourceLauncherConfig.allowedHosts = configReplacer.getAllowedHosts(sourceVersion.allowedHosts, sourceConfiguration)
     }

@@ -67,7 +67,8 @@ class WorkloadCredentialHydratorTest {
     assertEquals("PEM", files["/managed-credentials/managedCredentialsCa.pem"])
     val file = Jsons.deserialize(files.getValue("/managed-credentials/managedCredentials.json"))
     val oauth = file.path("oauth")
-    assertEquals(1, file.path("version").asInt())
+    assertEquals(2, file.path("version").asInt())
+    assertEquals("READ", file.path("scope").path("operation").asText())
     assertEquals("https://authority/v1/credentials/token", oauth.path("token_url").asText())
     assertEquals(
       opened.attempts
@@ -175,6 +176,15 @@ class WorkloadCredentialHydratorTest {
               accountWorkspaceId = UUID(2, 2),
               expiresAt = now.plusHours(1),
               jobEndsBy = now.plusHours(1),
+              scope = if (mode == WorkloadCredentialMode.RENEWABLE_TOKEN) Jsons.jsonNode(mapOf(
+                "operation" to "READ", "workload_id" to "workload",
+                "airbyte_workspace_id" to UUID(3, 3).toString(), "source_id" to UUID(4, 4).toString(),
+                "definition_id" to UUID(5, 5).toString(), "definition_version_id" to UUID(6, 6).toString(),
+                "runtime_release_id" to "cdk-753", "runtime_version" to "7.53.0",
+                "manifest_sha256" to "a".repeat(64), "credential_ref" to bindingId.toString(),
+                "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
+                "mode" to "token",
+              )) else null,
               materialFieldTypes = if (mode == WorkloadCredentialMode.MATERIAL) materialFieldTypes else emptyMap(),
             ),
           ),

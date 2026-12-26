@@ -5,6 +5,9 @@
 package io.airbyte.data.repositories
 
 import io.airbyte.data.repositories.entities.CredentialAttempt
+import io.airbyte.data.repositories.entities.ManagedRuntimeRelease
+import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -18,7 +21,19 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
 
   @AfterEach
   fun cleanUp() {
-    jooqDslContext.execute("TRUNCATE credential_attempt, account_workspace_mapping, workload, workspace CASCADE")
+    jooqDslContext.execute("TRUNCATE credential_attempt, account_workspace_mapping, managed_runtime_release, managed_runtime_approval, workload, workspace CASCADE")
+  }
+
+  @Test
+  fun `managed releases and approval IDs are immutable and idempotent`() {
+    val service = context.getBean(DeclarativeManifestImageVersionService::class.java)
+    val release = ManagedRuntimeRelease("cdk-753", 7, "7.53.0", "registry.example/runtime", "sha256:${"a".repeat(64)}")
+    assertEquals(release, service.registerManagedRuntimeRelease(release))
+    assertEquals(release, service.registerManagedRuntimeRelease(release))
+    assertThrows<IllegalStateException> { service.registerManagedRuntimeRelease(release.copy(digest = "sha256:${"b".repeat(64)}")) }
+    service.registerManagedApproval("approved-1", "c".repeat(64))
+    service.registerManagedApproval("approved-1", "c".repeat(64))
+    assertThrows<IllegalStateException> { service.registerManagedApproval("approved-1", "d".repeat(64)) }
   }
 
   @Test
@@ -50,11 +65,24 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
     save("done", expiresAt = OffsetDateTime.now().minusMinutes(1))
     save("done", status = "settled")
 
-    assertEquals(listOf(done, gone), attempts.findOpenForFinishedWorkloads(10).map { it.id })
+    assertEquals(2L, attempts.requestEndForFinishedWorkloads(10))
+    assertEquals(setOf(done, gone), attempts.findOpenForFinishedWorkloads(10).map { it.id }.toSet())
 
-    attempts.requestEnd(done, "settle_pending")
     attempts.deferRetry(done)
     assertEquals(listOf(gone), attempts.findOpenForFinishedWorkloads(1).map { it.id })
+  }
+
+  @Test
+  fun `missed cancellation stays cancellation and cleanup is bounded`() {
+    insertWorkload("canceled", "cancelled")
+    insertWorkload("succeeded", "success")
+    val canceled = save("canceled")
+    val succeeded = save("succeeded")
+    assertEquals(1L, attempts.requestEndForFinishedWorkloads(1))
+    assertEquals("cancel_pending", attempts.findById(canceled).get().status)
+    assertEquals("open", attempts.findById(succeeded).get().status)
+    assertEquals(1L, attempts.requestEndForFinishedWorkloads(1))
+    assertEquals("settle_pending", attempts.findById(succeeded).get().status)
   }
 
   @Test

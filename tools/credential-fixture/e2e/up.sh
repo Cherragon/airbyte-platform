@@ -54,7 +54,7 @@ fixture() {
   # Airbyte accepts only a pinned runtime, so give the loaded image the name that a registry would.
   version=$(docker run --rm --network none --entrypoint python "$local_name" -c 'from importlib.metadata import version; print(version("airbyte-cdk").split("+")[0])')
   digest=$("${node[@]}" ctr --namespace=k8s.io images list "name==docker.io/$local_name" | awk 'NR == 2 { print $3 }')
-  echo "cherragon/source-declarative-manifest:$version-e2e@$digest" >"$runtime_file"
+  echo "docker.io/cherragon/source-declarative-manifest:$version@$digest" >"$runtime_file"
   # Kubernetes looks up a name with a digest without its tag.
   "${node[@]}" ctr --namespace=k8s.io images tag --force "docker.io/$local_name" "docker.io/cherragon/source-declarative-manifest@$digest" >/dev/null
 
@@ -89,11 +89,22 @@ images() {
 install_airbyte() {
   local runtime
   runtime=$(cat "$runtime_file") # its own line, so that a missing file stops the install
+  local inventory=${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE:?Provide exact fixture approvals as a JSON file}
+  python3 - "$inventory" "$runtime" "$work/managed-values.json" <<'PYDATA'
+import json, sys
+with open(sys.argv[1]) as f:
+    inventory = json.load(f)
+images = {f"{item['repository']}:{item['version']}@{item['digest']}" for item in inventory["releases"]}
+if sys.argv[2] not in images:
+    raise SystemExit("Fixture runtime digest is not present in the approved inventory.")
+with open(sys.argv[3], "w") as f:
+    json.dump({"global": {"env_vars": {"CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY": json.dumps(inventory)}}}, f)
+PYDATA
   kind get kubeconfig --name "$cluster" --internal >"$work/kubeconfig-internal"
   docker run --rm --network kind -v "$repo/charts/v2/airbyte:/chart:ro" -v "$here/values.yaml:/values.yaml:ro" \
-    -v "$work/kubeconfig-internal:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig alpine/helm:3.19.0 \
+    -v "$work/managed-values.json:/managed-values.json:ro" -v "$work/kubeconfig-internal:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig alpine/helm:3.19.0 \
     upgrade --install airbyte /chart --namespace airbyte --values /values.yaml --timeout 15m --wait \
-    --set-string "global.env_vars.CREDENTIAL_AUTHORITY_RUNTIME_IMAGE=$runtime"
+    --values /managed-values.json
   kubectl -n airbyte get pods
 }
 

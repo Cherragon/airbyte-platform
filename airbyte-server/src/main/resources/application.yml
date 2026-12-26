@@ -275,6 +275,7 @@ airbyte:
     allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}
     profiles-file: ${CREDENTIAL_AUTHORITY_PROFILES_FILE:}
     runtime-image: ${CREDENTIAL_AUTHORITY_RUNTIME_IMAGE:}
+    runtime-inventory: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY:}
     max-attempt-duration: ${CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION:PT73H}
   secret:
     persistence: ${SECRET_PERSISTENCE:TESTING_CONFIG_DB_TABLE}

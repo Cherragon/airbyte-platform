@@ -5,6 +5,7 @@
 package io.airbyte.workload.launcher.pods
 
 import io.airbyte.commons.workers.config.WorkerConfigs
+import io.airbyte.commons.json.Jsons
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.ContainerOrchestratorDevImage
@@ -128,7 +129,8 @@ class PayloadKubeInputMapper(
       orchestratorRuntimeEnvVars = orchRuntimeEnvVars,
       sourceRuntimeEnvVars = sourceRuntimeEnvVars,
       destinationRuntimeEnvVars = destinationRuntimeEnvVars,
-      sourceCredentialRuntimeImage = input.sourceLauncherConfig.credentialRuntimeImage?.withImageRegistry(),
+      sourceCredentialRuntimeImage = input.sourceLauncherConfig.credentialRuntimeImage,
+      runtimeIdentity = runtimeIdentity(input.sourceLauncherConfig),
     )
   }
 
@@ -190,7 +192,8 @@ class PayloadKubeInputMapper(
       ResourceConversionUtils.domainToApi(initReqs),
       runtimeEnvVars,
       input.launcherConfig.workspaceId,
-      input.launcherConfig.credentialRuntimeImage?.withImageRegistry(),
+      input.launcherConfig.credentialRuntimeImage,
+      runtimeIdentity(input.launcherConfig),
     )
   }
 
@@ -240,7 +243,8 @@ class PayloadKubeInputMapper(
       ResourceConversionUtils.domainToApi(initReqs),
       runtimeEnvVars,
       input.launcherConfig.workspaceId,
-      input.launcherConfig.credentialRuntimeImage?.withImageRegistry(),
+      input.launcherConfig.credentialRuntimeImage,
+      runtimeIdentity(input.launcherConfig),
     )
   }
 
@@ -278,6 +282,21 @@ class PayloadKubeInputMapper(
       ResourceConversionUtils.domainToApi(initReqs),
       runtimeEnvVars,
       input.launcherConfig.workspaceId,
+    )
+  }
+
+  private fun runtimeIdentity(launcher: IntegrationLauncherConfig): CredentialRuntime.Identity? {
+    val selection = launcher.additionalProperties["managedCredentialSelection"]?.let { Jsons.jsonNode(it) }
+    if (selection == null) {
+      require(launcher.credentialRuntimeImage == null) { "Missing managed executable identity." }
+      return null
+    }
+    require(selection.path("pinnedSourceImage").textValue() == launcher.dockerImage &&
+      selection.path("runtimeImage").textValue() == launcher.credentialRuntimeImage) { "Managed executable identity mismatch." }
+    if (launcher.credentialRuntimeImage == null) return null
+    return CredentialRuntime.Identity(
+      requireNotNull(selection.path("manifestSha256").textValue()),
+      requireNotNull(selection.path("runtimeVersion").textValue()),
     )
   }
 
@@ -328,6 +347,7 @@ data class ReplicationKubeInput(
   val destinationRuntimeEnvVars: List<EnvVar>,
   /** See [CredentialRuntime]. */
   val sourceCredentialRuntimeImage: String? = null,
+  val runtimeIdentity: CredentialRuntime.Identity? = null,
 )
 
 data class ConnectorKubeInput(
@@ -341,4 +361,5 @@ data class ConnectorKubeInput(
   val workspaceId: UUID,
   /** See [CredentialRuntime]. */
   val credentialRuntimeImage: String? = null,
+  val runtimeIdentity: CredentialRuntime.Identity? = null,
 )

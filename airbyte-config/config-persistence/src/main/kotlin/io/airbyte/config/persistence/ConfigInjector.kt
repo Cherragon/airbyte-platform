@@ -7,6 +7,7 @@ package io.airbyte.config.persistence
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.config.ActorDefinitionConfigInjection
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.services.ConnectorBuilderService
 import jakarta.inject.Singleton
 import java.io.IOException
@@ -33,8 +34,14 @@ class ConfigInjector(
     configuration: JsonNode,
     actorDefinitionId: UUID,
   ): JsonNode {
-    connectorBuilderService.getActorDefinitionConfigInjections(actorDefinitionId).forEach { injection: ActorDefinitionConfigInjection ->
+    val injections = connectorBuilderService.getActorDefinitionConfigInjections(actorDefinitionId).toList()
+    if (injections.isEmpty()) return configuration
+    val managedReferences = AccountCredentialReferences.find(configuration)
+    injections.forEach { injection: ActorDefinitionConfigInjection ->
       (configuration as ObjectNode).set<JsonNode>(injection.injectionPath, injection.jsonToInject)
+    }
+    require(AccountCredentialReferences.find(configuration) == managedReferences) {
+      "Config injection cannot introduce or replace connected account references."
     }
     return configuration
   }

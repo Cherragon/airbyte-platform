@@ -38,6 +38,7 @@ import io.airbyte.api.server.generated.models.SourceDefinitionIdBody
 import io.airbyte.api.server.generated.models.WorkspaceIdRequestBody
 import io.airbyte.commons.constants.AirbyteCatalogConstants
 import io.airbyte.commons.json.Jsons
+import io.airbyte.commons.version.Version
 import io.airbyte.commons.server.builder.manifest.processor.ManifestServerManifestProcessor
 import io.airbyte.commons.server.errors.NotFoundException
 import io.airbyte.commons.server.handlers.helpers.BuilderProjectUpdater
@@ -114,6 +115,7 @@ open class ConnectorBuilderProjectsHandler
     private val remoteDefinitionsProvider: RemoteDefinitionsProvider,
     @param:Named("oauthImplementationFactory") private val oAuthImplementationFactory: OAuthImplementationFactory,
     private val runtimeSecretPersistenceFactory: RuntimeSecretPersistenceFactory,
+    private val managedRuntimeInventory: io.airbyte.data.services.ManagedRuntimeInventory? = null,
   ) {
     private fun getProjectDetailsWithoutBaseAdvInfo(project: ConnectorBuilderProject): ConnectorBuilderProjectDetailsRead =
       ConnectorBuilderProjectDetailsRead(
@@ -389,6 +391,7 @@ open class ConnectorBuilderProjectsHandler
           manifest,
           spec,
           componentsFileContent,
+          connectorBuilderPublishRequestBody.builderProjectId,
         )
 
       val declarativeManifest =
@@ -416,8 +419,16 @@ open class ConnectorBuilderProjectsHandler
       manifest: JsonNode,
       spec: JsonNode,
       componentFileContent: String?,
+      projectId: UUID,
     ): UUID {
       val connectorSpecification = manifestInjector.createDeclarativeManifestConnectorSpecification(spec)
+      val approval = managedRuntimeInventory?.approvedBuilder(workspaceId, projectId, manifest, Jsons.jsonNode(connectorSpecification))
+      val runtime = approval?.let { checkNotNull(managedRuntimeInventory?.runtime(it.runtimeReleaseId)) }
+      if (runtime != null) {
+        require(componentFileContent.isNullOrBlank()) { "Custom code is not approved for managed builder execution." }
+        require(manifestInjector.getCdkVersion(manifest).getMajorVersion()!!.toInt() == runtime.major &&
+          manifestInjector.getCdkVersion(manifest).lessThanOrEqualTo(Version(runtime.version))) { "Builder runtime version is incompatible." }
+      }
       val actorDefinitionId = uuidSupplier.get()
       val source =
         StandardSourceDefinition()
@@ -431,8 +442,8 @@ open class ConnectorBuilderProjectsHandler
       val defaultVersion =
         ActorDefinitionVersion()
           .withActorDefinitionId(actorDefinitionId)
-          .withDockerImageTag(getImageVersionForManifest(manifest).imageVersion)
-          .withDockerRepository(AirbyteCatalogConstants.AIRBYTE_SOURCE_DECLARATIVE_MANIFEST_IMAGE)
+          .withDockerImageTag(runtime?.version ?: getImageVersionForManifest(manifest).imageVersion)
+          .withDockerRepository(runtime?.repository ?: AirbyteCatalogConstants.AIRBYTE_SOURCE_DECLARATIVE_MANIFEST_IMAGE)
           .withSpec(connectorSpecification)
           .withProtocolVersion(AirbyteProtocolVersion.DEFAULT_AIRBYTE_PROTOCOL_VERSION.serialize())
           .withReleaseStage(ReleaseStage.CUSTOM)
@@ -441,6 +452,15 @@ open class ConnectorBuilderProjectsHandler
           .withDocumentationUrl(connectorSpecification.documentationUrl.toString())
           .withSupportsFileTransfer(manifestHasFileUploader(manifest))
 
+      if (approval != null && runtime != null) {
+        defaultVersion.setAdditionalProperty("managedRuntimePin", Jsons.jsonNode(mapOf(
+          "approvalId" to approval.approvalId,
+          "runtimeReleaseId" to runtime.releaseId,
+          "image" to runtime.image(),
+          "manifestSha256" to approval.manifestSha256,
+          "specSha256" to approval.specSha256,
+        )))
+      }
       // Scope connector to the organization if present, otherwise scope to the workspace.
       val organizationId = workspaceService.getOrganizationIdFromWorkspaceId(workspaceId)
       val scopeId = organizationId.orElse(workspaceId)
@@ -494,6 +514,9 @@ open class ConnectorBuilderProjectsHandler
       try {
         val project = connectorBuilderService.getConnectorBuilderProject(requestBody.builderProjectId, false)
         validateProjectUnderRightWorkspace(project, requestBody.workspaceId)
+        require(managedRuntimeInventory?.document?.builder?.none {
+          it.projectId == requestBody.builderProjectId && it.workspaceId == requestBody.workspaceId
+        } != false) { "Managed builder test reads require a separately approved Manifest Server." }
         val secretPersistenceConfig = getSecretPersistenceConfig(project.workspaceId)
         val existingHydratedTestingValues =
           getHydratedTestingValues(project, secretPersistenceConfig.orElse(null)).orElse(Jsons.emptyObject())
@@ -650,6 +673,11 @@ open class ConnectorBuilderProjectsHandler
 
     fun getDeclarativeManifestBaseImage(declarativeManifestRequestBody: DeclarativeManifestRequestBody): DeclarativeManifestBaseImageRead {
       val declarativeManifest = declarativeManifestRequestBody.manifest
+      managedRuntimeInventory?.approvedBaseImage(declarativeManifest)?.let {
+        require(manifestInjector.getCdkVersion(declarativeManifest).getMajorVersion()!!.toInt() == it.major &&
+          manifestInjector.getCdkVersion(declarativeManifest).lessThanOrEqualTo(Version(it.version)))
+        return DeclarativeManifestBaseImageRead(baseImage = it.image())
+      }
       val declarativeManifestImageVersion = getImageVersionForManifest(declarativeManifest)
       val baseImage =
         String.format(

@@ -55,6 +55,7 @@ data class ReplicationPodFactory(
     profilingMode: String = "cpu",
     architectureEnvironmentVariables: ArchitectureEnvironmentVariables = ArchitectureDecider.buildLegacyEnvironment(),
     sourceCredentialRuntimeImage: String? = null,
+    runtimeIdentity: CredentialRuntime.Identity? = null,
   ): Pod {
     // TODO: We should inject the scheduler from the ENV and use this just for overrides
     val schedulerName = featureFlagClient.stringVariation(UseCustomK8sScheduler, Connection(ANONYMOUS))
@@ -66,6 +67,7 @@ data class ReplicationPodFactory(
         CredentialRuntime.copyContainer(
           connectorImage = sourceImage,
           runtimeImage = it,
+          identity = requireNotNull(runtimeIdentity) { "Missing managed executable identity." },
           pullPolicy = airbyteWorkerConfig.job.kubernetes.main.container.imagePullPolicy,
           resourceReqs = orchResourceReqs,
           securityContext = workloadSecurityContextProvider.rootlessContainerSecurityContext(),

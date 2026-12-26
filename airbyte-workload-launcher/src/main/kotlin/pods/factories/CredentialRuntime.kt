@@ -19,7 +19,7 @@ import io.fabric8.kubernetes.api.model.VolumeMountBuilder
 /**
  * What a job pod needs to run a manifest-only source on the shared image that can renew tokens.
  *
- * The connector's own published image supplies the manifest and any custom code, so no connector has
+ * The connector's own published image supplies the approved manifest (custom code is refused), so no connector has
  * to be rebuilt. The file that lets the source renew tokens is on a volume that only the source and the
  * init container can see.
  */
@@ -32,7 +32,13 @@ object CredentialRuntime {
   private const val COPY_DIR = "/connector-code"
   private const val RUNTIME_CDK_VERSION = "RUNTIME_CDK_VERSION"
   private val CODE_FILES = listOf("manifest.yaml", "components.py")
-  private val CDK_VERSION_IN_TAG = Regex(""":(\d+\.\d+\.\d+)[^:/@]*@""")
+  private const val MANIFEST_SHA256 = "MANIFEST_SHA256"
+  data class Identity(val manifestSha256: String, val runtimeVersion: String) {
+    init {
+      require(Regex("[0-9a-f]{64}").matches(manifestSha256))
+      require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(runtimeVersion))
+    }
+  }
 
   val envVars: List<EnvVar> =
     listOf(
@@ -72,8 +78,10 @@ object CredentialRuntime {
     pullPolicy: String?,
     resourceReqs: ResourceRequirements?,
     securityContext: SecurityContext?,
-  ): Container =
-    ContainerBuilder()
+    identity: Identity,
+  ): Container {
+    require(listOf(connectorImage, runtimeImage).all { Regex("@sha256:[0-9a-f]{64}$").containsMatchIn(it) })
+    return ContainerBuilder()
       .withName(COPY_CONTAINER_NAME)
       .withImage(connectorImage)
       .withImagePullPolicy(pullPolicy)
@@ -81,18 +89,16 @@ object CredentialRuntime {
       .withEnv(
         EnvVar(
           RUNTIME_CDK_VERSION,
-          CDK_VERSION_IN_TAG
-            .find(runtimeImage)
-            ?.groupValues
-            ?.get(1)
-            .orEmpty(),
+          identity.runtimeVersion,
           null,
         ),
+        EnvVar(MANIFEST_SHA256, identity.manifestSha256, null),
       ).withVolumeMounts(mount(CODE_VOLUME_NAME, COPY_DIR))
       .withResources(resourceReqs)
       .withSecurityContext(securityContext)
       .withTerminationMessagePolicy("FallbackToLogsOnError")
       .build()
+  }
 
   private fun mount(
     volume: String,
@@ -111,11 +117,11 @@ object CredentialRuntime {
   // the runtime may use parts that the runtime does not know yet.
   private val COPY_SCRIPT =
     """
-    import os, re, shutil, sys
+    import os, re, shutil, sys, hashlib
     from importlib.metadata import version
 
     def parse(text):
-        return tuple(int(part) for part in re.match(r"(\d+)\.(\d+)\.(\d+)", text).groups())
+        return tuple(int(part) for part in re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", text).groups())
 
     source, target = "$CODE_DIR", "$COPY_DIR"
     manifest = os.path.join(source, "manifest.yaml")
@@ -127,9 +133,15 @@ object CredentialRuntime {
             f"This connector version was built with CDK {built_on}. "
             f"Connected accounts that renew tokens need one from 7.0.0 to {runtime}."
         )
-    shutil.copyfile(manifest, os.path.join(target, "manifest.yaml"))
+    with open(manifest, "rb") as handle:
+        content = handle.read()
+    if hashlib.sha256(content).hexdigest() != os.environ["$MANIFEST_SHA256"]:
+        sys.exit("Manifest does not match the managed release approval.")
     components = os.path.join(source, "components.py")
-    # Always written, because the source's container mounts it by name.
-    shutil.copyfile(components if os.path.isfile(components) else os.devnull, os.path.join(target, "components.py"))
+    if os.path.isfile(components) and os.path.getsize(components):
+        sys.exit("Custom components are not approved for managed token execution.")
+    with open(os.path.join(target, "manifest.yaml"), "wb") as handle:
+        handle.write(content)
+    shutil.copyfile(os.devnull, os.path.join(target, "components.py"))
     """.trimIndent()
 }

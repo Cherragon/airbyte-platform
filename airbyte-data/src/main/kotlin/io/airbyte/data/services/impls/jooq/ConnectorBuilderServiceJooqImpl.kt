@@ -610,13 +610,24 @@ class ConnectorBuilderServiceJooqImpl
     override fun getActorDefinitionConfigInjections(actorDefinitionId: UUID): Stream<ActorDefinitionConfigInjection> =
       database
         .query { ctx: DSLContext ->
-          ctx
+          val injections = ctx
             .select(Tables.ACTOR_DEFINITION_CONFIG_INJECTION.asterisk())
             .from(Tables.ACTOR_DEFINITION_CONFIG_INJECTION)
             .where(Tables.ACTOR_DEFINITION_CONFIG_INJECTION.ACTOR_DEFINITION_ID.eq(actorDefinitionId))
-            .fetch()
-        }.map { record: Record -> DbConverter.buildActorDefinitionConfigInjection(record) }
-        .stream()
+            .fetch().map { record -> DbConverter.buildActorDefinitionConfigInjection(record) }
+          val pins = ctx.select(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN)
+            .from(Tables.ACTOR_DEFINITION_VERSION)
+            .where(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID.eq(actorDefinitionId))
+            .and(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN.isNotNull)
+            .fetch(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN)
+          if (pins.isNotEmpty()) {
+            val pin = Jsons.deserialize(pins.single()!!.data())
+            val manifest = injections.singleOrNull { it.injectionPath == "__injected_declarative_manifest" }?.jsonToInject
+            require(manifest != null && io.airbyte.data.services.ManagedRuntimeInventory.digest(manifest) == pin.path("manifestSha256").textValue() &&
+              injections.size == 1) { "The builder manifest no longer matches its immutable approval." }
+          }
+          injections
+        }.stream()
 
     /**
      * Update or create a config injection object. If there is an existing config injection for the
@@ -936,6 +947,11 @@ class ConnectorBuilderServiceJooqImpl
       supportsFileTransfer: Boolean,
       ctx: DSLContext,
     ) {
+      require(!ctx.fetchExists(ctx.selectOne().from(Tables.ACTOR_DEFINITION_VERSION)
+        .where(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID.eq(actorDefinitionId))
+        .and(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN.isNotNull))) {
+        "A managed builder release cannot be activated in place. Publish a new approved definition."
+      }
       // We are updating the same version since connector builder projects have a different concept of
       // versioning.
       ctx

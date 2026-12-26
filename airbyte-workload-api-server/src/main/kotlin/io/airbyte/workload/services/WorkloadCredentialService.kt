@@ -92,5 +92,6 @@ class WorkloadCredentialService(
       expiresAt = expiresAt,
       jobEndsBy = jobEndsBy,
       materialFieldTypes = materialFieldTypes.mapValues { it.value.name },
+      scope = scope,
     )
 }

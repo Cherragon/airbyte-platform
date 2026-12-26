@@ -19,7 +19,7 @@ import java.util.Optional
 
 internal class DeclarativeManifestImageVersionServiceDataImplTest {
   private val declarativeManifestImageVersionRepository = mockk<DeclarativeManifestImageVersionRepository>()
-  private val declarativeManifestImageVersionService = DeclarativeManifestImageVersionServiceDataImpl(declarativeManifestImageVersionRepository)
+  private val declarativeManifestImageVersionService = DeclarativeManifestImageVersionServiceDataImpl(declarativeManifestImageVersionRepository, mockk())
 
   @BeforeEach
   fun reset() {

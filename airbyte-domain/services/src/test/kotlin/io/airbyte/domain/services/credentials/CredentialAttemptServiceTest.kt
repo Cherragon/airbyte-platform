@@ -4,6 +4,9 @@
 
 package io.airbyte.domain.services.credentials
 
+import io.airbyte.commons.json.Jsons
+import io.airbyte.config.SourceConnection
+import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.repositories.CredentialAttemptRepository
 import io.airbyte.data.repositories.entities.CredentialAttempt
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
@@ -35,8 +38,14 @@ class CredentialAttemptServiceTest {
       every { save(any<CredentialAttempt>()) } answers { firstArg() }
       every { findById(any()) } returns Optional.empty()
       every { requestEnd(any(), any()) } returns 1L
+      every { isOpen(any()) } returns true
     }
-  private val service = CredentialAttemptService(ENABLED, CredentialProfileCatalogue(ENABLED), mappings, authority, repository)
+  private val catalogue = catalogue()
+  private val definitions = mockk<ActorDefinitionService> {
+    every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
+    every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
+  }
+  private val service = CredentialAttemptService(ENABLED, catalogue, mappings, authority, repository, definitions)
 
   private val digest = "a".repeat(64)
   private val loginRequest = CredentialAttemptRequest(BINDING, "postgres.login", digest)
@@ -81,7 +90,7 @@ class CredentialAttemptServiceTest {
     assertRejected(sync(), loginRequest.copy(authenticationDigest = "not a digest"))
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), emptyList()) }
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), listOf(loginRequest, loginRequest)) }
-    assertRejected(sync().let { it.copy(inputPayload = it.inputPayload.replace("\"password\": {", "\"unapproved\": {")) }, loginRequest)
+    assertRejected(sync().let { it.copy(inputPayload = it.inputPayload.replace("\"password\":{", "\"unapproved\":{")) }, loginRequest)
     verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
 
@@ -92,6 +101,23 @@ class CredentialAttemptServiceTest {
     service.open(job, listOf(gmailRequest))
 
     assertRejected(job.copy(inputPayload = job.inputPayload.replace("\"source\"", "\"destination\"")), gmailRequest)
+  }
+
+  @Test
+  fun `a grant that ends while opening is not returned`() {
+    every { repository.isOpen(any()) } returns false
+    assertRejected(sync(), loginRequest)
+    verify(exactly = 1) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+  }
+
+  @Test
+  fun `changed account destination or revoked scope is rejected before grant`() {
+    val job = sync()
+    every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT.copy(
+      details = POSTGRES_ACCOUNT.details + ("host" to com.fasterxml.jackson.databind.node.TextNode("other-host")),
+    )
+    assertRejected(job, loginRequest)
+    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
 
   @Test
@@ -157,7 +183,7 @@ class CredentialAttemptServiceTest {
   @Test
   fun `turning the feature off stops new access and still ends what is open`() {
     val config = ENABLED.copy(enabled = false)
-    val switchedOff = CredentialAttemptService(config, CredentialProfileCatalogue(config), mappings, authority, repository)
+    val switchedOff = CredentialAttemptService(config, catalogue(config), mappings, authority, repository, definitions)
     val finished = attempt()
     val leftOver = attempt()
     every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(finished)
@@ -205,47 +231,38 @@ class CredentialAttemptServiceTest {
     assertTrue(difference < Duration.ofMinutes(1), "Expected about $expected, but it expires at $expiresAt")
   }
 
-  private fun sync(
-    destination: Boolean = false,
-    custom: String = "false",
-    definition: UUID = POSTGRES,
-  ): CredentialJob {
-    val config = """{"password": {"_secret": "account:$BINDING/postgres.login#password"}}"""
-    return job(
-      CredentialOperation.READ,
+  private fun sync(destination: Boolean = false, custom: String = "false", definition: UUID = POSTGRES): CredentialJob {
+    val config = json("""{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""")
+    every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT
+    val launcher = launcher(config, POSTGRES, null, custom)
+    return job(CredentialOperation.READ,
       """{"sourceConfiguration": ${if (destination) "{}" else config}, "destinationConfiguration": $config,
-         "connectionContext": {"sourceDefinitionId": "$definition"},
-         "sourceLauncherConfig": {"dockerImage": "airbyte/source-postgres:3", "isCustomConnector": $custom}}""",
-    )
+      "connectionContext": {"sourceDefinitionId":"$definition","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}""")
   }
 
-  private fun gmail(
-    operation: CredentialOperation,
-    runtimeImage: String? = RUNTIME_IMAGE,
-  ): CredentialJob {
-    val config = """{"credentials": {"client_id": {"_secret": "account:$BINDING/gmail.oauth#value"}}}"""
-    val launcher = """{"dockerImage": "airbyte/source-gmail:1", "isCustomConnector": false, "credentialRuntimeImage": ${runtimeImage?.let {
-      "\"$it\""
-    }}}"""
-    val context = """{"actorDefinitionId": "$GMAIL"}"""
-    return job(
-      operation,
-      when (operation) {
-        CredentialOperation.READ ->
-          """{"sourceConfiguration": $config, "connectionContext": {"sourceDefinitionId": "$GMAIL"}, "sourceLauncherConfig": $launcher}"""
-        CredentialOperation.DISCOVER ->
-          """{"discoverCatalogInput": {"connectionConfiguration": $config, "actorContext": $context}, "launcherConfig": $launcher}"""
-        CredentialOperation.CHECK ->
-          """{"checkConnectionInput": {"actorType": "source", "connectionConfiguration": $config, "actorContext": $context},
-             "launcherConfig": $launcher}"""
-      },
-    )
+  private fun gmail(operation: CredentialOperation, runtimeImage: String? = RUNTIME_IMAGE): CredentialJob {
+    val config = json("""{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_secret":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_refresh_token":{"_secret":"account:$BINDING/gmail.oauth#value"}}}""")
+    every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
+    val launcher = launcher(config, GMAIL, runtimeImage, "false")
+    val context = """{"actorDefinitionId":"$GMAIL","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
+    return job(operation, when (operation) {
+      CredentialOperation.READ -> """{"sourceConfiguration":$config,"connectionContext":{"sourceDefinitionId":"$GMAIL","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}"""
+      CredentialOperation.DISCOVER -> """{"discoverCatalogInput":{"connectionConfiguration":$config,"actorContext":$context},"launcherConfig":$launcher}"""
+      CredentialOperation.CHECK -> """{"checkConnectionInput":{"actorType":"source","connectionConfiguration":$config,"actorContext":$context},"launcherConfig":$launcher}"""
+    })
   }
 
-  private fun job(
-    operation: CredentialOperation,
-    payload: String,
-  ) = CredentialJob("workload", UUID.randomUUID(), UUID.randomUUID(), operation, payload)
+  private fun launcher(configuration: com.fasterxml.jackson.databind.JsonNode, definition: UUID, runtimeImage: String?, custom: String): String {
+    val version = credentialVersion(definition)
+    val selection = catalogue.jobSelection(SourceConnection().withSourceId(SOURCE).withWorkspaceId(WORKSPACE)
+      .withSourceDefinitionId(definition).withConfiguration(configuration), version, "${version.dockerRepository}:${version.dockerImageTag}")!!
+    return Jsons.serialize(mapOf("dockerImage" to selection.path("pinnedSourceImage").textValue(),
+      "isCustomConnector" to json(custom), "workspaceId" to WORKSPACE,
+      "credentialRuntimeImage" to runtimeImage, CredentialProfileCatalogue.JOB_SELECTION to selection))
+  }
+
+  private fun job(operation: CredentialOperation, payload: String) =
+    CredentialJob("workload", UUID.randomUUID(), WORKSPACE, operation, payload)
 
   private fun attempt() =
     CredentialAttempt(

@@ -727,7 +727,11 @@ object DbConverter {
         } else {
           Jsons.deserialize(record.get(Tables.ACTOR_DEFINITION_VERSION.CONNECTOR_IPC_OPTIONS).data())
         },
-      )
+      ).also { version ->
+        record.get(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN)?.let {
+          version.setAdditionalProperty("managedRuntimePin", Jsons.deserialize(it.data()))
+        }
+      }
 
   fun buildSecretPersistenceCoordinate(record: Record): SecretPersistenceCoordinate =
     SecretPersistenceCoordinate()

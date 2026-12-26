@@ -14,7 +14,6 @@ import io.airbyte.domain.models.credentials.AccountWorkspace
 import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
-import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
@@ -63,11 +62,28 @@ class CredentialBindingService(
       workspaceMappings.find(workspaceId)
         ?: throw CredentialBindingRejectedException("This workspace is not linked to the account service.")
 
+    val requestedProfiles = bindings.map { profileFor(it, sourceDefinitionId) }
+    if (bindings.map { it.profileId }.distinct().size != bindings.size) throw CredentialBindingRejectedException("Duplicate credential profiles.")
+    requestedProfiles.forEachIndexed { index, profile ->
+      val paths = profile.secretFields.keys + profile.detailFields.keys + profile.constantFields.keys + profile.resetFields
+      val others = requestedProfiles.drop(index + 1).flatMap { it.secretFields.keys + it.detailFields.keys + it.constantFields.keys + it.resetFields }
+      if (paths.any { path -> others.any { it == path || it.startsWith("$path/") || path.startsWith("$it/") } }) {
+        throw CredentialBindingRejectedException("Overlapping credential profiles are not supported.")
+      }
+    }
     return bindings
       .fold(configuration) { current, binding ->
         val profile = profileFor(binding, sourceDefinitionId)
         apply(profile, describe(account, binding, profile), current)
-      }.also(::checkAllowedValues)
+      }.also { updated ->
+        profilesIn(updated).filter { it.id !in bindings.map { binding -> binding.profileId } }.forEach { profile ->
+          profile.detailFields.keys.forEach { field ->
+            if (persisted == null || updated.at(field) != persisted.at(field))
+              throw CredentialBindingRejectedException("The connected account sets $field, so it cannot be changed here.")
+          }
+        }
+        checkAllowedValues(updated)
+      }
   }
 
   /**
@@ -127,8 +143,8 @@ class CredentialBindingService(
     val profile =
       catalogue.find(binding.profileId)?.takeIf { it.sourceDefinitionId == sourceDefinitionId }
         ?: throw CredentialBindingRejectedException("This connector does not support the credential profile ${binding.profileId}.")
-    if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN && catalogue.runtimeImage == null) {
-      throw CredentialBindingRejectedException("This Airbyte instance is not set up for accounts that renew tokens.")
+    if (!catalogue.supportsProfile(sourceDefinitionId, profile.id)) {
+      throw CredentialBindingRejectedException("No exact connector release is approved for this connected account.")
     }
     return profile
   }

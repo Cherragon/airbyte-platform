@@ -75,6 +75,7 @@ class DefaultSynchronousSchedulerClient(
         source.workspaceId,
         source.configuration,
       )
+    val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
 
     val sourceConfig =
@@ -93,8 +94,9 @@ class DefaultSynchronousSchedulerClient(
         .withActorType(ActorType.SOURCE)
         .withActorId(source.sourceId)
         .withConnectionConfiguration(sourceConfig)
-        .withDockerImage(dockerImage)
-        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
+        .withDockerImage(selection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+        .withCredentialRuntimeImage(selection?.path("runtimeImage")?.textValue())
+        .also { launcher -> selection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withIsCustomConnector(isCustomConnector)
         .withResourceRequirements(resourceRequirements)
@@ -185,6 +187,7 @@ class DefaultSynchronousSchedulerClient(
         source.workspaceId,
         source.configuration,
       )
+    val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
 
     val sourceConfig =
@@ -197,8 +200,9 @@ class DefaultSynchronousSchedulerClient(
     val jobDiscoverCatalogConfig =
       JobDiscoverCatalogConfig()
         .withConnectionConfiguration(sourceConfig)
-        .withDockerImage(dockerImage)
-        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
+        .withDockerImage(selection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+        .withCredentialRuntimeImage(selection?.path("runtimeImage")?.textValue())
+        .also { launcher -> selection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withSourceId(source.sourceId.toString())
         .withConfigHash(Jsons.serialize(source.configuration).toByteArray(Charsets.UTF_8).md5())

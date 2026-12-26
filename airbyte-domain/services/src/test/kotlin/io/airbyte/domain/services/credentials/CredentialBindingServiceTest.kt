@@ -162,7 +162,7 @@ class CredentialBindingServiceTest {
   }
 
   private fun service(config: AirbyteCredentialAuthorityConfig) =
-    CredentialBindingService(config, CredentialProfileCatalogue(config), mappings, authority)
+    CredentialBindingService(config, catalogue(config), mappings, authority)
 
   private fun apply(
     incoming: String,

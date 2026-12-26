@@ -16,6 +16,7 @@ import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialProfile
@@ -23,14 +24,13 @@ import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.micronaut.context.annotation.Context
 import java.nio.file.Files
 import java.nio.file.Path
-import java.security.MessageDigest
-import java.util.HexFormat
 import java.util.UUID
 
 /** The connectors that can use connected accounts, and how. A bad catalogue stops startup. */
 @Context
 class CredentialProfileCatalogue(
   config: AirbyteCredentialAuthorityConfig,
+  private val inventory: ManagedRuntimeInventory? = null,
 ) {
   private val profiles: Map<String, CredentialProfile> =
     if (!config.enabled) {
@@ -47,18 +47,12 @@ class CredentialProfileCatalogue(
 
   fun find(profileId: String): CredentialProfile? = profiles[profileId]
 
-  /** The image that runs connectors which renew tokens, or null if this Airbyte has none. */
-  val runtimeImage: String? = config.runtimeImage.ifBlank { null }
-
-  /** The image to run a source's manifest on, or null if the source runs on its own image as usual. */
-  fun runtimeImageFor(configuration: JsonNode?): String? =
-    runtimeImage.takeIf {
-      AccountCredentialReferences.find(configuration).values.any { find(it.profileId)?.mode == CredentialDeliveryMode.RENEWABLE_TOKEN }
-    }
+  fun supportsProfile(definitionId: UUID, profileId: String): Boolean =
+    inventory?.hasProfile(definitionId, profileId) == true
 
   /**
-   * Snapshot only non-secret selection inputs. The image selected here cannot be replaced by
-   * a new runtime default when a queued job starts or retries.
+   * Capture release and reference identity without hashing or storing raw configuration.
+   * The inventory is independent of upstream connector discovery and mutable defaults.
    */
   fun jobSelection(
     source: SourceConnection,
@@ -66,54 +60,104 @@ class CredentialProfileCatalogue(
     sourceImage: String,
   ): JsonNode? {
     val references = AccountCredentialReferences.find(source.configuration)
-    if (references.isEmpty()) return null
-    val approved = references.values.map { reference ->
-      find(reference.profileId)?.takeIf { it.sourceDefinitionId == source.sourceDefinitionId }
-        ?: throw CredentialBindingRejectedException("A connected account profile is no longer approved for this source.")
-    }
-    val renewable =
-      references.values
-        .filter { find(it.profileId)?.mode == CredentialDeliveryMode.RENEWABLE_TOKEN }
-        .map { it.bindingId to it.profileId }
-        .toSet()
-    if (renewable.size > 1) throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
-    val runtime =
-      if (renewable.isEmpty()) {
-        null
-      } else {
-        runtimeImage ?: throw CredentialBindingRejectedException("No shared runtime is configured for this connected account.")
+    val builderPin = version.additionalProperties["managedRuntimePin"]?.let { Jsons.jsonNode(it) }
+    if (builderPin != null) {
+      if (source.workspaceId == null || version.versionId == null || source.sourceDefinitionId != version.actorDefinitionId) rejected("Builder release identity is incomplete.")
+      if (references.isNotEmpty()) rejected("Managed builder credential admission is not enabled.")
+      if (listOf("__injected_components_py", "__injected_components_py_checksums").any(source.configuration::has)) {
+        rejected("Managed builder custom components are not approved.")
       }
-    return Jsons.jsonNode(
-      mapOf(
-        "version" to 1,
-        "sourceId" to source.sourceId.toString(),
+      val approval = inventory?.document?.builder?.singleOrNull {
+        it.approvalId == builderPin.path("approvalId").textValue() && it.workspaceId == source.workspaceId
+      } ?: rejected("The builder release is not approved for this workspace.")
+      val runtime = inventory?.runtime(approval.runtimeReleaseId) ?: rejected("The builder runtime is no longer approved.")
+      if (runtime.image() != sourceImage || sourceImage != builderPin.path("image").textValue() ||
+        approval.manifestSha256 != builderPin.path("manifestSha256").textValue() ||
+        approval.specSha256 != ManagedRuntimeInventory.digest(Jsons.jsonNode(version.spec))
+      ) rejected("The managed builder release does not match its approval.")
+      return Jsons.jsonNode(mapOf(
+        "version" to 2,
+        "sourceId" to source.sourceId?.toString(),
         "workspaceId" to source.workspaceId.toString(),
         "definitionId" to source.sourceDefinitionId.toString(),
         "definitionVersionId" to version.versionId.toString(),
+        "pinnedSourceImage" to sourceImage,
+        "builderPin" to builderPin,
+      ))
+    }
+    if (references.isEmpty()) return null
+    val definitionId = source.sourceDefinitionId ?: rejected("Missing source definition identity.")
+    if (version.actorDefinitionId != definitionId || version.versionId == null || source.workspaceId == null) {
+      rejected("Source release identity is incomplete.")
+    }
+    val profiles = references.values.map { it.profileId }.distinct().map { id ->
+      find(id)?.takeIf { it.sourceDefinitionId == definitionId }
+        ?: rejected("A connected account profile is no longer approved for this source.")
+    }
+    val required = references.values.map { it.bindingId to it.profileId }.toSet()
+    for ((bindingId, profileId) in required) {
+      val profile = checkNotNull(find(profileId))
+      val fields = references.filterValues { it.bindingId == bindingId && it.profileId == profileId }
+        .mapKeys { it.key.toString() }.mapValues { it.value.part }
+      if (fields != profile.secretFields) rejected("The source credential does not match the approved configuration fields.")
+    }
+    val renewable = required.filter { (_, profileId) -> find(profileId)?.mode == CredentialDeliveryMode.RENEWABLE_TOKEN }
+    if (renewable.size > 1) rejected("Only one renewable credential per source is supported.")
+    val specHash = ManagedRuntimeInventory.digest(Jsons.jsonNode(version.spec))
+    val approvals = profiles.associate { profile ->
+      val approval = inventory?.connector(definitionId, sourceImage, profile.id)
+        ?: rejected("No exact connector release is approved for this connected account.")
+      if (approval.specSha256 != specHash) rejected("Connector specification changed from the approved release.")
+      if ((profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) != (approval.runtimeReleaseId != null)) {
+        rejected("The credential mode does not match the approved executable release.")
+      }
+      profile.id to approval
+    }
+    val pinnedSource = approvals.values.map { it.pinnedSource() }.distinct().singleOrNull()
+      ?: rejected("Connected accounts disagree on the exact connector image.")
+    val tokenApproval = renewable.singleOrNull()?.let { approvals.getValue(it.second) }
+    val runtime = tokenApproval?.runtimeReleaseId?.let {
+      inventory?.runtime(it) ?: rejected("The approved runtime release is not registered.")
+    }
+    if (runtime != null && listOf("__injected_declarative_manifest", "__injected_components_py", "__injected_components_py_checksums").any(source.configuration::has)) {
+      rejected("Managed published connectors cannot substitute a manifest.")
+    }
+    return Jsons.jsonNode(
+      mapOf(
+        "version" to 2,
+        "sourceId" to source.sourceId?.toString(),
+        "workspaceId" to source.workspaceId.toString(),
+        "definitionId" to definitionId.toString(),
+        "definitionVersionId" to version.versionId.toString(),
         "sourceImage" to sourceImage,
-        "runtimeImage" to runtime,
+        "pinnedSourceImage" to pinnedSource,
+        "specSha256" to specHash,
+        "runtimeImage" to runtime?.image(),
+        "runtimeReleaseId" to runtime?.releaseId,
+        "runtimeVersion" to runtime?.version,
+        "manifestSha256" to tokenApproval?.manifestSha256,
+        "authenticators" to tokenApproval?.authenticators,
         "references" to references.mapKeys { it.key.toString() }.mapValues { it.value.coordinate },
-        "profileRevisions" to approved.distinctBy { it.id }.associate { profile ->
-          profile.id to HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(Jsons.serialize(profile).toByteArray(Charsets.UTF_8)))
-        },
+        "approvals" to approvals.mapValues { it.value.approvalId },
+        "profileRevisions" to profiles.associate { it.id to ManagedRuntimeInventory.digest(Jsons.jsonNode(it)) },
       ),
     )
   }
 
-  /** Reject rebindings, version changes, profile changes and removed approvals rather than silently replacing them. */
-  fun jobRuntime(
+  /** Reject changes and removed approvals; a retry never silently adopts a new release. */
+  fun verifyJobSelection(
     stored: Any?,
     source: SourceConnection,
     version: ActorDefinitionVersion,
     sourceImage: String,
-  ): String? {
+  ): JsonNode? {
     val current = jobSelection(source, version, sourceImage)
     val previous = stored?.let { Jsons.jsonNode(it) }
-    if (current != previous) {
-      throw CredentialBindingRejectedException("The connected account or runtime selection changed. Start a new sync.")
-    }
-    return previous?.path("runtimeImage")?.textValue()
+    if (current != previous) rejected("The connected account or runtime selection changed. Start a new sync.")
+    return previous
   }
+
+  private fun rejected(message: String): Nothing = throw CredentialBindingRejectedException(message)
 
   companion object {
     const val JOB_SELECTION = "managedCredentialSelection"

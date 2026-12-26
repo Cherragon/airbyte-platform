@@ -299,7 +299,15 @@ class ActorDefinitionVersionHelper(
      * @return docker image name
      */
     fun getDockerImageName(actorDefinitionVersion: ActorDefinitionVersion): String =
-      String.format("%s:%s", actorDefinitionVersion.dockerRepository, actorDefinitionVersion.dockerImageTag)
+      actorDefinitionVersion.additionalProperties["managedRuntimePin"]?.let { value ->
+        val pin = io.airbyte.commons.json.Jsons.jsonNode(value)
+        val image = requireNotNull(pin.path("image").textValue())
+        require(image.startsWith("${actorDefinitionVersion.dockerRepository}:${actorDefinitionVersion.dockerImageTag}@sha256:") &&
+          io.airbyte.data.services.ManagedRuntimeInventory.digest(io.airbyte.commons.json.Jsons.jsonNode(actorDefinitionVersion.spec)) == pin.path("specSha256").textValue()) {
+          "The builder executable does not match its immutable release."
+        }
+        image
+      } ?: String.format("%s:%s", actorDefinitionVersion.dockerRepository, actorDefinitionVersion.dockerImageTag)
 
     /**
      * Helper method to share eligibility logic for free connector program.

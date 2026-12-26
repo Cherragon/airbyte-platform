@@ -64,8 +64,8 @@ class ReplicationPodFactoryTest {
     val source = pod.spec.containers.single { it.image == RUNTIME_IMAGE }
 
     assertEquals(CredentialRuntime.COPY_CONTAINER_NAME, copy.name)
-    assertEquals("test-source-image", copy.image)
-    assertEquals("7.53.0", copy.env.single().value)
+    assertEquals("test-source-image@sha256:${"b".repeat(64)}", copy.image)
+    assertEquals("7.53.0", copy.env.single { it.name == "RUNTIME_CDK_VERSION" }.value)
     assertEquals(listOf(CredentialRuntime.CODE_VOLUME_NAME), copy.volumeMounts.map { it.name })
     assertEquals(
       listOf("manifest.yaml", "components.py"),
@@ -351,7 +351,7 @@ class ReplicationPodFactoryTest {
       annotations,
       nodeSelectors,
       orchImage,
-      sourceImage,
+      if (sourceCredentialRuntimeImage == null) sourceImage else "$sourceImage@sha256:${"b".repeat(64)}",
       destImage,
       orchResourceReqs,
       sourceResourceReqs,
@@ -363,6 +363,7 @@ class ReplicationPodFactoryTest {
       workspaceId,
       enableAsyncProfiler,
       sourceCredentialRuntimeImage = sourceCredentialRuntimeImage,
+      runtimeIdentity = if (sourceCredentialRuntimeImage == null) null else CredentialRuntime.Identity("c".repeat(64), "7.53.0"),
     )
 
     fun createResetWithDefaults(

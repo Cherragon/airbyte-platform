@@ -79,6 +79,7 @@ data class OpenedCredentialAttempt(
   /** The latest the job can still be running. A token that is not renewed must last until then. */
   val jobEndsBy: OffsetDateTime,
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
+  val scope: JsonNode? = null,
 )
 
 /** Where jobs reach the authority, and which certificate authority to trust there. */

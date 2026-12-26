@@ -4,6 +4,7 @@
 
 package io.airbyte.workload.api.domain
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.swagger.v3.oas.annotations.media.Schema
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -40,6 +41,7 @@ data class WorkloadCredentialAttempt(
   var jobEndsBy: OffsetDateTime = OffsetDateTime.MIN,
   /** Platform-approved JSON representation by connector configuration pointer. */
   var materialFieldTypes: Map<String, String> = emptyMap(),
+  var scope: JsonNode? = null,
 )
 
 enum class WorkloadCredentialMode {

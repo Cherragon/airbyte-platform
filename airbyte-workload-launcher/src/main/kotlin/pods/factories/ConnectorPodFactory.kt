@@ -53,6 +53,7 @@ data class ConnectorPodFactory(
     runtimeEnvVars: List<EnvVar>,
     workspaceId: UUID,
     credentialRuntimeImage: String? = null,
+    runtimeIdentity: CredentialRuntime.Identity? = null,
   ): Pod {
     val volumeMountPairs = volumeFactory.connector().let { if (credentialRuntimeImage == null) it else it.withCredentialRuntime() }
     val connector = kubePodInfo.mainContainerInfo!!
@@ -78,6 +79,7 @@ data class ConnectorPodFactory(
         CredentialRuntime.copyContainer(
           connectorImage = connector.image,
           runtimeImage = it,
+          identity = requireNotNull(runtimeIdentity) { "Missing managed executable identity." },
           pullPolicy = connector.pullPolicy,
           resourceReqs = initContainerReqs,
           securityContext = workloadSecurityContextProvider.rootlessContainerSecurityContext(),

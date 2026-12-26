@@ -185,7 +185,7 @@ class WorkloadCredentialHydrator(
       }
     fileClient.writeInputFile(
       FileConstants.MANAGED_CREDENTIALS_FILE,
-      Jsons.serialize(mapOf("version" to 1, "oauth" to oauth)),
+      Jsons.serialize(mapOf("version" to 2, "scope" to checkNotNull(attempt.scope) { "Missing managed operation scope." }, "oauth" to oauth)),
       directory,
     )
   }

@@ -819,7 +819,6 @@ interface SecretsManagerConfig {
   fun toEnvVarMap(): Map<String, String>
 }
 
-private val RUNTIME_IMAGE = Regex("""[^@\s]+:\d+\.\d+\.\d+[^@/\s]*@sha256:[0-9a-f]{64}""")
 
 /**
  * The external service that owns connected accounts. Off by default.
@@ -840,19 +839,18 @@ data class AirbyteCredentialAuthorityConfig(
   val allowHttp: Boolean = false,
   /** Replaces the bundled credential profiles. */
   val profilesFile: String = "",
-  /**
-   * The image that runs connectors which renew tokens, such as `registry/runtime:7.53.0@sha256:...`.
-   * The tag starts with its CDK version. Blank means such accounts cannot be used.
-   */
+  /** Removed global selector. Reject legacy deployments instead of silently adopting it. */
   val runtimeImage: String = "",
+  /** Explicit, deployment-owned runtime and source release approvals as JSON. */
+  val runtimeInventory: String = "",
   /** The longest a sync may keep renewing tokens. */
   val maxAttemptDuration: Duration = Duration.parse(DEFAULT_CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION),
 ) {
   init {
     if (enabled) {
       require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
-      require(runtimeImage.isBlank() || RUNTIME_IMAGE.matches(runtimeImage)) {
-        "$CREDENTIAL_AUTHORITY_PREFIX.runtime-image must have a tag that starts with its CDK version, and a sha256 digest"
+      require(runtimeImage.isBlank()) {
+        "$CREDENTIAL_AUTHORITY_PREFIX.runtime-image is no longer supported; use exact runtime-inventory approvals"
       }
       listOf(controlUrl, dataUrl).forEach {
         require(it.startsWith("https://") || (allowHttp && it.startsWith("http://"))) {

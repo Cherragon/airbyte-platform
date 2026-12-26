@@ -98,7 +98,10 @@ class ReplicationInputHydrator(
         // The server lets this job use only the connected accounts in the input it was created with.
         val sameAccounts =
           AccountCredentialReferences.find(syncInput!!.sourceConfiguration) == AccountCredentialReferences.find(parsed.sourceConfiguration)
-        if (syncInput.sourceConfiguration != null && sameAccounts) {
+        // Managed jobs keep the config and secret coordinates captured with the approved
+        // executable. Refreshing them from a changed source would split grant and use.
+        val managed = parsed.sourceLauncherConfig?.additionalProperties?.containsKey("managedCredentialSelection") == true
+        if (syncInput.sourceConfiguration != null && sameAccounts && !managed) {
           parsed.sourceConfiguration = syncInput.sourceConfiguration
         }
 
