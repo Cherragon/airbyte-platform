@@ -1,0 +1,155 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.initContainer.hydration
+
+import com.sun.net.httpserver.HttpServer
+import io.airbyte.commons.json.Jsons
+import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
+import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.net.InetSocketAddress
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.util.UUID
+
+class CredentialAuthorityDataClientTest {
+  private data class Reply(
+    val status: Int,
+    val body: String,
+    val retryAfter: String? = null,
+  )
+
+  private val replies = ArrayDeque<Reply>()
+  private val requests = mutableListOf<Pair<String, String>>()
+  private val server =
+    HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0).apply {
+      createContext("/") { exchange ->
+        requests += exchange.requestURI.path to exchange.requestBody.readBytes().decodeToString()
+        val reply = if (replies.size > 1) replies.removeFirst() else replies.first()
+        reply.retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
+        exchange.sendResponseHeaders(reply.status, reply.body.length.toLong())
+        exchange.responseBody.use { it.write(reply.body.toByteArray()) }
+      }
+      start()
+    }
+  private val waits = mutableListOf<Long>()
+  private val client =
+    object : CredentialAuthorityDataClient() {
+      override fun pause(duration: Duration) {
+        waits += duration.seconds
+      }
+    }
+
+  @AfterEach
+  fun stop() = server.stop(0)
+
+  @Test
+  fun `reads a login and a single value`() {
+    replies += Reply(200, """{"kind": "username_password", "value": {"username": "reader", "password": "p"}}""")
+    replies += Reply(200, """{"kind": "api_key", "value": "key"}""")
+
+    val login = resolve()
+    assertEquals(listOf("reader", "p"), listOf(login["username"], login["password"]))
+    assertEquals(mapOf("value" to "key"), resolve())
+
+    val (path, body) = requests.first()
+    assertEquals("/v1/credentials/resolve", path)
+    assertEquals(ATTEMPT.attemptId.toString(), Jsons.deserialize(body).path("client_id").asText())
+  }
+
+  @Test
+  fun `reads a token`() {
+    replies += Reply(200, """{"access_token": "token", "token_type": "Bearer", "expires_in": 3600}""")
+
+    assertEquals(CredentialAuthorityDataClient.AccessToken("token", Duration.ofHours(1)), client.token(authority(), ATTEMPT, "s/e"))
+    assertEquals(
+      "grant_type=client_credentials&client_id=${ATTEMPT.attemptId}&client_secret=s%2Fe" +
+        "&tenant_id=${ATTEMPT.tenantId}&workspace_id=${ATTEMPT.accountWorkspaceId}",
+      requests.single().second,
+    )
+  }
+
+  @Test
+  fun `waits out a busy authority`() {
+    replies += Reply(503, "")
+    replies += Reply(429, "", retryAfter = "7")
+    replies += Reply(200, """{"value": "key"}""")
+
+    assertEquals(mapOf("value" to "key"), resolve())
+    assertEquals(listOf(1L, 7L), waits)
+  }
+
+  @Test
+  fun `gives up after a while`() {
+    replies += Reply(503, "")
+
+    assertThrows<AccountCredentialException> { resolve() }
+    assertEquals(6, requests.size)
+  }
+
+  @Test
+  fun `a refusal is final and does not repeat what the authority said`() {
+    replies += Reply(401, "leaked")
+
+    val error = assertThrows<AccountCredentialException> { resolve() }
+
+    assertEquals(1, requests.size)
+    assertFalse(error.message!!.contains("leaked"))
+    assertFalse(error is AccountRefusedException)
+
+    replies.clear()
+    replies += Reply(403, "leaked")
+    assertFalse(assertThrows<AccountRefusedException> { resolve() }.message!!.contains("leaked"))
+  }
+
+  @Test
+  fun `values that are not text keep their meaning`() {
+    replies += Reply(200, """{"value": {"client_email": "a@b", "port": 5432, "key": null, "note": ""}}""")
+    val parts = resolve()
+
+    assertEquals("5432", parts["port"])
+    assertEquals(setOf("client_email", "port", "value"), parts.keys)
+    // A service account key is one secret: the whole object, as JSON.
+    assertEquals(
+      Jsons.deserialize("""{"client_email": "a@b", "port": 5432, "key": null, "note": ""}"""),
+      Jsons.deserialize(parts.getValue("value")),
+    )
+
+    replies.clear()
+    replies += Reply(200, """{"value": null}""")
+    assertEquals(emptyMap<String, String>(), resolve())
+  }
+
+  @Test
+  fun `an unencrypted address is refused`() {
+    replies += Reply(200, "{}")
+    assertThrows<AccountCredentialException> { client.resolve(authority(allowHttp = false), ATTEMPT, "secret") }
+    assertEquals(0, requests.size)
+  }
+
+  private fun resolve() = client.resolve(authority(), ATTEMPT, "secret")
+
+  private fun authority(allowHttp: Boolean = true) =
+    WorkloadCredentialsOpenResponse("http://127.0.0.1:${server.address.port}", null, allowHttp, listOf(ATTEMPT))
+
+  companion object {
+    private val ATTEMPT =
+      WorkloadCredentialAttempt(
+        attemptId = UUID.randomUUID(),
+        bindingId = UUID.randomUUID(),
+        profileId = "example",
+        mode = WorkloadCredentialMode.MATERIAL,
+        tenantId = UUID.randomUUID(),
+        accountWorkspaceId = UUID.randomUUID(),
+        expiresAt = OffsetDateTime.now(),
+        jobEndsBy = OffsetDateTime.now(),
+      )
+  }
+}

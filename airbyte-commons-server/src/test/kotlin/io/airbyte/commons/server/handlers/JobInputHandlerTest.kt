@@ -46,8 +46,10 @@ import io.airbyte.data.services.ScopedConfigurationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.TestClient
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.persistence.job.JobPersistence
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
@@ -115,6 +117,7 @@ internal class JobInputHandlerTest {
         apiPojoConverters,
         scopedConfigurationService,
         secretReferenceService,
+        CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()),
       )
 
     every { configInjector.injectConfig(any(), any()) } answers { firstArg() }

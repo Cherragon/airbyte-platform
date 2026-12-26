@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.server.handlers
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.analytics.TrackingClient
 import io.airbyte.api.server.generated.models.ActorTypeEnum
 import io.airbyte.api.server.generated.models.CompleteOAuthResponse
@@ -13,15 +14,18 @@ import io.airbyte.api.server.generated.models.SetInstancewideDestinationOauthPar
 import io.airbyte.api.server.generated.models.SetInstancewideSourceOauthParamsRequestBody
 import io.airbyte.api.server.generated.models.SourceOAuthScopesRead
 import io.airbyte.api.server.generated.models.SourceOAuthScopesRequest
+import io.airbyte.api.server.generated.models.SourceOauthConsentRequest
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.json.Jsons.deserialize
 import io.airbyte.commons.json.Jsons.jsonNode
 import io.airbyte.commons.server.handlers.helpers.OAuthHelper.mapToCompleteOAuthResponse
 import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.config.DestinationOAuthParameter
+import io.airbyte.config.SourceConnection
 import io.airbyte.config.SourceOAuthParameter
 import io.airbyte.config.StandardSourceDefinition
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.SecretsRepositoryReader
 import io.airbyte.config.secrets.SecretsRepositoryWriter
@@ -499,6 +503,48 @@ internal class OAuthHandlerTest {
     verify(exactly = 1) {
       secretReferenceService.getHydratedConfiguration(any(), any())
     }
+  }
+
+  @Test
+  fun `signing in on a source with a connected account does not look for the account in the secret store`() {
+    val source =
+      SourceConnection()
+        .withSourceId(UUID.randomUUID())
+        .withSourceDefinitionId(UUID.randomUUID())
+        .withWorkspaceId(UUID.randomUUID())
+        .withConfiguration(
+          jsonNode(
+            mapOf("start_date" to "today", "client_id" to AccountCredentialReference(UUID.randomUUID(), "gmail.oauth", "value").toConfigNode()),
+          ),
+        )
+    val definition = StandardSourceDefinition().withSourceDefinitionId(source.sourceDefinitionId).withName("Gmail")
+    val version =
+      ActorDefinitionVersion().withDockerRepository("airbyte/source-gmail").withSpec(
+        ConnectorSpecification().withAdvancedAuth(AdvancedAuth().withOauthConfigSpecification(OAuthConfigSpecification())),
+      )
+    every { sourceService.getStandardSourceDefinition(any()) } returns definition
+    every { sourceService.getSourceConnection(source.sourceId) } returns source
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns version
+    every { featureFlagClient.stringVariation(any(), any()) } returns ""
+    every { featureFlagClient.boolVariation(any(), any()) } returns false
+    every { oauthImplementationFactory.create(any(), any()) } returns mockk()
+    every { oauthService.getSourceOAuthParameterOptional(any(), any()) } returns Optional.empty()
+    every { workspaceService.getOrganizationIdFromWorkspaceId(any()) } returns Optional.empty()
+    val loaded = slot<JsonNode>()
+    every { secretReferenceService.getHydratedConfiguration(any(), any(), capture(loaded), any()) } throws IllegalStateException("loaded")
+
+    Assertions.assertThrows(IllegalStateException::class.java) {
+      handler.getSourceOAuthConsent(
+        SourceOauthConsentRequest(
+          sourceDefinitionId = source.sourceDefinitionId,
+          workspaceId = source.workspaceId,
+          redirectUrl = "https://airbyte/callback",
+          sourceId = source.sourceId,
+        ),
+      )
+    }
+
+    Assertions.assertEquals(jsonNode(mapOf("start_date" to "today")), loaded.captured)
   }
 
   private fun mockSourceVersionWithSpec(

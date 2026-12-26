@@ -1,0 +1,167 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.initContainer.hydration
+
+import com.fasterxml.jackson.core.JsonPointer
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.TextNode
+import io.airbyte.api.client.ApiException
+import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReference
+import io.airbyte.initContainer.system.FileClient
+import io.airbyte.micronaut.runtime.AirbyteContextConfig
+import io.airbyte.workers.hydration.AccountCredentialHydrator
+import io.airbyte.workers.pod.FileConstants
+import io.airbyte.workload.api.client.WorkloadApiClient
+import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
+import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
+import io.github.oshai.kotlinlogging.KotlinLogging
+import jakarta.inject.Singleton
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
+import java.util.Base64
+import java.util.UUID
+
+private val logger = KotlinLogging.logger {}
+
+/** The value the connector sees in place of a login it renews through the authority. */
+const val MANAGED_CREDENTIAL_PLACEHOLDER = "cherragon-managed-credential"
+
+private const val SECRET_BYTES = 32
+private const val UNPROCESSABLE = 422
+
+/**
+ * Collects the connected accounts this workload's source uses.
+ *
+ * A secret needed once is returned to be written into the connector's config. For a login that
+ * must be renewed, the connector instead gets a file that lets it ask the authority for tokens.
+ */
+@Singleton
+class WorkloadCredentialHydrator(
+  private val workloadApiClient: WorkloadApiClient,
+  private val authorityClient: CredentialAuthorityDataClient,
+  private val fileClient: FileClient,
+  private val contextConfig: AirbyteContextConfig,
+) : AccountCredentialHydrator {
+  private data class Credential(
+    val bindingId: UUID,
+    val profileId: String,
+  )
+
+  override fun valuesFor(references: Map<JsonPointer, AccountCredentialReference>): Map<JsonPointer, JsonNode> {
+    if (references.isEmpty()) return emptyMap()
+    val secrets =
+      references.values
+        .map { Credential(it.bindingId, it.profileId) }
+        .distinct()
+        .associateWith { newSecret() }
+    val opened =
+      open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, digest(secret)) })
+    logger.info { "Opened access to ${opened.attempts.size} connected account(s)." }
+
+    val renewable = opened.attempts.filter { it.mode == WorkloadCredentialMode.RENEWABLE_TOKEN }
+    if (renewable.size > 1) {
+      throw AccountCredentialException("A source can use only one connected account with renewable tokens.")
+    }
+    val partsByCredential =
+      opened.attempts.associate { attempt ->
+        val credential = Credential(attempt.bindingId, attempt.profileId)
+        val secret = secrets[credential] ?: throw AccountCredentialException("Access was opened to an account that was not requested.")
+        credential to partsOf(opened, attempt, secret)
+      }
+
+    return references.mapValues { (_, reference) ->
+      val parts =
+        partsByCredential[Credential(reference.bindingId, reference.profileId)]
+          ?: throw AccountCredentialException("No access was opened to connected account ${reference.bindingId}.")
+      TextNode.valueOf(
+        parts(reference.part)
+          ?: throw AccountCredentialException("Connected account ${reference.bindingId} does not provide ${reference.part}."),
+      )
+    }
+  }
+
+  private fun open(credentials: List<WorkloadCredentialRequest>): WorkloadCredentialsOpenResponse =
+    try {
+      workloadApiClient.workloadCredentialsOpen(WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials))
+    } catch (e: ApiException) {
+      if (e.statusCode == UNPROCESSABLE) throw AccountRefusedException(e.message, e)
+      throw e
+    }
+
+  private fun partsOf(
+    opened: WorkloadCredentialsOpenResponse,
+    attempt: WorkloadCredentialAttempt,
+    secret: String,
+  ): (String) -> String? =
+    when (attempt.mode) {
+      WorkloadCredentialMode.MATERIAL -> authorityClient.resolve(opened, attempt, secret)::get
+      WorkloadCredentialMode.FIXED_TOKEN -> {
+        val token = authorityClient.token(opened, attempt, secret)
+        val expiresIn = token.expiresIn
+        if (expiresIn != null && OffsetDateTime.now().plus(expiresIn).isBefore(attempt.jobEndsBy)) {
+          throw AccountCredentialException(
+            "The access token for connected account ${attempt.bindingId} expires in ${expiresIn.pretty()}, which is before this job could end.",
+          )
+        }
+        { token.value }
+      }
+      WorkloadCredentialMode.RENEWABLE_TOKEN -> {
+        writeAttemptFile(opened, attempt, secret);
+        { MANAGED_CREDENTIAL_PLACEHOLDER }
+      }
+    }
+
+  private fun writeAttemptFile(
+    opened: WorkloadCredentialsOpenResponse,
+    attempt: WorkloadCredentialAttempt,
+    secret: String,
+  ) {
+    val directory = FileConstants.MANAGED_CREDENTIALS_DIR
+    val caFile =
+      opened.caCertificate?.let {
+        fileClient.writeInputFile(FileConstants.MANAGED_CREDENTIALS_CA_FILE, it, directory)
+        "$directory/${FileConstants.MANAGED_CREDENTIALS_CA_FILE}"
+      }
+    val oauth =
+      buildMap<String, Any> {
+        put("token_url", opened.authorityUrl + CredentialAuthorityDataClient.TOKEN_PATH)
+        put("tenant_id", attempt.tenantId.toString())
+        put("workspace_id", attempt.accountWorkspaceId.toString())
+        put("client_id", attempt.attemptId.toString())
+        put("client_secret", secret)
+        put(
+          "expires_at",
+          attempt.expiresAt
+            .toInstant()
+            .truncatedTo(ChronoUnit.SECONDS)
+            .toString(),
+        )
+        caFile?.let { put("ca_file", it) }
+        if (opened.allowHttp) put("allow_http", true)
+      }
+    fileClient.writeInputFile(
+      FileConstants.MANAGED_CREDENTIALS_FILE,
+      Jsons.serialize(mapOf("version" to 1, "oauth" to oauth)),
+      directory,
+    )
+  }
+
+  private fun newSecret(): String {
+    val bytes = ByteArray(SECRET_BYTES).also { SecureRandom().nextBytes(it) }
+    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+  }
+
+  private fun digest(secret: String): String =
+    MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.US_ASCII)).joinToString("") { "%02x".format(it) }
+
+  private fun Duration.pretty(): String = if (toMinutes() > 0) "${toMinutes()} minutes" else "$seconds seconds"
+}

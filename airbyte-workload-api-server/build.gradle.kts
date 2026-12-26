@@ -39,6 +39,8 @@ dependencies {
   implementation(project(":oss:airbyte-config:config-secrets"))
   implementation(project(":oss:airbyte-config:config-persistence"))
   implementation(project(":oss:airbyte-persistence:job-persistence"))
+  implementation(project(":oss:airbyte-domain:models"))
+  implementation(project(":oss:airbyte-domain:services"))
   implementation(project(":oss:airbyte-featureflag"))
   implementation(project(":oss:airbyte-metrics:metrics-lib"))
   implementation(project(":oss:airbyte-api:workload-api"))

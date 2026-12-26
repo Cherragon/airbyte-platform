@@ -5,6 +5,7 @@
 package io.airbyte.initContainer.hydration
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.config.ActorType
 import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
@@ -26,6 +27,7 @@ class CheckConnectionInputHydrator(
         SecretHydrationContext(
           organizationId = rawInput.actorContext.organizationId,
           workspaceId = rawInput.actorContext.workspaceId,
+          isSource = rawInput.actorType == ActorType.SOURCE,
         ),
       )
 

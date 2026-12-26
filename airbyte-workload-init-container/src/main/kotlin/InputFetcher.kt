@@ -5,6 +5,8 @@
 package io.airbyte.initContainer
 
 import io.airbyte.config.FailureReason.FailureOrigin
+import io.airbyte.config.secrets.ACCOUNT_REFUSED_PREFIX
+import io.airbyte.initContainer.hydration.AccountRefusedException
 import io.airbyte.initContainer.input.InputHydrationProcessor
 import io.airbyte.initContainer.system.SystemClient
 import io.airbyte.metrics.MetricClient
@@ -43,6 +45,14 @@ class InputFetcher(
 
     try {
       hydrationProcessor.process(workload)
+    } catch (e: AccountRefusedException) {
+      return failWorkloadAndExit(
+        airbyteContextConfig.workloadId,
+        "collecting connected accounts",
+        e,
+        InitContainerConstants.SECRET_HYDRATION_ERROR_EXIT_CODE,
+        WorkloadFailureRequest(airbyteContextConfig.workloadId, FailureOrigin.SOURCE.toString(), "$ACCOUNT_REFUSED_PREFIX ${e.message}"),
+      )
     } catch (e: SecretCoordinateException) {
       return failWorkloadAndExit(airbyteContextConfig.workloadId, "hydrating secrets", e, InitContainerConstants.SECRET_HYDRATION_ERROR_EXIT_CODE)
     } catch (e: Exception) {
@@ -56,6 +66,7 @@ class InputFetcher(
     stepPhrase: String,
     e: Exception,
     exitCodeOnError: Int,
+    failure: WorkloadFailureRequest? = null,
   ) {
     val msg = "Init container error encountered while $stepPhrase for id: $id."
 
@@ -65,7 +76,7 @@ class InputFetcher(
     try {
       workloadApiClient
         .workloadFailure(
-          WorkloadFailureRequest(
+          failure ?: WorkloadFailureRequest(
             id,
             FailureOrigin.AIRBYTE_PLATFORM.toString(),
             "$msg Encountered exception of type: ${e.javaClass}. Exception message: ${e.message}.",

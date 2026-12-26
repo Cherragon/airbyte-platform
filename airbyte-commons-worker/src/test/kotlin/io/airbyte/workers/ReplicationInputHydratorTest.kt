@@ -58,6 +58,7 @@ import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.helpers.FieldGenerator
 import io.airbyte.config.helpers.StateMessageHelper.getState
 import io.airbyte.config.helpers.StateMessageHelper.getTypedState
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.metrics.MetricClient
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.JobRunConfig
@@ -229,6 +230,20 @@ internal class ReplicationInputHydratorTest {
         .streams[0]
         .stream.name,
     )
+  }
+
+  @Test
+  fun `a sync keeps the connected account it was approved for when the source changes afterwards`() {
+    mockNonRefresh()
+
+    fun using(account: UUID) = Jsons.jsonNode(mapOf("username" to AccountCredentialReference(account, "postgres.login", "username").toConfigNode()))
+    val queued = using(UUID.randomUUID())
+    mockJobInputForSecretRefresh(currentSourceConfiguration = using(UUID.randomUUID()))
+    val input = getDefaultReplicationActivityInputForTest(false).also { it.sourceConfiguration = queued }
+
+    replicationInputHydrator.getHydratedReplicationInput(input)
+
+    assertEquals(queued, input.sourceConfiguration)
   }
 
   @Test
@@ -987,7 +1002,7 @@ internal class ReplicationInputHydratorTest {
       .containsExactlyInAnyOrderElementsOf(expectedRequest.streamMetadata)
   }
 
-  private fun mockJobInputForSecretRefresh() {
+  private fun mockJobInputForSecretRefresh(currentSourceConfiguration: JsonNode = emptyObject()) {
     every { jobsApi.getJobInput(any()) } returns
       mockk<JobInput> {
         every { destinationLauncherConfig } returns
@@ -1003,7 +1018,7 @@ internal class ReplicationInputHydratorTest {
         every { syncInput } returns
           mockk<StandardSyncInput>(relaxed = true) {
             every { namespaceDefinition } returns JobSyncConfig.NamespaceDefinitionType.CUSTOMFORMAT
-            every { sourceConfiguration } returns Jsons.jsonNode(emptyMap<String, Any>())
+            every { sourceConfiguration } returns currentSourceConfiguration
             every { destinationConfiguration } returns Jsons.jsonNode(emptyMap<String, Any>())
           }
         every { jobRunConfig } returns mockk<JobRunConfig>(relaxed = true)

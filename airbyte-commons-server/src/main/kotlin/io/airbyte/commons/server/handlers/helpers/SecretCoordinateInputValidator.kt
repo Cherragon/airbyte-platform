@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.constants.AirbyteSecretConstants
 import io.airbyte.commons.json.JsonPaths
 import io.airbyte.commons.server.errors.BadRequestException
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.SecretCoordinate.AirbyteManagedSecretCoordinate
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.CoordinateInputShape
@@ -35,12 +36,16 @@ object SecretCoordinateInputValidator {
    * are held to the same rule, since a copied node is by construction identical to the one stored at
    * its path, and only a read of someone's config yields one that is not.
    *
+   * A reference to a connected account is accepted only with [allowAccountCredentials], which the
+   * caller sets once every such reference in the config has been checked.
+   *
    * [persistedConfig] is only invoked when the config actually carries a coordinate.
    */
   fun validateSecretCoordinateInput(
     config: JsonNode,
     connectionSpecification: JsonNode,
     secretStorageId: SecretStorageId?,
+    allowAccountCredentials: Boolean = false,
     persistedConfig: () -> ConfigWithSecretReferences?,
   ): JsonNode {
     val coordinateInputs = getSecretCoordinateInputs(config, connectionSpecification)
@@ -70,6 +75,8 @@ object SecretCoordinateInputValidator {
           )
 
       when {
+        AccountCredentialReference.parse(coordinate.fullCoordinate) != null ->
+          if (!allowAccountCredentials) throw BadRequestException(REJECTION_MESSAGE)
         coordinate.fullCoordinate.isBlank() -> throw BadRequestException(REJECTION_MESSAGE)
         coordinate is AirbyteManagedSecretCoordinate && !isUnchanged() -> throw BadRequestException(REJECTION_MESSAGE)
         coordinate !is AirbyteManagedSecretCoordinate && !hasConfiguredSecretStorage && !isUnchanged() ->

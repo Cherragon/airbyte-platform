@@ -31,6 +31,7 @@ import io.airbyte.config.StreamDescriptor
 import io.airbyte.config.helpers.CatalogTransforms.updateCatalogForReset
 import io.airbyte.config.helpers.StateMessageHelper.getState
 import io.airbyte.config.helpers.StateMessageHelper.getTypedState
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
 import io.airbyte.metrics.MetricAttribute
@@ -94,7 +95,10 @@ class ReplicationInputHydrator(
       if (apiResult.syncInput != null) {
         val syncInput = apiResult.syncInput
 
-        if (syncInput!!.sourceConfiguration != null) {
+        // The server lets this job use only the connected accounts in the input it was created with.
+        val sameAccounts =
+          AccountCredentialReferences.find(syncInput!!.sourceConfiguration) == AccountCredentialReferences.find(parsed.sourceConfiguration)
+        if (syncInput.sourceConfiguration != null && sameAccounts) {
           parsed.sourceConfiguration = syncInput.sourceConfiguration
         }
 
@@ -222,7 +226,7 @@ class ReplicationInputHydrator(
     try {
       val sourceConfig =
         InlinedConfigWithSecretRefs(replicationActivityInput.sourceConfiguration!!).toConfigWithRefs()
-      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext)
+      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext.copy(isSource = true))
     } catch (e: SecretCoordinateException) {
       val attrs =
         mutableListOf(

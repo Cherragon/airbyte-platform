@@ -14,10 +14,13 @@ import io.airbyte.api.client.model.generated.SourceIdRequestBody
 import io.airbyte.api.client.model.generated.SourceRead
 import io.airbyte.api.client.model.generated.SourceUpdate
 import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.protocol.models.v0.Config
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.util.UUID
@@ -69,7 +72,7 @@ internal class ConnectorConfigUpdaterTest {
     val newConfiguration = Config().withAdditionalProperty("key", "new_value")
     val configJson = Jsons.jsonNode(newConfiguration.additionalProperties)
 
-    val expectedSourceUpdate = SourceUpdate(SOURCE_ID, configJson, SOURCE_NAME, null, null)
+    val expectedSourceUpdate = SourceUpdate(SOURCE_ID, configJson, SOURCE_NAME, preserveCredentialBindings = true)
 
     every { mSourceApi.updateSource(any()) } returns
       SourceRead(
@@ -82,8 +85,25 @@ internal class ConnectorConfigUpdaterTest {
         createdAt = 1L,
       )
 
-    connectorConfigUpdater.updateSource(SOURCE_ID, newConfiguration)
+    connectorConfigUpdater.updateSource(SOURCE_ID, newConfiguration, null)
     verify { mSourceApi.updateSource(expectedSourceUpdate) }
+  }
+
+  @Test
+  fun `the values of a connected account never leave the job`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val jobConfig = Jsons.jsonNode(mapOf("host" to "db", "password" to reference))
+    val sent = slot<SourceUpdate>()
+    every { mSourceApi.updateSource(capture(sent)) } answers { mSourceApi.getSource(SourceIdRequestBody(SOURCE_ID)) }
+
+    connectorConfigUpdater.updateSource(
+      SOURCE_ID,
+      Config().withAdditionalProperty("host", "db").withAdditionalProperty("password", "real").withAdditionalProperty("cursor", 1),
+      jobConfig,
+    )
+
+    assertEquals(Jsons.jsonNode(mapOf("host" to "db", "password" to reference, "cursor" to 1)), sent.captured.connectionConfiguration)
+    assertEquals(true, sent.captured.preserveCredentialBindings)
   }
 
   @Test

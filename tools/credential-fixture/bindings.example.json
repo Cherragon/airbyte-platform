@@ -1,0 +1,46 @@
+[
+  {
+    "binding_id": "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01",
+    "tenant_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001",
+    "workspace_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001",
+    "name": "Fixture Postgres",
+    "provider": "postgres",
+    "kind": "username_password",
+    "details": { "host": "example-db.fixture.svc.cluster.local", "port": 5432 },
+    "value": {
+      "username": "fixture_reader",
+      "password": "fixture-postgres-password"
+    }
+  },
+  {
+    "binding_id": "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a02",
+    "tenant_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001",
+    "workspace_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001",
+    "name": "Fixture Gmail",
+    "provider": "google",
+    "kind": "oauth",
+    "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
+    "token_ttl_seconds": 12
+  },
+  {
+    "binding_id": "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a03",
+    "tenant_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001",
+    "workspace_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001",
+    "name": "Fixture API key",
+    "provider": "example",
+    "kind": "api_key",
+    "value": "fixture-api-key"
+  },
+  {
+    "binding_id": "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a04",
+    "tenant_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001",
+    "workspace_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001",
+    "name": "Fixture structured secret",
+    "provider": "example",
+    "kind": "structured",
+    "value": {
+      "access_key_id": "fixture-key-id",
+      "secret_access_key": "fixture-key-secret"
+    }
+  }
+]

@@ -266,6 +266,16 @@ airbyte:
       initialization-timeout-ms: ${JOBS_DATABASE_INITIALIZATION_TIMEOUT_MS:60000}
       minimum-migration-version: ${JOBS_DATABASE_MINIMUM_FLYWAY_MIGRATION_VERSION}
   version: ${AIRBYTE_VERSION:dev}
+  credential-authority:
+    enabled: ${CREDENTIAL_AUTHORITY_ENABLED:false}
+    control-url: ${CREDENTIAL_AUTHORITY_CONTROL_URL:}
+    control-token: ${CREDENTIAL_AUTHORITY_CONTROL_TOKEN:}
+    data-url: ${CREDENTIAL_AUTHORITY_DATA_URL:}
+    ca-file: ${CREDENTIAL_AUTHORITY_CA_FILE:}
+    allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}
+    profiles-file: ${CREDENTIAL_AUTHORITY_PROFILES_FILE:}
+    runtime-image: ${CREDENTIAL_AUTHORITY_RUNTIME_IMAGE:}
+    max-attempt-duration: ${CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION:PT73H}
   secret:
     persistence: ${SECRET_PERSISTENCE:TESTING_CONFIG_DB_TABLE}
     store:

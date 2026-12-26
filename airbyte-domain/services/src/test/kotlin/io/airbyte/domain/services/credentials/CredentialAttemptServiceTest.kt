@@ -1,0 +1,243 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.domain.services.credentials
+
+import io.airbyte.data.repositories.CredentialAttemptRepository
+import io.airbyte.data.repositories.entities.CredentialAttempt
+import io.airbyte.domain.models.credentials.CredentialAttemptRequest
+import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
+import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialJob
+import io.airbyte.domain.models.credentials.CredentialOperation
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
+import io.mockk.verifyOrder
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import java.time.Duration
+import java.time.OffsetDateTime
+import java.util.UUID
+
+class CredentialAttemptServiceTest {
+  private val mappings: AccountWorkspaceMappingService = mockk { every { find(any()) } returns ACCOUNT }
+  private val authority: CredentialAuthority = mockk(relaxed = true) { every { end(any(), any(), any()) } returns true }
+  private val repository: CredentialAttemptRepository =
+    mockk(relaxed = true) { every { save(any<CredentialAttempt>()) } answers { firstArg() } }
+  private val service = CredentialAttemptService(ENABLED, CredentialProfileCatalogue(ENABLED), mappings, authority, repository)
+
+  private val digest = "a".repeat(64)
+  private val loginRequest = CredentialAttemptRequest(BINDING, "postgres.login", digest)
+  private val gmailRequest = CredentialAttemptRequest(BINDING, "gmail.oauth", digest)
+
+  @Test
+  fun `a login can only be collected shortly after the job starts`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } answers { firstArg() }
+    val job = sync()
+
+    val attempt = service.open(job, listOf(loginRequest)).single()
+
+    assertEquals(CredentialDeliveryMode.MATERIAL, attempt.mode)
+    assertLastsAbout(Duration.ofMinutes(15), attempt.expiresAt)
+    assertEquals(listOf("workload", "open", "read"), listOf(saved.captured.workloadId, saved.captured.status, saved.captured.operation))
+    verifyOrder {
+      repository.save(any())
+      authority.open(ACCOUNT, BINDING, attempt.attemptId, CredentialOperation.READ, job.operationId, digest, attempt.expiresAt)
+    }
+  }
+
+  @Test
+  fun `a renewable login lasts as long as the job can`() {
+    assertLastsAbout(Duration.ofHours(73), service.open(gmail(CredentialOperation.READ), listOf(gmailRequest)).single().expiresAt)
+    assertLastsAbout(Duration.ofHours(2), service.open(gmail(CredentialOperation.DISCOVER), listOf(gmailRequest)).single().expiresAt)
+  }
+
+  @Test
+  fun `a renewable login is refused when the job does not run on the shared image`() {
+    assertRejected(gmail(CredentialOperation.READ, runtimeImage = null), gmailRequest)
+  }
+
+  @Test
+  fun `a job gets only what its own stored source refers to`() {
+    assertRejected(sync(), loginRequest.copy(bindingId = UUID.randomUUID()))
+    assertRejected(sync(), gmailRequest)
+    assertRejected(sync(destination = true), loginRequest)
+    assertRejected(sync(custom = "true"), loginRequest)
+    assertRejected(sync(custom = "null"), loginRequest)
+    assertRejected(sync(definition = GMAIL), loginRequest)
+    assertRejected(sync(), loginRequest.copy(authenticationDigest = "not a digest"))
+    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+  }
+
+  @Test
+  fun `a check of a destination is refused`() {
+    val job = gmail(CredentialOperation.CHECK)
+
+    service.open(job, listOf(gmailRequest))
+
+    assertRejected(job.copy(inputPayload = job.inputPayload.replace("\"source\"", "\"destination\"")), gmailRequest)
+  }
+
+  @Test
+  fun `a restarted job loses the access it opened before`() {
+    val earlier = attempt()
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(earlier)
+
+    service.open(sync(), listOf(loginRequest))
+
+    verify { authority.end(ACCOUNT, earlier.id, true) }
+    verify { repository.end(earlier.id, "canceled") }
+  }
+
+  @Test
+  fun `asking again after a lost answer sends the same request`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } answers { firstArg() }
+    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } throws CredentialAuthorityUnavailableException("down")
+    val job = sync()
+    assertThrows<CredentialAuthorityUnavailableException> { service.open(job, listOf(loginRequest)) }
+
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(saved.captured)
+    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } returns Unit
+    val attempt = service.open(job, listOf(loginRequest)).single()
+
+    assertEquals(saved.captured.id, attempt.attemptId)
+    assertEquals(saved.captured.expiresAt, attempt.expiresAt)
+    verify(exactly = 1) { repository.save(any()) }
+    verify(exactly = 2) {
+      authority.open(ACCOUNT, BINDING, attempt.attemptId, CredentialOperation.READ, job.operationId, digest, attempt.expiresAt)
+    }
+    verify(exactly = 0) { authority.end(any(), any(), any()) }
+
+    assertNotEquals(attempt.attemptId, service.open(job, listOf(loginRequest.copy(authenticationDigest = "b".repeat(64)))).single().attemptId)
+  }
+
+  @Test
+  fun `an attempt that may still be opening is ended again later`() {
+    val opening = attempt().apply { createdAt = OffsetDateTime.now().minusSeconds(20) }
+    val neverOpened = attempt().apply { createdAt = OffsetDateTime.now().minusMinutes(10) }
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(opening, neverOpened)
+    every { authority.end(any(), any(), any()) } returns false
+
+    service.endForWorkload("workload", canceled = true)
+
+    verify(exactly = 0) { repository.end(opening.id, any()) }
+    verify { repository.deferRetry(opening.id) }
+    verify { repository.end(neverOpened.id, "canceled") }
+  }
+
+  @Test
+  fun `turning the feature off stops new access and still ends what is open`() {
+    val config = ENABLED.copy(enabled = false)
+    val switchedOff = CredentialAttemptService(config, CredentialProfileCatalogue(config), mappings, authority, repository)
+    val finished = attempt()
+    val leftOver = attempt()
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(finished)
+    every { repository.findOpenForFinishedWorkloads(any()) } returns listOf(leftOver)
+
+    assertThrows<CredentialBindingRejectedException> { switchedOff.open(sync(), listOf(loginRequest)) }
+    switchedOff.endForWorkload("workload", canceled = false)
+    switchedOff.endLeftOver()
+
+    verify { repository.end(finished.id, "settled") }
+    verify { repository.end(leftOver.id, "settled") }
+  }
+
+  @Test
+  fun `one attempt that cannot be ended does not stop the others or fail the job`() {
+    val stuck = attempt()
+    val fine = attempt()
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(stuck, fine)
+    every { authority.end(ACCOUNT, stuck.id, false) } throws CredentialAuthorityUnavailableException("down")
+
+    service.endForWorkload("workload", canceled = false)
+
+    verify(exactly = 0) { repository.end(stuck.id, any()) }
+    verify { repository.deferRetry(stuck.id) }
+    verify { repository.end(fine.id, "settled") }
+  }
+
+  @Test
+  fun `a database error while ending access does not fail the job`() {
+    every { repository.findByWorkloadIdAndStatus(any(), any()) } throws IllegalStateException("down")
+
+    service.endForWorkload("workload", canceled = true)
+  }
+
+  private fun assertRejected(
+    job: CredentialJob,
+    request: CredentialAttemptRequest,
+  ) = assertThrows<CredentialBindingRejectedException> { service.open(job, listOf(request)) }
+
+  private fun assertLastsAbout(
+    expected: Duration,
+    expiresAt: OffsetDateTime,
+  ) {
+    val difference = Duration.between(OffsetDateTime.now().plus(expected), expiresAt).abs()
+    assertTrue(difference < Duration.ofMinutes(1), "Expected about $expected, but it expires at $expiresAt")
+  }
+
+  private fun sync(
+    destination: Boolean = false,
+    custom: String = "false",
+    definition: UUID = POSTGRES,
+  ): CredentialJob {
+    val config = """{"password": {"_secret": "account:$BINDING/postgres.login#password"}}"""
+    return job(
+      CredentialOperation.READ,
+      """{"sourceConfiguration": ${if (destination) "{}" else config}, "destinationConfiguration": $config,
+         "connectionContext": {"sourceDefinitionId": "$definition"},
+         "sourceLauncherConfig": {"dockerImage": "airbyte/source-postgres:3", "isCustomConnector": $custom}}""",
+    )
+  }
+
+  private fun gmail(
+    operation: CredentialOperation,
+    runtimeImage: String? = RUNTIME_IMAGE,
+  ): CredentialJob {
+    val config = """{"credentials": {"client_id": {"_secret": "account:$BINDING/gmail.oauth#value"}}}"""
+    val launcher = """{"dockerImage": "airbyte/source-gmail:1", "isCustomConnector": false, "credentialRuntimeImage": ${runtimeImage?.let {
+      "\"$it\""
+    }}}"""
+    val context = """{"actorDefinitionId": "$GMAIL"}"""
+    return job(
+      operation,
+      when (operation) {
+        CredentialOperation.READ ->
+          """{"sourceConfiguration": $config, "connectionContext": {"sourceDefinitionId": "$GMAIL"}, "sourceLauncherConfig": $launcher}"""
+        CredentialOperation.DISCOVER ->
+          """{"discoverCatalogInput": {"connectionConfiguration": $config, "actorContext": $context}, "launcherConfig": $launcher}"""
+        CredentialOperation.CHECK ->
+          """{"checkConnectionInput": {"actorType": "source", "connectionConfiguration": $config, "actorContext": $context},
+             "launcherConfig": $launcher}"""
+      },
+    )
+  }
+
+  private fun job(
+    operation: CredentialOperation,
+    payload: String,
+  ) = CredentialJob("workload", UUID.randomUUID(), UUID.randomUUID(), operation, payload)
+
+  private fun attempt() =
+    CredentialAttempt(
+      id = UUID.randomUUID(),
+      workloadId = "workload",
+      workspaceId = UUID.randomUUID(),
+      accountTenantId = ACCOUNT.tenantId,
+      accountWorkspaceId = ACCOUNT.workspaceId,
+      bindingId = BINDING,
+      profileId = "postgres.login",
+      operation = "read",
+      status = "open",
+      expiresAt = OffsetDateTime.now().plusHours(1),
+    )
+}

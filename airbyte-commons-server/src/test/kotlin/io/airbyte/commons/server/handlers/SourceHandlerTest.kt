@@ -7,6 +7,7 @@ package io.airbyte.commons.server.handlers
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.api.problems.throwable.generated.LicenseEntitlementProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorListFilters
 import io.airbyte.api.server.generated.models.ActorStatus
@@ -15,6 +16,7 @@ import io.airbyte.api.server.generated.models.JobConfigType
 import io.airbyte.api.server.generated.models.PartialSourceUpdate
 import io.airbyte.api.server.generated.models.ResourceRequirements
 import io.airbyte.api.server.generated.models.SourceCreate
+import io.airbyte.api.server.generated.models.SourceCredentialBinding
 import io.airbyte.api.server.generated.models.SourceDefinitionSpecificationRead
 import io.airbyte.api.server.generated.models.SourceDiscoverSchemaWriteRequestBody
 import io.airbyte.api.server.generated.models.SourceIdRequestBody
@@ -37,6 +39,8 @@ import io.airbyte.commons.server.errors.BadObjectSchemaKnownException
 import io.airbyte.commons.server.errors.BadRequestException
 import io.airbyte.commons.server.handlers.helpers.ActorDefinitionHandlerHelper
 import io.airbyte.commons.server.handlers.helpers.CatalogConverter
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
+import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.helpers.ConnectionHelpers
 import io.airbyte.commons.server.helpers.ConnectorSpecificationHelpers
 import io.airbyte.commons.server.helpers.DestinationHelpers
@@ -51,6 +55,7 @@ import io.airbyte.config.SuggestedStreams
 import io.airbyte.config.helpers.FieldGenerator
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper.ActorDefinitionVersionWithOverrideStatus
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.ConfigWithProcessedSecrets
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.JsonSecretsProcessor
@@ -221,6 +226,7 @@ internal class SourceHandlerTest {
   private fun createSourceHandler(
     airbyteEdition: Configs.AirbyteEdition,
     secretsProcessor: JsonSecretsProcessor = this.secretsProcessor,
+    sourceCredentialBindings: SourceCredentialBindings = passThroughCredentialBindings(),
   ): SourceHandler =
     SourceHandler(
       catalogService = catalogService,
@@ -247,6 +253,7 @@ internal class SourceHandlerTest {
       secretStorageService = secretStorageService,
       secretReferenceService = secretReferenceService,
       currentUserService = currentUserService,
+      sourceCredentialBindings = sourceCredentialBindings,
     )
 
   @Test
@@ -558,6 +565,7 @@ internal class SourceHandlerTest {
         secretStorageService,
         secretReferenceService,
         currentUserService,
+        passThroughCredentialBindings(),
       )
 
     val sourceCreate =
@@ -907,6 +915,7 @@ internal class SourceHandlerTest {
         secretStorageService,
         secretReferenceService,
         currentUserService,
+        passThroughCredentialBindings(),
       )
 
     val updatedSourceName = "my updated source name"
@@ -1010,6 +1019,51 @@ internal class SourceHandlerTest {
         sourceDefinitionSpecificationRead.connectionSpecification!!,
       )
     }
+  }
+
+  @Test
+  fun `a config sent back by a job is refused when the source has changed accounts since`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username")
+    val fromJob = Jsons.jsonNode(mapOf("host" to "db", "username" to reference.toConfigNode()))
+    sourceConnection.configuration = Jsons.jsonNode(mapOf("host" to "db", "username" to "typed"))
+    every { sourceService.getSourceConnection(sourceConnection.sourceId) } returns sourceConnection
+    every { sourceService.getStandardSourceDefinition(any()) } returns standardSourceDefinition
+    every { sourceService.getSourceDefinitionFromSource(sourceConnection.sourceId) } returns standardSourceDefinition
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns sourceDefinitionVersion
+    every { configurationUpdate.source(any(), any(), any()) } returns Jsons.clone(sourceConnection).withConfiguration(fromJob)
+
+    Assertions.assertThrows(StateConflictProblem::class.java) {
+      sourceHandler.updateSource(
+        SourceUpdate(sourceConnection.sourceId, fromJob, sourceConnection.name, preserveCredentialBindings = true),
+      )
+    }
+
+    verify(exactly = 0) { sourceService.writeSourceConnectionNoSecrets(any()) }
+  }
+
+  @Test
+  fun `a source with a connected account shows the account and a mask, never the reference`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username")
+    sourceConnection.configuration = Jsons.jsonNode(mapOf("host" to "db", "username" to reference.toConfigNode()))
+    every { sourceService.getSourceConnection(sourceConnection.sourceId) } returns sourceConnection
+    every { sourceService.getStandardSourceDefinition(any()) } returns standardSourceDefinition
+    every { sourceService.getSourceDefinitionFromSource(sourceConnection.sourceId) } returns standardSourceDefinition
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns sourceDefinitionVersion
+    every { actorDefinitionVersionHelper.getSourceVersionWithOverrideStatus(any(), any(), any()) } returns
+      sourceDefinitionVersionWithOverrideStatus
+    every { secretReferenceService.getConfigWithSecretReferences(any(), any(), any()) } answers {
+      ConfigWithSecretReferences(secondArg(), mapOf())
+    }
+    every { secretsProcessor.prepareSecretsForOutput(any(), any()) } answers { firstArg() }
+
+    val source =
+      createSourceHandler(
+        Configs.AirbyteEdition.COMMUNITY,
+        sourceCredentialBindings = SourceCredentialBindings(mockk(), sourceService),
+      ).getSource(SourceIdRequestBody(sourceId = sourceConnection.sourceId))
+
+    Assertions.assertEquals(Jsons.jsonNode(mapOf("host" to "db", "username" to "**********")), source.connectionConfiguration)
+    Assertions.assertEquals(listOf(SourceCredentialBinding(reference.bindingId, "postgres.login")), source.credentialBindings)
   }
 
   @Test

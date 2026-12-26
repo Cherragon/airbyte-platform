@@ -420,4 +420,11 @@ data class ConnectorVolumes(
   val mainMounts: List<VolumeMount>,
   val sidecarMounts: List<VolumeMount>,
   val initMounts: List<VolumeMount>,
-)
+) {
+  fun withCredentialRuntime(): ConnectorVolumes =
+    copy(
+      volumes = volumes + CredentialRuntime.volumes,
+      mainMounts = mainMounts + CredentialRuntime.sourceMounts,
+      initMounts = initMounts + CredentialRuntime.initMounts,
+    )
+}

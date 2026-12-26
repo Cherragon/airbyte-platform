@@ -316,6 +316,7 @@ class ConnectorMessageProcessorTest {
       connectorConfigUpdater.updateSource(
         actorId,
         controlMessageConfig.config,
+        inputConfig,
       )
     } returns Unit
 
@@ -325,6 +326,7 @@ class ConnectorMessageProcessorTest {
       connectorConfigUpdater.updateSource(
         actorId,
         controlMessageConfig.config,
+        inputConfig,
       )
     }
 

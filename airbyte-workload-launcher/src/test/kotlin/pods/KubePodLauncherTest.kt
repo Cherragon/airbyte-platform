@@ -11,9 +11,13 @@ import io.airbyte.metrics.MetricClient
 import io.airbyte.metrics.OssMetricsRegistry
 import io.airbyte.micronaut.runtime.AirbyteWorkerConfig
 import io.airbyte.workload.launcher.config.ApplicationBeanFactory
+import io.fabric8.kubernetes.api.model.ContainerState
+import io.fabric8.kubernetes.api.model.ContainerStateBuilder
+import io.fabric8.kubernetes.api.model.ContainerStatusBuilder
 import io.fabric8.kubernetes.api.model.HasMetadata
 import io.fabric8.kubernetes.api.model.ObjectMeta
 import io.fabric8.kubernetes.api.model.Pod
+import io.fabric8.kubernetes.api.model.PodBuilder
 import io.fabric8.kubernetes.api.model.PodList
 import io.fabric8.kubernetes.client.KubernetesClient
 import io.fabric8.kubernetes.client.KubernetesClientException
@@ -31,6 +35,7 @@ import okhttp3.internal.http2.ErrorCode
 import okhttp3.internal.http2.StreamResetException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -39,6 +44,7 @@ import java.io.IOException
 import java.io.InterruptedIOException
 import java.net.SocketTimeoutException
 import java.time.Duration
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 @ExtendWith(MockKExtension::class)
@@ -106,6 +112,47 @@ class KubePodLauncherTest {
     }
 
     checkMetricSend("wait")
+  }
+
+  @Test
+  fun `the first init container that fails, or else the last one, decides`() {
+    val done =
+      ContainerStateBuilder()
+        .withNewTerminated()
+        .withExitCode(0)
+        .withReason("Completed")
+        .endTerminated()
+        .build()
+    val failed =
+      ContainerStateBuilder()
+        .withNewTerminated()
+        .withExitCode(1)
+        .withReason("Error")
+        .withMessage("too old")
+        .endTerminated()
+        .build()
+    val running = ContainerStateBuilder().withNewRunning().endRunning().build()
+    val waiting = ContainerStateBuilder().withNewWaiting().endWaiting().build()
+
+    kubePodLauncher.waitForPodInitComplete(podWithInitStates(done, done), Duration.ofMinutes(1))
+    assertThrows<TimeoutException> { kubePodLauncher.waitForPodInitComplete(podWithInitStates(done, running), Duration.ofMinutes(1)) }
+    val error = assertThrows<RuntimeException> { kubePodLauncher.waitForPodInitComplete(podWithInitStates(failed, waiting), Duration.ofMinutes(1)) }
+    assertTrue(error.message!!.endsWith("Error. too old"), error.message)
+  }
+
+  private fun podWithInitStates(vararg states: ContainerState): Pod {
+    val pod =
+      PodBuilder()
+        .withNewMetadata()
+        .withName("pod")
+        .withNamespace("namespace")
+        .endMetadata()
+        .withNewStatus()
+        .withInitContainerStatuses(states.map { ContainerStatusBuilder().withState(it).build() })
+        .endStatus()
+        .build()
+    every { kubernetesClient.resource(pod) } returns mockk { every { waitUntilCondition(any(), any(), any()) } returns pod }
+    return pod
   }
 
   @Test

@@ -5,6 +5,8 @@
 package io.airbyte.commons.server.handlers
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorCatalogWithUpdatedAt
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorStatus
@@ -16,6 +18,7 @@ import io.airbyte.api.server.generated.models.ListResourcesForWorkspacesRequestB
 import io.airbyte.api.server.generated.models.PartialSourceUpdate
 import io.airbyte.api.server.generated.models.ScopedResourceRequirements
 import io.airbyte.api.server.generated.models.SourceCreate
+import io.airbyte.api.server.generated.models.SourceCredentialBinding
 import io.airbyte.api.server.generated.models.SourceDiscoverSchemaWriteRequestBody
 import io.airbyte.api.server.generated.models.SourceIdRequestBody
 import io.airbyte.api.server.generated.models.SourceMetadata
@@ -40,6 +43,7 @@ import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.OAuthSecretHelper.setSecretsInConnectionConfiguration
 import io.airbyte.commons.server.handlers.helpers.OAuthSecretHelper.validateNoSecretsInConfiguration
 import io.airbyte.commons.server.handlers.helpers.SecretCoordinateInputValidator.validateSecretCoordinateInput
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.server.support.CurrentUserService
 import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.config.Configs.AirbyteEdition
@@ -47,6 +51,7 @@ import io.airbyte.config.JobStatus
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.StandardSourceDefinition
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.ConfigWithProcessedSecrets
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.JsonSecretsProcessor
@@ -121,6 +126,7 @@ class SourceHandler
     private val secretStorageService: SecretStorageService,
     private val secretReferenceService: SecretReferenceService,
     private val currentUserService: CurrentUserService,
+    private val sourceCredentialBindings: SourceCredentialBindings,
   ) {
     fun createSourceWithOptionalSecret(sourceCreate: SourceCreate): SourceRead {
       val secretId = sourceCreate.secretId
@@ -207,11 +213,20 @@ class SourceHandler
           sourceCreate.workspaceId,
         )
       val spec = sourceVersion.spec
+      val configuration =
+        sourceCredentialBindings.apply(
+          workspaceId = sourceCreate.workspaceId,
+          sourceDefinitionId = sourceCreate.sourceDefinitionId,
+          persisted = null,
+          incoming = sourceCreate.connectionConfiguration,
+          bindings = sourceCreate.credentialBindings,
+        )
+      val configurationToValidate = AccountCredentialReferences.mask(configuration)
       val createAsDraft = sourceCreate.createAsDraft == true
       if (createAsDraft) {
-        validator.ensurePartial(spec.connectionSpecification, sourceCreate.connectionConfiguration)
+        validator.ensurePartial(spec.connectionSpecification, configurationToValidate)
       } else {
-        validateSource(spec, sourceCreate.connectionConfiguration)
+        validateSource(spec, configurationToValidate)
       }
 
       // persist
@@ -223,7 +238,7 @@ class SourceHandler
         sourceId,
         false,
         createAsDraft,
-        sourceCreate.connectionConfiguration,
+        configuration,
         sourceVersion,
         sourceCreate.resourceAllocation,
       )
@@ -249,7 +264,12 @@ class SourceHandler
       val sourceVersion = getSourceVersionForSourceId(sourceId)
       val spec = sourceVersion.spec
 
-      validateSourceUpdate(partialSourceUpdate.connectionConfiguration, updatedSource, spec)
+      applyCredentialBindings(updatedSource, partialSourceUpdate.credentialBindings)
+      validateSourceUpdate(
+        partialSourceUpdate.connectionConfiguration.takeIf { partialSourceUpdate.credentialBindings.isNullOrEmpty() },
+        updatedSource,
+        spec,
+      )
 
       addTagsToTrace(mapOf(WORKSPACE_ID to updatedSource.workspaceId.toString()))
 
@@ -283,7 +303,12 @@ class SourceHandler
       val sourceVersion = getSourceVersionForSourceId(sourceId)
       val spec = sourceVersion.spec
 
-      validateSourceUpdate(sourceUpdate.connectionConfiguration, updatedSource, spec)
+      applyCredentialBindings(updatedSource, sourceUpdate.credentialBindings, sourceUpdate.preserveCredentialBindings == true)
+      validateSourceUpdate(
+        sourceUpdate.connectionConfiguration.takeIf { sourceUpdate.credentialBindings.isNullOrEmpty() },
+        updatedSource,
+        spec,
+      )
 
       addTagsToTrace(
         mapOf(
@@ -307,6 +332,29 @@ class SourceHandler
 
       // read configuration from db
       return buildSourceRead(sourceService.getSourceConnection(sourceId), spec)
+    }
+
+    /** Puts references to connected accounts into the updated source, or keeps the ones it already has. */
+    private fun applyCredentialBindings(
+      updatedSource: SourceConnection,
+      bindings: List<SourceCredentialBinding>?,
+      preserveExisting: Boolean = false,
+    ) {
+      val persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration
+      val incoming = updatedSource.configuration
+      // A job sends its config back with the references it ran with. If the source uses another login by
+      // now, the config may hold values of the old one, and those must not be saved.
+      if (preserveExisting && AccountCredentialReferences.find(persisted) != AccountCredentialReferences.find(incoming)) {
+        throw StateConflictProblem(ProblemMessageData().message("The source's connected account has changed since this job started."))
+      }
+      updatedSource.configuration =
+        sourceCredentialBindings.apply(
+          workspaceId = updatedSource.workspaceId,
+          sourceDefinitionId = updatedSource.sourceDefinitionId,
+          persisted = persisted,
+          incoming = incoming,
+          bindings = bindings,
+        )
     }
 
     /**
@@ -599,7 +647,8 @@ class SourceHandler
           sourceConnection.configuration,
           WorkspaceId(sourceConnection.workspaceId),
         )
-      val inlinedConfigWithRefs: JsonNode = configWithRefs.toInlined().value
+      val credentialBindings = sourceCredentialBindings.describe(sourceConnection.configuration)
+      val inlinedConfigWithRefs: JsonNode = AccountCredentialReferences.mask(configWithRefs.toInlined().value)
       val sanitizedConfig =
         if (includeSecretCoordinates) {
           secretsProcessor.simplifySecretsForOutput(
@@ -610,7 +659,7 @@ class SourceHandler
           secretsProcessor.prepareSecretsForOutput(inlinedConfigWithRefs, spec.connectionSpecification)
         }
       sourceConnection.configuration = sanitizedConfig
-      return toSourceRead(sourceConnection, standardSourceDefinition)
+      return toSourceRead(sourceConnection, standardSourceDefinition).copy(credentialBindings = credentialBindings)
     }
 
     private fun validateSource(
@@ -702,6 +751,8 @@ class SourceHandler
           maskedConfig,
           spec.connectionSpecification,
           secretStorageId.map { SecretStorageId(it) }.orElse(null),
+          // Every write goes through SourceCredentialBindings first, which refuses unchecked references.
+          allowAccountCredentials = true,
         ) { getPersistedConfigWithSecretReferences(sourceId, workspaceId) }
 
       val newSourceConnection =

@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.md5
 import io.airbyte.commons.server.handlers.helpers.ContextBuilder
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.version.Version
 import io.airbyte.config.ActorContext
 import io.airbyte.config.ActorDefinitionVersion
@@ -42,10 +43,12 @@ import io.airbyte.data.services.JobService
 import io.airbyte.data.services.ScopedConfigurationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.db.instance.configs.jooq.generated.enums.ActorType
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.DisableOAuthMaskingForCommands
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.Workspace
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.JobRunConfig
@@ -83,6 +86,8 @@ class JobInputServiceTest {
   private lateinit var featureFlagClient: FeatureFlagClient
   private lateinit var attemptService: AttemptService
   private lateinit var jobInputService: JobInputService
+  private val sourceCredentialBindings: SourceCredentialBindings =
+    mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
 
   private val workspaceId = UUID.randomUUID()
   private val sourceDefinitionId = UUID.randomUUID()
@@ -139,6 +144,8 @@ class JobInputServiceTest {
         replicationFeatureFlags,
         featureFlagClient,
         attemptService,
+        CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()),
+        sourceCredentialBindings,
       )
   }
 

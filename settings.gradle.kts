@@ -12,6 +12,15 @@ pluginManagement {
     gradlePluginPortal()
     maven(url = "https://oss.sonatype.org/content/repositories/snapshots")
   }
+  // Upstream keeps these versions in its private repository, so the public source does not configure without them.
+  plugins {
+    id("com.dorongold.task-tree") version "2.1.1"
+    listOf("jvm", "jvm.app", "jvm.lib", "docker", "publish", "kube-reload")
+      .forEach { id("io.airbyte.gradle.$it") version "0.79.0" }
+    id("com.github.eirnym.js2p") version "1.0"
+    id("org.openapi.generator") version "7.10.0"
+    id("org.jetbrains.kotlin.plugin.allopen") version "2.2.21"
+  }
 }
 
 buildscript {

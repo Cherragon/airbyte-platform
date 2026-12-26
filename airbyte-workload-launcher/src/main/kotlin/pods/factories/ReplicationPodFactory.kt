@@ -54,15 +54,27 @@ data class ReplicationPodFactory(
     enableAsyncProfiler: Boolean = false,
     profilingMode: String = "cpu",
     architectureEnvironmentVariables: ArchitectureEnvironmentVariables = ArchitectureDecider.buildLegacyEnvironment(),
+    sourceCredentialRuntimeImage: String? = null,
   ): Pod {
     // TODO: We should inject the scheduler from the ENV and use this just for overrides
     val schedulerName = featureFlagClient.stringVariation(UseCustomK8sScheduler, Connection(ANONYMOUS))
 
+    val usesCredentialRuntime = sourceCredentialRuntimeImage != null
     val replicationVolumes = volumeFactory.replication(isFileTransfer, enableAsyncProfiler, architectureEnvironmentVariables)
+    val copyCode =
+      sourceCredentialRuntimeImage?.let {
+        CredentialRuntime.copyContainer(
+          connectorImage = sourceImage,
+          runtimeImage = it,
+          pullPolicy = airbyteWorkerConfig.job.kubernetes.main.container.imagePullPolicy,
+          resourceReqs = orchResourceReqs,
+          securityContext = workloadSecurityContextProvider.rootlessContainerSecurityContext(),
+        )
+      }
     val initContainer =
       initContainerFactory.create(
         resourceReqs = orchResourceReqs,
-        volumeMounts = replicationVolumes.orchVolumeMounts,
+        volumeMounts = replicationVolumes.orchVolumeMounts + if (usesCredentialRuntime) CredentialRuntime.initMounts else emptyList(),
         runtimeEnvVars = orchRuntimeEnvVars + architectureEnvironmentVariables.platformEnvironmentVariables,
         workspaceId = workspaceId,
       )
@@ -78,14 +90,14 @@ data class ReplicationPodFactory(
     val sourceContainer =
       replContainerFactory.createSource(
         resourceReqs = sourceResourceReqs,
-        volumeMounts = replicationVolumes.sourceVolumeMounts,
+        volumeMounts = replicationVolumes.sourceVolumeMounts + if (usesCredentialRuntime) CredentialRuntime.sourceMounts else emptyList(),
         runtimeEnvVars =
           sourceRuntimeEnvVars +
             architectureEnvironmentVariables.sourceEnvironmentVariables.filterNot {
               it.name in EnvVarConstants.SYNC_IDENTITY_NAMES || it.name.startsWith(EnvVarConstants.FUSION_COPY_PREFIX) ||
                 it.name == EnvVarConstants.FUSION_COPY_ENDPOINT || it.name == EnvVarConstants.AWS_ENDPOINT_URL
             },
-        image = sourceImage,
+        image = sourceCredentialRuntimeImage ?: sourceImage,
       )
 
     val destContainer =
@@ -120,11 +132,11 @@ data class ReplicationPodFactory(
       .withSchedulerName(schedulerName)
       .withServiceAccount(airbyteWorkerConfig.job.kubernetes.serviceAccount)
       .withRestartPolicy("Never")
-      .withInitContainers(initContainer)
+      .withInitContainers(listOfNotNull(copyCode, initContainer))
       .withShareProcessNamespace(enableAsyncProfiler)
       .withContainers(containers)
       .withImagePullSecrets(imagePullSecrets)
-      .withVolumes(replicationVolumes.allVolumes)
+      .withVolumes(replicationVolumes.allVolumes + if (usesCredentialRuntime) CredentialRuntime.volumes else emptyList())
       .withNodeSelector<Any, Any>(nodeSelection.nodeSelectors)
       .withTolerations(nodeSelection.tolerations)
       .withAffinity(nodeSelection.podAffinity)

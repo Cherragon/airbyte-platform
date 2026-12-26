@@ -20,6 +20,7 @@ import io.airbyte.workload.launcher.pods.KubeContainerInfo
 import io.airbyte.workload.launcher.pods.KubePodInfo
 import io.airbyte.workload.launcher.pods.ResourceConversionUtils
 import io.airbyte.workload.launcher.pods.factories.ConnectorPodFactory
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.airbyte.workload.launcher.pods.factories.InitContainerFactory
 import io.airbyte.workload.launcher.pods.factories.NodeSelectionFactory
 import io.airbyte.workload.launcher.pods.factories.ResourceRequirementsFactory
@@ -33,8 +34,11 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.UUID
+
+private val RUNTIME_IMAGE = "example/runtime:7.53.0-1@sha256:${"a".repeat(64)}"
 
 class ConnectorPodFactoryTest {
   @Test
@@ -65,6 +69,37 @@ class ConnectorPodFactoryTest {
     assertEquals("test-label-val-1", pod.metadata.labels["test-label-1"])
     assertEquals("test-anno-val-1", pod.metadata.annotations["test-anno-1"])
     assertEquals("node-sel-val-1", pod.spec.nodeSelector["node-sel-1"])
+  }
+
+  @Test
+  fun `a source that renews tokens runs its own code on the shared image`() {
+    val pod = Fixtures.createPodWithDefaults(Fixtures.defaultConnectorPodFactory, credentialRuntimeImage = RUNTIME_IMAGE)
+    val (copy, init) = pod.spec.initContainers
+    val source = pod.spec.containers.single { it.image == RUNTIME_IMAGE }
+
+    assertEquals(CredentialRuntime.COPY_CONTAINER_NAME, copy.name)
+    assertEquals("main-image", copy.image)
+    assertEquals("7.53.0", copy.env.single().value)
+    assertEquals(listOf(CredentialRuntime.CODE_VOLUME_NAME), copy.volumeMounts.map { it.name })
+    assertEquals(
+      listOf("manifest.yaml", "components.py"),
+      source.volumeMounts.filter { it.name == CredentialRuntime.CODE_VOLUME_NAME }.map { it.subPath },
+    )
+    assertTrue(
+      pod.spec.volumes
+        .map { it.name }
+        .containsAll(CredentialRuntime.volumes.map { it.name }),
+    )
+
+    // The file that gives access to the account.
+    val withAccess =
+      (pod.spec.initContainers + pod.spec.containers).filter { c ->
+        c.volumeMounts.any {
+          it.name ==
+            CredentialRuntime.CREDENTIALS_VOLUME_NAME
+        }
+      }
+    assertEquals(setOf(init.name, source.name), withAccess.map { it.name }.toSet())
   }
 
   @Test
@@ -339,6 +374,17 @@ class ConnectorPodFactoryTest {
       initContainerReqs: io.fabric8.kubernetes.api.model.ResourceRequirements = ResourceConversionUtils.domainToApi(resourceRequirements),
       runtimeEnvVars: List<EnvVar> = emptyList(),
       workspaceId: UUID = UUID.randomUUID(),
-    ) = factory.create(allLabels, nodeSelectors, kubePodInfo, annotations, connectorContainerReqs, initContainerReqs, runtimeEnvVars, workspaceId)
+      credentialRuntimeImage: String? = null,
+    ) = factory.create(
+      allLabels,
+      nodeSelectors,
+      kubePodInfo,
+      annotations,
+      connectorContainerReqs,
+      initContainerReqs,
+      runtimeEnvVars,
+      workspaceId,
+      credentialRuntimeImage,
+    )
   }
 }

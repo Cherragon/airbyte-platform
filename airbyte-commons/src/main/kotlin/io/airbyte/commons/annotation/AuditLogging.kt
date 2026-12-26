@@ -47,6 +47,7 @@ class AuditLoggingProvider {
     const val WORKSPACE = "workspaceAudit"
     const val SCIM = "scimAudit"
     const val SSO = "ssoAudit"
+    const val ACCOUNT_WORKSPACE_MAPPING = "accountWorkspaceMappingAudit"
     const val CREATE_PERMISSION = "createPermission"
     const val UPDATE_PERMISSION = "updatePermission"
     const val DELETE_PERMISSION = "deletePermission"

@@ -45,6 +45,7 @@ import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.shared.NetworkSecurityTokenKey
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.Context
@@ -82,6 +83,7 @@ open class JobInputHandler(
   private val apiPojoConverters: ApiPojoConverters,
   private val scopedConfigurationService: ScopedConfigurationService,
   private val secretReferenceService: SecretReferenceService,
+  private val credentialProfiles: CredentialProfileCatalogue,
 ) {
   /**
    * Generate a job input.
@@ -349,6 +351,7 @@ open class JobInputHandler(
         .withConnectionId(connectionId)
         .withWorkspaceId(config.workspaceId)
         .withDockerImage(config.sourceDockerImage)
+        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(sourceConfiguration))
         .withConnectorDefinitionName(sourceDefinitionName)
         .withProtocolVersion(config.sourceProtocolVersion)
         .withIsCustomConnector(config.isSourceCustomConnector)

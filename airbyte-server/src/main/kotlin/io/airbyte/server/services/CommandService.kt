@@ -16,6 +16,7 @@ import io.airbyte.commons.logging.LogClientManager
 import io.airbyte.commons.logging.LogEvents
 import io.airbyte.commons.net.BlockedAddressMatcher
 import io.airbyte.commons.server.converters.ConfigurationUpdate
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.server.helpers.SecretSanitizer
 import io.airbyte.commons.temporal.TemporalUtils
 import io.airbyte.commons.temporal.scheduling.DiscoverCommandInput
@@ -36,6 +37,7 @@ import io.airbyte.config.StandardSyncSummary
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.WorkloadType
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
+import io.airbyte.config.secrets.ACCOUNT_REFUSED_PREFIX
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.configWithTextualSecretPlaceholders
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.repositories.ActorRepository
@@ -119,6 +121,7 @@ class CommandService(
   private val workspaceService: WorkspaceService,
   private val secretSanitizer: SecretSanitizer,
   private val configurationUpdate: ConfigurationUpdate,
+  private val sourceCredentialBindings: SourceCredentialBindings,
   private val sourceService: SourceService,
   private val destinationService: DestinationService,
   private val actorDefinitionVersionHelper: ActorDefinitionVersionHelper,
@@ -330,6 +333,7 @@ class CommandService(
   ): JsonNode {
     // In hybrid mode, copy secrets from stored config first
     // This handles masked values like "**********" properly
+    var storedConfig: JsonNode? = null
     val configWithCopiedSecrets =
       if (actorId != null) {
         val actor =
@@ -337,7 +341,7 @@ class CommandService(
             ?: throw NotFoundException("Unable to find actorId $actorId")
 
         // Get stored config based on actor type
-        val storedConfig =
+        storedConfig =
           when (actor.actorType) {
             JooqActorType.source -> {
               sourceService.getSourceConnection(actorId).configuration
@@ -365,7 +369,15 @@ class CommandService(
     return secretSanitizer.sanitizePartialConfig(
       actorDefinitionId = actorDefinitionId,
       workspaceId = workspaceId,
-      connectionConfiguration = configWithCopiedSecrets,
+      // Refuses a connected account the source does not have, or one whose secret would go elsewhere.
+      connectionConfiguration =
+        sourceCredentialBindings.apply(
+          workspaceId = workspaceId,
+          sourceDefinitionId = actorDefinitionId,
+          persisted = storedConfig,
+          incoming = configWithCopiedSecrets,
+          bindings = null,
+        ),
     )
   }
 
@@ -1227,6 +1239,7 @@ class CommandService(
       // do some classification from workload.terminationSource
       WorkloadStatus.CANCELLED, WorkloadStatus.FAILURE -> {
         val isImagePullError = workload.terminationReason?.contains("Failed to pull container image", ignoreCase = true) ?: false
+        val isAccountRefused = workload.terminationReason?.startsWith(ACCOUNT_REFUSED_PREFIX) ?: false
 
         FailureReason()
           .withFailureOrigin(
@@ -1236,7 +1249,7 @@ class CommandService(
               else -> FailureReason.FailureOrigin.AIRBYTE_PLATFORM
             },
           ).withFailureType(
-            if (isImagePullError) {
+            if (isImagePullError || isAccountRefused) {
               FailureReason.FailureType.CONFIG_ERROR
             } else {
               FailureReason.FailureType.SYSTEM_ERROR

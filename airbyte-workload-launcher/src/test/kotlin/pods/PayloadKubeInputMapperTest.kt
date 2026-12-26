@@ -32,6 +32,7 @@ import io.airbyte.workers.models.DiscoverCatalogInput
 import io.airbyte.workers.models.SpecInput
 import io.airbyte.workers.pod.Metadata.JOB_TYPE_KEY
 import io.airbyte.workload.launcher.pipeline.stages.model.SyncPayload
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.airbyte.workload.launcher.pods.factories.ResourceRequirementsFactory
 import io.airbyte.workload.launcher.pods.factories.RuntimeEnvVarFactory
 import io.fabric8.kubernetes.api.model.EnvVar
@@ -126,6 +127,7 @@ internal class PayloadKubeInputMapperTest {
     val srcLauncherConfig =
       IntegrationLauncherConfig()
         .withDockerImage("src-docker-img")
+        .withCredentialRuntimeImage("runtime-img")
     val destLauncherConfig =
       IntegrationLauncherConfig()
         .withDockerImage("dest-docker-img")
@@ -149,6 +151,8 @@ internal class PayloadKubeInputMapperTest {
     every { envVarFactory.replicationConnectorEnvVars(srcLauncherConfig, resourceReqs2, any()) } returns expectedSrcRuntimeEnvVars
     every { envVarFactory.replicationConnectorEnvVars(destLauncherConfig, resourceReqs3, any()) } returns expectedDestRuntimeEnvVars
     every { envVarFactory.orchestratorEnvVars(input, workloadId) } returns expectedOrchestratorRuntimeEnvVars
+    val sourceConfig = mockk<JsonNode>()
+    every { input.sourceConfiguration } returns sourceConfig
 
     every { resourceReqFactory.orchestrator(input) } returns resourceReqs1
     every { resourceReqFactory.replSource(input) } returns resourceReqs2
@@ -202,7 +206,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs4), result.initReqs)
 
     assertEquals(expectedOrchestratorRuntimeEnvVars, result.orchestratorRuntimeEnvVars)
-    assertEquals(expectedSrcRuntimeEnvVars, result.sourceRuntimeEnvVars)
+    assertEquals(expectedSrcRuntimeEnvVars + CredentialRuntime.envVars, result.sourceRuntimeEnvVars)
+    assertEquals("runtime-img", result.sourceCredentialRuntimeImage)
     assertEquals(expectedDestRuntimeEnvVars, result.destinationRuntimeEnvVars)
   }
 
@@ -277,6 +282,7 @@ internal class PayloadKubeInputMapperTest {
       mockk<IntegrationLauncherConfig> {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
+        every { credentialRuntimeImage } returns "runtime-img"
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority
@@ -326,7 +332,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(podName, result.kubePodInfo.name)
     assertEquals(imageName, result.kubePodInfo.mainContainerInfo?.image)
     assertEquals(pullPolicy, result.kubePodInfo.mainContainerInfo?.pullPolicy)
-    assertEquals(expectedEnv, result.runtimeEnvVars)
+    assertEquals(expectedEnv + CredentialRuntime.envVars, result.runtimeEnvVars)
+    assertEquals("runtime-img", result.credentialRuntimeImage)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs1), result.connectorReqs)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs2), result.initReqs)
   }
@@ -401,6 +408,7 @@ internal class PayloadKubeInputMapperTest {
       mockk<IntegrationLauncherConfig> {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
+        every { credentialRuntimeImage } returns "runtime-img"
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority
@@ -450,7 +458,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(podName, result.kubePodInfo.name)
     assertEquals(imageName, result.kubePodInfo.mainContainerInfo?.image)
     assertEquals(pullPolicy, result.kubePodInfo.mainContainerInfo?.pullPolicy)
-    assertEquals(expectedEnv, result.runtimeEnvVars)
+    assertEquals(expectedEnv + CredentialRuntime.envVars, result.runtimeEnvVars)
+    assertEquals("runtime-img", result.credentialRuntimeImage)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs1), result.connectorReqs)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs2), result.initReqs)
   }
@@ -633,6 +642,7 @@ internal class PayloadKubeInputMapperTest {
     every { discoverInput.discoverCatalogInput } returns discoverCatalogInput
 
     val replInput: ReplicationInput = mockk()
+    every { replInput.sourceConfiguration } returns mockk<JsonNode>()
     mockkStatic("io.airbyte.workers.input.ReplicationInputExtensionsKt")
     every { replInput.connectionId } returns UUID.randomUUID()
     every { replInput.jobRunConfig } returns jobConfig

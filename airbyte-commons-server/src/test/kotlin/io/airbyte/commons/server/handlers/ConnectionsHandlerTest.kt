@@ -104,6 +104,7 @@ import io.airbyte.commons.server.handlers.helpers.ContextBuilder
 import io.airbyte.commons.server.handlers.helpers.MapperSecretHelper
 import io.airbyte.commons.server.handlers.helpers.NotificationHelper
 import io.airbyte.commons.server.handlers.helpers.StatsAggregationHelper
+import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.handlers.helpers.widenColumnTypesContext
 import io.airbyte.commons.server.helpers.ConnectionHelpers
 import io.airbyte.commons.server.helpers.ConnectionHelpers.FIELD_NAME
@@ -613,6 +614,7 @@ internal class ConnectionsHandlerTest {
         secretStorageService,
         secretReferenceService,
         currentUserService,
+        passThroughCredentialBindings(),
       )
 
     matchSearchHandler =

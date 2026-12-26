@@ -30,7 +30,9 @@ import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.persistence.job.errorreporter.ConnectorJobReportingContext
 import io.airbyte.persistence.job.errorreporter.JobErrorReporter
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
@@ -86,6 +88,7 @@ internal class DefaultSynchronousSchedulerClientTest {
         configInjector,
         contextBuilder,
         secretReferenceService,
+        CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()),
       )
 
     every {

@@ -31,6 +31,7 @@ import java.util.UUID;
   "actorId",
   "connectionConfiguration",
   "dockerImage",
+  "credentialRuntimeImage",
   "protocolVersion",
   "isCustomConnector",
   "resourceRequirements"
@@ -68,6 +69,13 @@ public class JobCheckConnectionConfig implements Serializable {
    */
   @JsonProperty("dockerImage")
   private String dockerImage;
+  /**
+   * Image to run the connector's manifest on, for a source that renews tokens through a connected
+   * account. dockerImage still says which connector and version it is.
+   *
+   */
+  @JsonProperty("credentialRuntimeImage")
+  private String credentialRuntimeImage;
   @JsonProperty("protocolVersion")
   private Version protocolVersion;
   /**
@@ -188,6 +196,21 @@ public class JobCheckConnectionConfig implements Serializable {
     return this;
   }
 
+  @JsonProperty("credentialRuntimeImage")
+  public String getCredentialRuntimeImage() {
+    return credentialRuntimeImage;
+  }
+
+  @JsonProperty("credentialRuntimeImage")
+  public void setCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
+  }
+
+  public JobCheckConnectionConfig withCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
+    return this;
+  }
+
   @JsonProperty("protocolVersion")
   public Version getProtocolVersion() {
     return protocolVersion;
@@ -288,6 +311,10 @@ public class JobCheckConnectionConfig implements Serializable {
     sb.append('=');
     sb.append(((this.dockerImage == null) ? "<null>" : this.dockerImage));
     sb.append(',');
+    sb.append("credentialRuntimeImage");
+    sb.append('=');
+    sb.append(((this.credentialRuntimeImage == null) ? "<null>" : this.credentialRuntimeImage));
+    sb.append(',');
     sb.append("protocolVersion");
     sb.append('=');
     sb.append(((this.protocolVersion == null) ? "<null>" : this.protocolVersion));
@@ -320,6 +347,7 @@ public class JobCheckConnectionConfig implements Serializable {
     result = ((result * 31) + ((this.actorType == null) ? 0 : this.actorType.hashCode()));
     result = ((result * 31) + ((this.actorId == null) ? 0 : this.actorId.hashCode()));
     result = ((result * 31) + ((this.dockerImage == null) ? 0 : this.dockerImage.hashCode()));
+    result = ((result * 31) + ((this.credentialRuntimeImage == null) ? 0 : this.credentialRuntimeImage.hashCode()));
     result = ((result * 31) + ((this.connectionConfiguration == null) ? 0 : this.connectionConfiguration.hashCode()));
     result = ((result * 31) + ((this.protocolVersion == null) ? 0 : this.protocolVersion.hashCode()));
     result = ((result * 31) + ((this.additionalProperties == null) ? 0 : this.additionalProperties.hashCode()));
@@ -341,7 +369,8 @@ public class JobCheckConnectionConfig implements Serializable {
             || ((this.resourceRequirements != null) && this.resourceRequirements.equals(rhs.resourceRequirements))))
         && ((this.actorType == rhs.actorType) || ((this.actorType != null) && this.actorType.equals(rhs.actorType))))
         && ((this.actorId == rhs.actorId) || ((this.actorId != null) && this.actorId.equals(rhs.actorId))))
-        && ((this.dockerImage == rhs.dockerImage) || ((this.dockerImage != null) && this.dockerImage.equals(rhs.dockerImage))))
+        && ((this.dockerImage == rhs.dockerImage) || ((this.dockerImage != null) && this.dockerImage.equals(rhs.dockerImage)))
+        && ((this.credentialRuntimeImage == rhs.credentialRuntimeImage) || ((this.credentialRuntimeImage != null) && this.credentialRuntimeImage.equals(rhs.credentialRuntimeImage))))
         && ((this.connectionConfiguration == rhs.connectionConfiguration)
             || ((this.connectionConfiguration != null) && this.connectionConfiguration.equals(rhs.connectionConfiguration))))
         && ((this.protocolVersion == rhs.protocolVersion) || ((this.protocolVersion != null) && this.protocolVersion.equals(rhs.protocolVersion))))

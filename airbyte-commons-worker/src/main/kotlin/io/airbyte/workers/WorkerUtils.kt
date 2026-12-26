@@ -12,6 +12,7 @@ import io.airbyte.config.ConfiguredAirbyteCatalog
 import io.airbyte.config.ConfiguredAirbyteStream
 import io.airbyte.config.WorkerDestinationConfig
 import io.airbyte.config.WorkerSourceConfig
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.protocol.models.v0.AirbyteControlConnectorConfigMessage
 import io.airbyte.protocol.models.v0.AirbyteControlMessage
@@ -159,7 +160,8 @@ object WorkerUtils {
   ): Boolean {
     val newConfig = configMessage.config
     val newConfigJson = Jsons.jsonNode(newConfig)
-    return initialConfigJson != newConfigJson
+    // The initial config names connected accounts where the connector had their real values.
+    return initialConfigJson != AccountCredentialReferences.restoreAll(initialConfigJson, newConfigJson)
   }
 
   /**

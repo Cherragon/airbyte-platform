@@ -28,6 +28,7 @@ import java.util.Map;
 @JsonPropertyOrder({
   "connectionConfiguration",
   "dockerImage",
+  "credentialRuntimeImage",
   "sourceId",
   "connectorVersion",
   "configHash",
@@ -52,6 +53,13 @@ public class JobDiscoverCatalogConfig implements Serializable {
   @JsonProperty("dockerImage")
   @JsonPropertyDescription("The connector image")
   private String dockerImage;
+  /**
+   * Image to run the connector's manifest on, for a source that renews tokens through a connected
+   * account. dockerImage still says which connector and version it is.
+   *
+   */
+  @JsonProperty("credentialRuntimeImage")
+  private String credentialRuntimeImage;
   /**
    * The ID of the source being discovered, so we can persist this alongside the discovered catalog
    * (Required)
@@ -140,6 +148,21 @@ public class JobDiscoverCatalogConfig implements Serializable {
 
   public JobDiscoverCatalogConfig withDockerImage(String dockerImage) {
     this.dockerImage = dockerImage;
+    return this;
+  }
+
+  @JsonProperty("credentialRuntimeImage")
+  public String getCredentialRuntimeImage() {
+    return credentialRuntimeImage;
+  }
+
+  @JsonProperty("credentialRuntimeImage")
+  public void setCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
+  }
+
+  public JobDiscoverCatalogConfig withCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
     return this;
   }
 
@@ -308,6 +331,10 @@ public class JobDiscoverCatalogConfig implements Serializable {
     sb.append('=');
     sb.append(((this.dockerImage == null) ? "<null>" : this.dockerImage));
     sb.append(',');
+    sb.append("credentialRuntimeImage");
+    sb.append('=');
+    sb.append(((this.credentialRuntimeImage == null) ? "<null>" : this.credentialRuntimeImage));
+    sb.append(',');
     sb.append("sourceId");
     sb.append('=');
     sb.append(((this.sourceId == null) ? "<null>" : this.sourceId));
@@ -351,6 +378,7 @@ public class JobDiscoverCatalogConfig implements Serializable {
     result = ((result * 31) + ((this.isCustomConnector == null) ? 0 : this.isCustomConnector.hashCode()));
     result = ((result * 31) + ((this.resourceRequirements == null) ? 0 : this.resourceRequirements.hashCode()));
     result = ((result * 31) + ((this.dockerImage == null) ? 0 : this.dockerImage.hashCode()));
+    result = ((result * 31) + ((this.credentialRuntimeImage == null) ? 0 : this.credentialRuntimeImage.hashCode()));
     result = ((result * 31) + ((this.connectionConfiguration == null) ? 0 : this.connectionConfiguration.hashCode()));
     result = ((result * 31) + ((this.connectorVersion == null) ? 0 : this.connectorVersion.hashCode()));
     result = ((result * 31) + ((this.configHash == null) ? 0 : this.configHash.hashCode()));
@@ -373,7 +401,8 @@ public class JobDiscoverCatalogConfig implements Serializable {
             || ((this.isCustomConnector != null) && this.isCustomConnector.equals(rhs.isCustomConnector))))
         && ((this.resourceRequirements == rhs.resourceRequirements)
             || ((this.resourceRequirements != null) && this.resourceRequirements.equals(rhs.resourceRequirements))))
-        && ((this.dockerImage == rhs.dockerImage) || ((this.dockerImage != null) && this.dockerImage.equals(rhs.dockerImage))))
+        && ((this.dockerImage == rhs.dockerImage) || ((this.dockerImage != null) && this.dockerImage.equals(rhs.dockerImage)))
+        && ((this.credentialRuntimeImage == rhs.credentialRuntimeImage) || ((this.credentialRuntimeImage != null) && this.credentialRuntimeImage.equals(rhs.credentialRuntimeImage))))
         && ((this.connectionConfiguration == rhs.connectionConfiguration)
             || ((this.connectionConfiguration != null) && this.connectionConfiguration.equals(rhs.connectionConfiguration))))
         && ((this.connectorVersion == rhs.connectorVersion)

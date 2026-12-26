@@ -4,6 +4,7 @@
 
 package io.airbyte.workload.launcher.pipeline.dispatch
 
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.featureflag.DataplaneGroup
 import io.airbyte.featureflag.DirectCheckImages
 import io.airbyte.featureflag.FeatureFlagClient
@@ -42,6 +43,7 @@ enum class DirectCheckEligibility(
   IMAGE_NOT_LISTED(
     "its connector isn't in platform.direct-check-images for this data plane group, and platform.use-manifest-server-check is off",
   ),
+  CONNECTED_ACCOUNT("it uses a connected account, which only the init container of its pod can collect"),
   NETWORK_SECURITY_TOKENS("it has network security tokens, which only its pod's network policy labels allow"),
   WORKSPACE_FLAG_OFF("platform.use-direct-check is off for its workspace"),
   RUNTIME_SECRET_PERSISTENCE("its organization uses runtime secret persistence"),
@@ -94,6 +96,10 @@ class DirectCheckRouter(
       }
     if (routeEligibility != DirectCheckEligibility.ELIGIBLE) {
       return routeEligibility
+    }
+
+    if (AccountCredentialReferences.find(input.checkConnectionInput.connectionConfiguration).isNotEmpty()) {
+      return DirectCheckEligibility.CONNECTED_ACCOUNT
     }
 
     // The pod gets network policy labels for these tokens; the shared runner pod can't, so it would reach the wrong

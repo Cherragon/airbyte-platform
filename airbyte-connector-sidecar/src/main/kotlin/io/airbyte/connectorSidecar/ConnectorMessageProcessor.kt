@@ -293,6 +293,7 @@ class ConnectorMessageProcessor(
             connectorConfigUpdater.updateSource(
               actorId,
               optionalConfigMsg.get().config,
+              inputConfig,
             )
 
           ActorType.DESTINATION ->

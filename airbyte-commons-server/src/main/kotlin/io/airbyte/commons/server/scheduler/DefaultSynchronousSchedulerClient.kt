@@ -32,6 +32,7 @@ import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.persistence.job.errorreporter.ConnectorJobReportingContext
 import io.airbyte.persistence.job.errorreporter.JobErrorReporter
@@ -58,6 +59,7 @@ class DefaultSynchronousSchedulerClient(
   private val configInjector: ConfigInjector,
   private val contextBuilder: ContextBuilder,
   private val secretReferenceService: SecretReferenceService,
+  private val credentialProfiles: CredentialProfileCatalogue,
 ) : SynchronousSchedulerClient {
   override fun createSourceCheckConnectionJob(
     source: SourceConnection,
@@ -92,6 +94,7 @@ class DefaultSynchronousSchedulerClient(
         .withActorId(source.sourceId)
         .withConnectionConfiguration(sourceConfig)
         .withDockerImage(dockerImage)
+        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withIsCustomConnector(isCustomConnector)
         .withResourceRequirements(resourceRequirements)
@@ -195,6 +198,7 @@ class DefaultSynchronousSchedulerClient(
       JobDiscoverCatalogConfig()
         .withConnectionConfiguration(sourceConfig)
         .withDockerImage(dockerImage)
+        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withSourceId(source.sourceId.toString())
         .withConfigHash(Jsons.serialize(source.configuration).toByteArray(Charsets.UTF_8).md5())

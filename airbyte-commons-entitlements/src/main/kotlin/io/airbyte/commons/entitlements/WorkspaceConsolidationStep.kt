@@ -13,6 +13,8 @@ import io.airbyte.config.StandardWorkspace
 import io.airbyte.config.Tag
 import io.airbyte.config.persistence.UserPersistence
 import io.airbyte.config.persistence.WorkspacePersistence
+import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.data.repositories.AccountWorkspaceMappingRepository
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.ConnectorBuilderService
@@ -55,6 +57,7 @@ internal class WorkspaceConsolidationStep(
   private val oAuthService: OAuthService,
   private val connectorBuilderService: ConnectorBuilderService,
   private val userPersistence: UserPersistence,
+  private val accountWorkspaceMappingRepository: AccountWorkspaceMappingRepository,
 ) {
   fun run(
     organizationId: OrganizationId,
@@ -117,6 +120,8 @@ internal class WorkspaceConsolidationStep(
     moveCustomConnectorGrants(extra, kept)
     oAuthService.reassignWorkspaceOAuthParams(extra.workspaceId, kept.workspaceId)
 
+    moveAccountServiceLink(organizationId, extra, kept)
+
     sourceService.listWorkspaceSourceConnection(extra.workspaceId).forEach {
       sourceService.writeSourceConnectionNoSecrets(it.withWorkspaceId(kept.workspaceId))
     }
@@ -136,6 +141,34 @@ internal class WorkspaceConsolidationStep(
     )
     logger.info { "Merged workspace ${extra.workspaceId} into ${kept.workspaceId}. organizationId=$organizationId connectionIds=$connectionIds" }
     return connectionIds
+  }
+
+  /** Sources that use connected accounts keep working only if their new workspace has the same link to the account service. */
+  private fun moveAccountServiceLink(
+    organizationId: OrganizationId,
+    extra: StandardWorkspace,
+    kept: StandardWorkspace,
+  ) {
+    val extraLink = accountWorkspaceMappingRepository.findByWorkspaceId(extra.workspaceId) ?: return
+    val keptLink = accountWorkspaceMappingRepository.findByWorkspaceId(kept.workspaceId)
+    if (keptLink == null) {
+      accountWorkspaceMappingRepository.upsert(kept.workspaceId, extraLink.accountTenantId, extraLink.accountWorkspaceId)
+      return
+    }
+    if (keptLink.accountTenantId == extraLink.accountTenantId && keptLink.accountWorkspaceId == extraLink.accountWorkspaceId) {
+      return
+    }
+    val affected =
+      sourceService
+        .listWorkspaceSourceConnection(extra.workspaceId)
+        .filter { AccountCredentialReferences.find(it.configuration).isNotEmpty() }
+        .map { it.sourceId }
+    if (affected.isNotEmpty()) {
+      logger.warn {
+        "Workspaces ${extra.workspaceId} and ${kept.workspaceId} are linked to different workspaces of the account service. " +
+          "These sources need a connected account of the new workspace: $affected organizationId=$organizationId"
+      }
+    }
   }
 
   private fun moveCustomConnectorGrants(
