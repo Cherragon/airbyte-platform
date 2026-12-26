@@ -16,6 +16,9 @@ import java.util.UUID
 private const val COORDINATE_FIELD = "_secret"
 private const val COORDINATE_INPUT_PREFIX = "secret_coordinate::"
 
+/** Starts the failure reason of a job whose connected account was refused. Its owner has to act, so it is a configuration error. */
+const val ACCOUNT_REFUSED_PREFIX = "The connected account could not be used."
+
 /**
  * Names one part of a credential held by the external credential authority. A saved config carries
  * this in the same `{"_secret": "<coordinate>"}` form as any other external secret, so the
@@ -102,6 +105,17 @@ object AccountCredentialReferences {
     if (values.isEmpty()) return config
     val copy = config.deepCopy<JsonNode>()
     values.forEach { (pointer, value) -> set(copy, pointer, value) }
+    return copy
+  }
+
+  /** Returns a copy of the config without the given fields. */
+  fun remove(
+    config: JsonNode,
+    fields: Collection<JsonPointer>,
+  ): JsonNode {
+    if (fields.isEmpty()) return config
+    val copy = config.deepCopy<JsonNode>()
+    fields.forEach { pointer -> (copy.at(pointer.head()) as? ObjectNode)?.remove(pointer.last().matchingProperty) }
     return copy
   }
 

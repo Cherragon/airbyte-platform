@@ -17,6 +17,8 @@ import io.airbyte.config.StandardWorkspace
 import io.airbyte.config.Tag
 import io.airbyte.config.persistence.UserPersistence
 import io.airbyte.config.persistence.WorkspacePersistence
+import io.airbyte.data.repositories.AccountWorkspaceMappingRepository
+import io.airbyte.data.repositories.entities.AccountWorkspaceMapping
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.ConnectorBuilderService
@@ -54,6 +56,8 @@ class WorkspaceConsolidationStepTest {
   private val oAuthService = mockk<OAuthService>(relaxed = true)
   private val connectorBuilderService = mockk<ConnectorBuilderService>(relaxed = true)
   private val userPersistence = mockk<UserPersistence>(relaxed = true)
+  private val accountLinks =
+    mockk<AccountWorkspaceMappingRepository>(relaxed = true) { every { findByWorkspaceId(any()) } returns null }
   private val step =
     WorkspaceConsolidationStep(
       workspacePersistence,
@@ -68,6 +72,7 @@ class WorkspaceConsolidationStepTest {
       oAuthService,
       connectorBuilderService,
       userPersistence,
+      accountLinks,
     )
 
   private val orgId = OrganizationId(UUID.randomUUID())
@@ -171,6 +176,25 @@ class WorkspaceConsolidationStepTest {
     verify { userPersistence.reassignDefaultWorkspace(extra.workspaceId, kept.workspaceId) }
     verify { workspaceService.writeStandardWorkspaceNoSecrets(match { it.workspaceId == extra.workspaceId && it.tombstone == true }) }
     verify(exactly = 0) { workspaceService.writeStandardWorkspaceNoSecrets(match { it.workspaceId == kept.workspaceId }) }
+  }
+
+  @Test
+  fun `carries the link to the account service over to a workspace without one`() {
+    val link = AccountWorkspaceMapping(extra.workspaceId, UUID.randomUUID(), UUID.randomUUID())
+    every { accountLinks.findByWorkspaceId(extra.workspaceId) } returns link
+
+    step.run(orgId, 1L)
+
+    verify { accountLinks.upsert(kept.workspaceId, link.accountTenantId, link.accountWorkspaceId) }
+  }
+
+  @Test
+  fun `never replaces the link to the account service that the kept workspace has`() {
+    every { accountLinks.findByWorkspaceId(any()) } answers { AccountWorkspaceMapping(firstArg(), UUID.randomUUID(), UUID.randomUUID()) }
+
+    step.run(orgId, 1L)
+
+    verify(exactly = 0) { accountLinks.upsert(any(), any(), any()) }
   }
 
   @Test

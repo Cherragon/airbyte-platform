@@ -6,6 +6,7 @@
     "name": "Fixture Postgres",
     "provider": "postgres",
     "kind": "username_password",
+    "details": { "host": "example-db.fixture.svc.cluster.local", "port": 5432 },
     "value": {
       "username": "fixture_reader",
       "password": "fixture-postgres-password"

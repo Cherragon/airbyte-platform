@@ -16125,8 +16125,8 @@ components:
             $ref: "#/components/schemas/SourceCredentialBinding"
         preserveCredentialBindings:
           description: >-
-            Keeps every field that a connected account fills, whatever value is sent for it. Used when a connector
-            sends its own configuration back to be saved.
+            Set when a connector sends its own configuration back to be saved. The update is refused if its references
+            to connected accounts are not the ones the source has now.
           type: boolean
           default: false
         name:

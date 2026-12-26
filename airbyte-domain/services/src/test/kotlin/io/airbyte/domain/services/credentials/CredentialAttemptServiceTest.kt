@@ -18,6 +18,7 @@ import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -25,11 +26,9 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
 
-private const val GMAIL_IMAGE = "cherragon/source-gmail:managed-local"
-
 class CredentialAttemptServiceTest {
   private val mappings: AccountWorkspaceMappingService = mockk { every { find(any()) } returns ACCOUNT }
-  private val authority: CredentialAuthority = mockk(relaxed = true)
+  private val authority: CredentialAuthority = mockk(relaxed = true) { every { end(any(), any(), any()) } returns true }
   private val repository: CredentialAttemptRepository =
     mockk(relaxed = true) { every { save(any<CredentialAttempt>()) } answers { firstArg() } }
   private val service = CredentialAttemptService(ENABLED, CredentialProfileCatalogue(ENABLED), mappings, authority, repository)
@@ -62,8 +61,8 @@ class CredentialAttemptServiceTest {
   }
 
   @Test
-  fun `a renewable login is refused on an image that cannot renew`() {
-    assertRejected(gmail(CredentialOperation.READ, image = "airbyte/source-gmail:1.0.2"), gmailRequest)
+  fun `a renewable login is refused when the job does not run on the shared image`() {
+    assertRejected(gmail(CredentialOperation.READ, runtimeImage = null), gmailRequest)
   }
 
   @Test
@@ -96,6 +95,60 @@ class CredentialAttemptServiceTest {
 
     verify { authority.end(ACCOUNT, earlier.id, true) }
     verify { repository.end(earlier.id, "canceled") }
+  }
+
+  @Test
+  fun `asking again after a lost answer sends the same request`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } answers { firstArg() }
+    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } throws CredentialAuthorityUnavailableException("down")
+    val job = sync()
+    assertThrows<CredentialAuthorityUnavailableException> { service.open(job, listOf(loginRequest)) }
+
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(saved.captured)
+    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } returns Unit
+    val attempt = service.open(job, listOf(loginRequest)).single()
+
+    assertEquals(saved.captured.id, attempt.attemptId)
+    assertEquals(saved.captured.expiresAt, attempt.expiresAt)
+    verify(exactly = 1) { repository.save(any()) }
+    verify(exactly = 2) {
+      authority.open(ACCOUNT, BINDING, attempt.attemptId, CredentialOperation.READ, job.operationId, digest, attempt.expiresAt)
+    }
+    verify(exactly = 0) { authority.end(any(), any(), any()) }
+
+    assertNotEquals(attempt.attemptId, service.open(job, listOf(loginRequest.copy(authenticationDigest = "b".repeat(64)))).single().attemptId)
+  }
+
+  @Test
+  fun `an attempt that may still be opening is ended again later`() {
+    val opening = attempt().apply { createdAt = OffsetDateTime.now().minusSeconds(20) }
+    val neverOpened = attempt().apply { createdAt = OffsetDateTime.now().minusMinutes(10) }
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(opening, neverOpened)
+    every { authority.end(any(), any(), any()) } returns false
+
+    service.endForWorkload("workload", canceled = true)
+
+    verify(exactly = 0) { repository.end(opening.id, any()) }
+    verify { repository.deferRetry(opening.id) }
+    verify { repository.end(neverOpened.id, "canceled") }
+  }
+
+  @Test
+  fun `turning the feature off stops new access and still ends what is open`() {
+    val config = ENABLED.copy(enabled = false)
+    val switchedOff = CredentialAttemptService(config, CredentialProfileCatalogue(config), mappings, authority, repository)
+    val finished = attempt()
+    val leftOver = attempt()
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(finished)
+    every { repository.findOpenForFinishedWorkloads(any()) } returns listOf(leftOver)
+
+    assertThrows<CredentialBindingRejectedException> { switchedOff.open(sync(), listOf(loginRequest)) }
+    switchedOff.endForWorkload("workload", canceled = false)
+    switchedOff.endLeftOver()
+
+    verify { repository.end(finished.id, "settled") }
+    verify { repository.end(leftOver.id, "settled") }
   }
 
   @Test
@@ -148,10 +201,12 @@ class CredentialAttemptServiceTest {
 
   private fun gmail(
     operation: CredentialOperation,
-    image: String = GMAIL_IMAGE,
+    runtimeImage: String? = RUNTIME_IMAGE,
   ): CredentialJob {
     val config = """{"credentials": {"client_id": {"_secret": "account:$BINDING/gmail.oauth#value"}}}"""
-    val launcher = """{"dockerImage": "$image", "isCustomConnector": false}"""
+    val launcher = """{"dockerImage": "airbyte/source-gmail:1", "isCustomConnector": false, "credentialRuntimeImage": ${runtimeImage?.let {
+      "\"$it\""
+    }}}"""
     val context = """{"actorDefinitionId": "$GMAIL"}"""
     return job(
       operation,

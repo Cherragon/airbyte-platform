@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.converters
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.api.client.AirbyteApiClient
 import io.airbyte.api.client.model.generated.DestinationIdRequestBody
 import io.airbyte.api.client.model.generated.DestinationUpdate
@@ -11,6 +12,7 @@ import io.airbyte.api.client.model.generated.SourceIdRequestBody
 import io.airbyte.api.client.model.generated.SourceUpdate
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.sha256
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.protocol.models.v0.Config
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.opentelemetry.instrumentation.annotations.WithSpan
@@ -33,11 +35,15 @@ class ConnectorConfigUpdater(
   /**
    * Updates the Source from a sync job ID with the provided Configuration. Secrets and OAuth
    * parameters will be masked when saving.
+   *
+   * @param jobConfig the config the job was given, with references where it uses a connected account.
+   *   They replace whatever the connector sent for those fields, because it ran with the real values.
    */
   @WithSpan
   fun updateSource(
     sourceId: UUID,
     config: Config,
+    jobConfig: JsonNode?,
   ) {
     val source = airbyteApiClient.sourceApi.getSource(SourceIdRequestBody(sourceId))
 
@@ -45,11 +51,11 @@ class ConnectorConfigUpdater(
       airbyteApiClient.sourceApi.updateSource(
         SourceUpdate(
           sourceId = sourceId,
-          connectionConfiguration = Jsons.jsonNode(config.additionalProperties),
+          connectionConfiguration = AccountCredentialReferences.restoreAll(jobConfig, Jsons.jsonNode(config.additionalProperties)),
           name = source.name,
           secretId = null,
           resourceAllocation = source.resourceAllocation,
-          // The connector ran with real credentials, so its config must not replace the references to them.
+          // Refused if the source uses another account by now.
           preserveCredentialBindings = true,
         ),
       )

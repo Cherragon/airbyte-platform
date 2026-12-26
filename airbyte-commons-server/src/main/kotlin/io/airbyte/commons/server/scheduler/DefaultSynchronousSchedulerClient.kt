@@ -67,7 +67,7 @@ class DefaultSynchronousSchedulerClient(
     isCustomConnector: Boolean,
     resourceRequirements: ResourceRequirements?,
   ): SynchronousResponse<StandardCheckConnectionOutput> {
-    val dockerImage = credentialProfiles.imageFor(source.configuration, getDockerImageName(sourceVersion))
+    val dockerImage = getDockerImageName(sourceVersion)
     val configWithOauthParams =
       oAuthConfigSupplier.injectSourceOAuthParameters(
         source.sourceDefinitionId,
@@ -94,6 +94,7 @@ class DefaultSynchronousSchedulerClient(
         .withActorId(source.sourceId)
         .withConnectionConfiguration(sourceConfig)
         .withDockerImage(dockerImage)
+        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withIsCustomConnector(isCustomConnector)
         .withResourceRequirements(resourceRequirements)
@@ -176,7 +177,7 @@ class DefaultSynchronousSchedulerClient(
     actorDefinitionResourceRequirements: ResourceRequirements?,
     priority: WorkloadPriority?,
   ): SynchronousResponse<UUID> {
-    val dockerImage = credentialProfiles.imageFor(source.configuration, getDockerImageName(sourceVersion))
+    val dockerImage = getDockerImageName(sourceVersion)
     val configWithOauthParams =
       oAuthConfigSupplier.injectSourceOAuthParameters(
         source.sourceDefinitionId,
@@ -197,6 +198,7 @@ class DefaultSynchronousSchedulerClient(
       JobDiscoverCatalogConfig()
         .withConnectionConfiguration(sourceConfig)
         .withDockerImage(dockerImage)
+        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(source.configuration))
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withSourceId(source.sourceId.toString())
         .withConfigHash(Jsons.serialize(source.configuration).toByteArray(Charsets.UTF_8).md5())

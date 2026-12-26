@@ -29,6 +29,9 @@ object FileConstants {
   const val INPUT_STATE_FILE = "inputState.json"
 
   // lets a source renew tokens from a connected account
+
+  // Only the init container and the source see this folder.
+  const val MANAGED_CREDENTIALS_DIR = "/managed-credentials"
   const val MANAGED_CREDENTIALS_FILE = "managedCredentials.json"
   const val MANAGED_CREDENTIALS_CA_FILE = "managedCredentialsCa.pem"
 

@@ -29,13 +29,13 @@ class CredentialBindingServiceTest {
   private val gmail = CredentialBindingRequest(BINDING, "gmail.oauth")
   private val saved =
     json(
-      """{"host": "db", "username": {"_secret": "account:$BINDING/postgres.login#username"},
+      """{"host": "db", "port": 5432, "username": {"_secret": "account:$BINDING/postgres.login#username"},
          "password": {"_secret": "account:$BINDING/postgres.login#password"}}""",
     )
 
   @Test
-  fun `a login fills its fields with references and nothing else`() {
-    assertEquals(saved, apply("""{"host": "db", "username": "ignored"}""", postgres))
+  fun `a login fills its fields with references and says where the database is`() {
+    assertEquals(saved, apply("""{"host": "elsewhere", "username": "ignored"}""", postgres))
   }
 
   @Test
@@ -56,7 +56,7 @@ class CredentialBindingServiceTest {
 
   @Test
   fun `masks keep the saved references without asking the authority`() {
-    assertEquals(saved, apply("""{"host": "db", "username": "**********", "password": "**********"}""", persisted = saved))
+    assertEquals(saved, apply("""{"host": "db", "port": 5432, "username": "**********", "password": "**********"}""", persisted = saved))
     verify(exactly = 0) { authority.describe(any(), any()) }
   }
 
@@ -74,6 +74,48 @@ class CredentialBindingServiceTest {
     assertRejected("""{"password": {"_secret": "$coordinate"}}""")
     assertRejected("""{"password": "secret_coordinate::$coordinate"}""")
     assertRejected("""{"host": {"_secret": "$coordinate"}}""", persisted = saved)
+  }
+
+  @Test
+  fun `a connected password cannot be sent to another server`() {
+    val login = """"username": "**********", "password": "**********""""
+    assertRejected("""{"host": "elsewhere", "port": 5432, $login}""", persisted = saved)
+    assertRejected("""{"host": "db", "port": 5433, $login}""", persisted = saved)
+    assertRejected("""{"host": "elsewhere", "port": 5432, "username": "someone", "password": "**********"}""", persisted = saved)
+
+    val tunnel = """"tunnel_method": {"tunnel_method": "SSH_KEY_AUTH", "tunnel_host": "elsewhere"}"""
+    assertRejected("""{"host": "db", "port": 5432, $tunnel, $login}""", persisted = saved)
+    assertRejected("""{$tunnel}""", postgres)
+    assertRejected("""{"jdbc_url_params": "socketFactory=x"}""", postgres)
+
+    apply("""{"host": "db", "port": 5432, "tunnel_method": {"tunnel_method": "NO_TUNNEL"}, "jdbc_url_params": "", $login}""", persisted = saved)
+    apply("""{"host": "elsewhere", "port": 1, "username": "someone", "password": "typed"}""", persisted = saved)
+  }
+
+  @Test
+  fun `an account that renews tokens needs the shared image`() {
+    every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
+    val gmail = CredentialBindingRequest(BINDING, "gmail.oauth")
+
+    assertThrows<CredentialBindingRejectedException> {
+      service(ENABLED.copy(runtimeImage = "")).applyBindings(WorkspaceId(UUID.randomUUID()), GMAIL, false, null, json("{}"), listOf(gmail))
+    }
+  }
+
+  @Test
+  fun `choosing another login option drops the account that the saved one used`() {
+    val reference = """{"_secret": "account:$BINDING/gmail.oauth#value"}"""
+    val savedGmail =
+      json("""{"credentials": {"auth_type": "Client", "client_id": $reference, "client_secret": $reference, "client_refresh_token": $reference}}""")
+    // What merging a partial update into the saved config gives.
+    val merged =
+      """{"credentials": {"auth_type": "Service", "service_account_info": "key", "client_id": $reference,
+         "client_secret": $reference, "client_refresh_token": $reference}}"""
+
+    assertEquals(
+      json("""{"credentials": {"auth_type": "Service", "service_account_info": "key"}}"""),
+      apply(merged, definition = GMAIL, persisted = savedGmail),
+    )
   }
 
   @Test

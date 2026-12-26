@@ -38,13 +38,19 @@ class CredentialProfileCatalogueTest {
   }
 
   @Test
-  fun `only a source that renews tokens leaves its usual image`() {
-    val usual = "airbyte/source-x:1"
+  fun `only a source that renews tokens runs on the shared image`() {
+    assertEquals(RUNTIME_IMAGE, catalogue.runtimeImageFor(using("gmail.oauth")))
+    listOf(using("postgres.login"), using("no.longer.exists"), Jsons.emptyObject(), null).forEach {
+      assertNull(catalogue.runtimeImageFor(it))
+    }
+    assertNull(CredentialProfileCatalogue(ENABLED.copy(runtimeImage = "")).runtimeImageFor(using("gmail.oauth")))
+  }
 
-    assertEquals("cherragon/source-gmail:managed-local", catalogue.imageFor(using("gmail.oauth"), usual))
-    assertEquals(usual, catalogue.imageFor(using("postgres.login"), usual))
-    assertEquals(usual, catalogue.imageFor(using("no.longer.exists"), usual))
-    assertEquals(usual, catalogue.imageFor(Jsons.emptyObject(), usual))
+  @Test
+  fun `the shared image must be pinned and say its version`() {
+    listOf("example/runtime:7.53.0", "example/runtime@sha256:${"a".repeat(64)}", "example/runtime:latest@sha256:${"a".repeat(64)}").forEach {
+      assertThrows<IllegalArgumentException>(it) { ENABLED.copy(runtimeImage = it) }
+    }
   }
 
   @Test
@@ -53,7 +59,6 @@ class CredentialProfileCatalogueTest {
     listOf(
       "$valid\n$valid",
       valid.replace("/api_key", "api_key"),
-      valid.replace("MATERIAL", "RENEWABLE_TOKEN"),
       "$valid\n  image: example/image:1",
       "$valid\n  unknown: true",
       valid.replace("example.key", "Example Key"),

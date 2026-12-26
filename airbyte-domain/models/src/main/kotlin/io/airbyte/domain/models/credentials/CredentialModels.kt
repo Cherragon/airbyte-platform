@@ -4,6 +4,7 @@
 
 package io.airbyte.domain.models.credentials
 
+import com.fasterxml.jackson.databind.JsonNode
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -33,7 +34,7 @@ data class CredentialBindingDescription(
   val kind: String,
   val active: Boolean,
   val scopes: Set<String>,
-  val details: Map<String, String>,
+  val details: Map<String, JsonNode>,
   val parts: Set<String>,
 )
 

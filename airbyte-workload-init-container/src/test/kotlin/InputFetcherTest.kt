@@ -7,6 +7,7 @@ package io.airbyte.initContainer
 import io.airbyte.config.WorkloadType
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.WORKLOAD_ID
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.workload
+import io.airbyte.initContainer.hydration.AccountRefusedException
 import io.airbyte.initContainer.input.InputHydrationProcessor
 import io.airbyte.initContainer.system.SystemClient
 import io.airbyte.metrics.MetricClient
@@ -15,6 +16,7 @@ import io.airbyte.workers.models.InitContainerConstants
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.LogDeliveryMode
 import io.airbyte.workload.api.domain.Workload
+import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit5.MockKExtension
@@ -109,6 +111,23 @@ internal class InputFetcherTest {
 
     verify { workloadApiClient.workloadFailure(any()) }
     verify { systemClient.exitProcess(InitContainerConstants.WORKLOAD_API_ERROR_EXIT_CODE) }
+  }
+
+  @Test
+  fun `tells the user when their account was refused`() {
+    every { workloadApiClient.workloadGet(WORKLOAD_ID) } returns workload
+    every { inputProcessor.process(workload) } throws AccountRefusedException("Reconnect the account.")
+    every { workloadApiClient.workloadFailure(any()) } returns Unit
+    every { systemClient.exitProcess(any()) } returns Unit
+
+    fetcher.fetch()
+
+    verify {
+      workloadApiClient.workloadFailure(
+        WorkloadFailureRequest(WORKLOAD_ID, "source", "The connected account could not be used. Reconnect the account."),
+      )
+    }
+    verify { systemClient.exitProcess(InitContainerConstants.SECRET_HYDRATION_ERROR_EXIT_CODE) }
   }
 
   @Test

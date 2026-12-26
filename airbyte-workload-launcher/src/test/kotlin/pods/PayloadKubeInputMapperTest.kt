@@ -32,6 +32,7 @@ import io.airbyte.workers.models.DiscoverCatalogInput
 import io.airbyte.workers.models.SpecInput
 import io.airbyte.workers.pod.Metadata.JOB_TYPE_KEY
 import io.airbyte.workload.launcher.pipeline.stages.model.SyncPayload
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.airbyte.workload.launcher.pods.factories.ResourceRequirementsFactory
 import io.airbyte.workload.launcher.pods.factories.RuntimeEnvVarFactory
 import io.fabric8.kubernetes.api.model.EnvVar
@@ -47,8 +48,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import java.util.UUID
 
 internal class PayloadKubeInputMapperTest {
-  private val managedCredentialEnvVar = EnvVar("AIRBYTE_MANAGED_CREDENTIALS_FILE", "file", null)
-
   @ParameterizedTest
   @MethodSource("replicationFlagsInputMatrix")
   fun `builds a kube input from a replication payload`(useCustomConnector: Boolean) {
@@ -128,6 +127,7 @@ internal class PayloadKubeInputMapperTest {
     val srcLauncherConfig =
       IntegrationLauncherConfig()
         .withDockerImage("src-docker-img")
+        .withCredentialRuntimeImage("runtime-img")
     val destLauncherConfig =
       IntegrationLauncherConfig()
         .withDockerImage("dest-docker-img")
@@ -153,7 +153,6 @@ internal class PayloadKubeInputMapperTest {
     every { envVarFactory.orchestratorEnvVars(input, workloadId) } returns expectedOrchestratorRuntimeEnvVars
     val sourceConfig = mockk<JsonNode>()
     every { input.sourceConfiguration } returns sourceConfig
-    every { envVarFactory.managedCredentialEnvVars(sourceConfig, "/source") } returns listOf(managedCredentialEnvVar)
 
     every { resourceReqFactory.orchestrator(input) } returns resourceReqs1
     every { resourceReqFactory.replSource(input) } returns resourceReqs2
@@ -207,7 +206,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs4), result.initReqs)
 
     assertEquals(expectedOrchestratorRuntimeEnvVars, result.orchestratorRuntimeEnvVars)
-    assertEquals(expectedSrcRuntimeEnvVars + managedCredentialEnvVar, result.sourceRuntimeEnvVars)
+    assertEquals(expectedSrcRuntimeEnvVars + CredentialRuntime.envVars, result.sourceRuntimeEnvVars)
+    assertEquals("runtime-img", result.sourceCredentialRuntimeImage)
     assertEquals(expectedDestRuntimeEnvVars, result.destinationRuntimeEnvVars)
   }
 
@@ -282,13 +282,13 @@ internal class PayloadKubeInputMapperTest {
       mockk<IntegrationLauncherConfig> {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
+        every { credentialRuntimeImage } returns "runtime-img"
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority
       }
     val expectedEnv = listOf(EnvVar("key-1", "value-1", null))
     every { envVarFactory.checkConnectorEnvVars(launcherConfig, organizationId, workloadId) } returns expectedEnv
-    every { envVarFactory.managedCredentialEnvVars(any(), "/config") } returns listOf(managedCredentialEnvVar)
     val jobRunConfig = mockk<JobRunConfig>()
     val checkInputConfig = mockk<JsonNode>()
     val checkConnectionInput = mockk<StandardCheckConnectionInput>()
@@ -332,7 +332,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(podName, result.kubePodInfo.name)
     assertEquals(imageName, result.kubePodInfo.mainContainerInfo?.image)
     assertEquals(pullPolicy, result.kubePodInfo.mainContainerInfo?.pullPolicy)
-    assertEquals(expectedEnv + managedCredentialEnvVar, result.runtimeEnvVars)
+    assertEquals(expectedEnv + CredentialRuntime.envVars, result.runtimeEnvVars)
+    assertEquals("runtime-img", result.credentialRuntimeImage)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs1), result.connectorReqs)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs2), result.initReqs)
   }
@@ -407,6 +408,7 @@ internal class PayloadKubeInputMapperTest {
       mockk<IntegrationLauncherConfig> {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
+        every { credentialRuntimeImage } returns "runtime-img"
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority
@@ -417,7 +419,6 @@ internal class PayloadKubeInputMapperTest {
     val discoverCatalogInput = mockk<StandardDiscoverCatalogInput>()
     every { discoverCatalogInput.connectionConfiguration } returns catalogInputConfig
     every { envVarFactory.discoverConnectorEnvVars(launcherConfig, discoverCatalogInput, workloadId) } returns expectedEnv
-    every { envVarFactory.managedCredentialEnvVars(any(), "/config") } returns listOf(managedCredentialEnvVar)
     val resourceReqs1 =
       ResourceRequirements()
         .withCpuLimit("4")
@@ -457,7 +458,8 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(podName, result.kubePodInfo.name)
     assertEquals(imageName, result.kubePodInfo.mainContainerInfo?.image)
     assertEquals(pullPolicy, result.kubePodInfo.mainContainerInfo?.pullPolicy)
-    assertEquals(expectedEnv + managedCredentialEnvVar, result.runtimeEnvVars)
+    assertEquals(expectedEnv + CredentialRuntime.envVars, result.runtimeEnvVars)
+    assertEquals("runtime-img", result.credentialRuntimeImage)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs1), result.connectorReqs)
     assertEquals(ResourceConversionUtils.domainToApi(resourceReqs2), result.initReqs)
   }
@@ -595,7 +597,6 @@ internal class PayloadKubeInputMapperTest {
     every { envVarFactory.checkConnectorEnvVars(any(), any(), any()) } returns emptyList()
     every { envVarFactory.discoverConnectorEnvVars(any(), any(), any()) } returns emptyList()
     every { envVarFactory.orchestratorEnvVars(any(), any()) } returns emptyList()
-    every { envVarFactory.managedCredentialEnvVars(any(), any()) } returns emptyList()
     every { envVarFactory.replicationConnectorEnvVars(any(), any(), any()) } returns emptyList()
 
     every { podNetworkSecurityLabeler.getLabels(any(), any()) } returns emptyMap()

@@ -53,7 +53,7 @@ class HttpCredentialAuthorityTest {
   fun `describes an account`() {
     response =
       """{"name": "Warehouse", "provider": "postgres", "kind": "username_password", "status": "active",
-         "scopes": [], "details": {}, "parts": ["password", "username"]}"""
+         "scopes": [], "details": {"host": "db", "port": 5432}, "parts": ["password", "username"]}"""
 
     assertEquals(POSTGRES_ACCOUNT, authority.describe(ACCOUNT, BINDING))
 
@@ -71,7 +71,7 @@ class HttpCredentialAuthorityTest {
     status = 404
 
     assertNull(authority.describe(ACCOUNT, BINDING))
-    authority.end(ACCOUNT, UUID.randomUUID(), canceled = false)
+    assertFalse(authority.end(ACCOUNT, UUID.randomUUID(), canceled = false))
   }
 
   @Test
@@ -81,7 +81,8 @@ class HttpCredentialAuthorityTest {
     val refused = assertThrows<CredentialAuthorityRefusedException> { open() }
     assertFalse(refused.message!!.contains("leaked"))
 
-    listOf(429, 503).forEach {
+    // 401 is about this Airbyte's own token, so it must not look like a problem with the account.
+    listOf(401, 429, 503).forEach {
       status = it
       assertThrows<CredentialAuthorityUnavailableException> { open() }
     }

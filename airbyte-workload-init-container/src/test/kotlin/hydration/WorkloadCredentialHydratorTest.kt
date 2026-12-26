@@ -6,6 +6,7 @@ package io.airbyte.initContainer.hydration
 
 import com.fasterxml.jackson.core.JsonPointer
 import com.fasterxml.jackson.databind.node.TextNode
+import io.airbyte.api.client.ApiException
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.initContainer.system.FileClient
@@ -46,7 +47,7 @@ class WorkloadCredentialHydratorTest {
     val secret = slot<String>()
     every { authority.resolve(any(), any(), capture(secret)) } returns mapOf("username" to "reader", "password" to "hunter2")
 
-    val values = hydrator("sync").valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
+    val values = hydrator().valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
 
     assertEquals(mapOf("/username" to "reader", "/password" to "hunter2"), values.map { it.key.toString() to it.value.asText() }.toMap())
     verify(exactly = 1) { authority.resolve(any(), any(), any()) }
@@ -60,11 +61,11 @@ class WorkloadCredentialHydratorTest {
   fun `a renewable login gives the connector a file and placeholders`() {
     val opened = opens(WorkloadCredentialMode.RENEWABLE_TOKEN, caCertificate = "PEM")
 
-    val values = hydrator("sync").valuesFor(references("gmail.oauth", "/credentials/client_id" to "value"))
+    val values = hydrator().valuesFor(references("gmail.oauth", "/credentials/client_id" to "value"))
 
     assertEquals(TextNode.valueOf(MANAGED_CREDENTIAL_PLACEHOLDER), values.values.single())
-    assertEquals("PEM", files["/source/managedCredentialsCa.pem"])
-    val file = Jsons.deserialize(files.getValue("/source/managedCredentials.json"))
+    assertEquals("PEM", files["/managed-credentials/managedCredentialsCa.pem"])
+    val file = Jsons.deserialize(files.getValue("/managed-credentials/managedCredentials.json"))
     val oauth = file.path("oauth")
     assertEquals(1, file.path("version").asInt())
     assertEquals("https://authority/v1/credentials/token", oauth.path("token_url").asText())
@@ -75,7 +76,7 @@ class WorkloadCredentialHydratorTest {
         .toString(),
       oauth.path("client_id").asText(),
     )
-    assertEquals("/source/managedCredentialsCa.pem", oauth.path("ca_file").asText())
+    assertEquals("/managed-credentials/managedCredentialsCa.pem", oauth.path("ca_file").asText())
     assertEquals(
       request.captured.credentials
         .single()
@@ -86,22 +87,13 @@ class WorkloadCredentialHydratorTest {
   }
 
   @Test
-  fun `checks and discovers read the file from the config directory`() {
-    opens(WorkloadCredentialMode.RENEWABLE_TOKEN)
-
-    hydrator("check").valuesFor(references("gmail.oauth", "/client_id" to "value"))
-
-    assertEquals(setOf("/config/managedCredentials.json"), files.keys)
-  }
-
-  @Test
   fun `a token that cannot be renewed must outlive the job`() {
     opens(WorkloadCredentialMode.FIXED_TOKEN)
     val references = references("example.token", "/token" to "value")
     every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofDays(30))
     assertEquals(
       "token",
-      hydrator("sync")
+      hydrator()
         .valuesFor(references)
         .values
         .single()
@@ -109,7 +101,7 @@ class WorkloadCredentialHydratorTest {
     )
 
     every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofMinutes(5))
-    assertThrows<AccountCredentialException> { hydrator("sync").valuesFor(references) }
+    assertThrows<AccountCredentialException> { hydrator().valuesFor(references) }
   }
 
   @Test
@@ -118,13 +110,22 @@ class WorkloadCredentialHydratorTest {
     every { authority.resolve(any(), any(), any()) } returns mapOf("password" to "hunter2")
 
     val error =
-      assertThrows<AccountCredentialException> { hydrator("sync").valuesFor(references("postgres.login", "/username" to "username")) }
+      assertThrows<AccountCredentialException> { hydrator().valuesFor(references("postgres.login", "/username" to "username")) }
 
     assertFalse(error.message!!.contains("hunter2"))
   }
 
-  private fun hydrator(operation: String) =
-    WorkloadCredentialHydrator(workloadApi, authority, fileClient, AirbyteContextConfig(workloadId = "workload"), operation)
+  @Test
+  fun `only a refusal of the account is reported as one`() {
+    val references = references("postgres.login", "/username" to "username")
+    every { workloadApi.workloadCredentialsOpen(any()) } throws ApiException(422, "url", "Reconnect the account.")
+    assertEquals("Reconnect the account.", assertThrows<AccountRefusedException> { hydrator().valuesFor(references) }.message)
+
+    every { workloadApi.workloadCredentialsOpen(any()) } throws ApiException(503, "url", "Down")
+    assertThrows<ApiException> { hydrator().valuesFor(references) }
+  }
+
+  private fun hydrator() = WorkloadCredentialHydrator(workloadApi, authority, fileClient, AirbyteContextConfig(workloadId = "workload"))
 
   private fun references(
     profileId: String,

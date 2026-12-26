@@ -64,6 +64,7 @@ import io.airbyte.config.WorkloadPriority.Companion.fromValue
 import io.airbyte.config.helpers.ResourceRequirementsUtils.getResourceRequirementsForJobType
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.StreamResetPersistence
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.configWithTextualSecretPlaceholders
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.CatalogService
@@ -247,7 +248,8 @@ open class SchedulerHandler
       val sourceCoreConfig =
         SourceCoreConfig(
           sourceId = updatedSource.sourceId,
-          connectionConfiguration = updatedConfiguration,
+          // Without the accounts applied: the test applies them itself, and refuses references it did not add.
+          connectionConfiguration = updatedSource.configuration,
           credentialBindings = sourceUpdate.credentialBindings,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           workspaceId = updatedSource.workspaceId,
@@ -369,7 +371,8 @@ open class SchedulerHandler
       val sourceDef = sourceService.getStandardSourceDefinition(source.sourceDefinitionId)
       val sourceVersion = actorDefinitionVersionHelper.getSourceVersion(sourceDef, source.workspaceId, sourceId)
 
-      val skipCacheCheck = req.disableCache == true
+      // A connected account can change what the source may read without changing the source's config.
+      val skipCacheCheck = req.disableCache == true || AccountCredentialReferences.find(source.configuration).isNotEmpty()
       // Skip cache check and run discover.
       if (skipCacheCheck) {
         return runDiscoverJobDiffAndConditionallyDisable(source, sourceDef, sourceVersion, req.priority, req.connectionId)

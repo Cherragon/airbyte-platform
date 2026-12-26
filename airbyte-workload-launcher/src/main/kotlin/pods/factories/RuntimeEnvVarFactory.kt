@@ -4,7 +4,6 @@
 
 package io.airbyte.workload.launcher.pods.factories
 
-import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.annotation.InternalForTesting
 import io.airbyte.config.ActorContext
 import io.airbyte.config.ActorType
@@ -12,7 +11,6 @@ import io.airbyte.config.Configs
 import io.airbyte.config.StandardDiscoverCatalogInput
 import io.airbyte.config.WorkerEnvConstants
 import io.airbyte.config.WorkloadType
-import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.featureflag.ANONYMOUS
 import io.airbyte.featureflag.ConcurrentSourceStreamRead
 import io.airbyte.featureflag.Connection
@@ -41,7 +39,6 @@ import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.workers.input.getAttemptId
 import io.airbyte.workers.input.getJobId
-import io.airbyte.workers.pod.FileConstants
 import io.airbyte.workers.pod.Metadata.AWS_ASSUME_ROLE_EXTERNAL_ID
 import io.airbyte.workload.launcher.constants.EnvVarConstants
 import io.airbyte.workload.launcher.helper.ConnectorApmSupportHelper
@@ -132,17 +129,6 @@ class RuntimeEnvVarFactory(
       customCodeEnvVars +
       logLevelEnvVars
   }
-
-  /** Tells a source that uses a connected account where to find the file that lets it renew tokens. */
-  fun managedCredentialEnvVars(
-    sourceConfiguration: JsonNode?,
-    directory: String,
-  ): List<EnvVar> =
-    if (AccountCredentialReferences.find(sourceConfiguration).isEmpty()) {
-      emptyList()
-    } else {
-      listOf(EnvVar(EnvVarConstants.AIRBYTE_MANAGED_CREDENTIALS_FILE, "$directory/${FileConstants.MANAGED_CREDENTIALS_FILE}", null))
-    }
 
   fun fusionDestinationEnvVars(environment: Map<String, String>): List<EnvVar> {
     if (environment.isEmpty()) return emptyList()

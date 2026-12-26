@@ -10,7 +10,7 @@ import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.ContainerOrchestratorDevImage
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.micronaut.runtime.AirbyteWorkerConfig
-import io.airbyte.micronaut.runtime.DEFAULT_CONNECTOR_CONFIG_DIR
+import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.workers.input.getAttemptId
 import io.airbyte.workers.input.getJobId
 import io.airbyte.workers.input.getOrganizationId
@@ -18,8 +18,8 @@ import io.airbyte.workers.input.usesCustomConnector
 import io.airbyte.workers.models.CheckConnectionInput
 import io.airbyte.workers.models.DiscoverCatalogInput
 import io.airbyte.workers.models.SpecInput
-import io.airbyte.workers.pod.FileConstants
 import io.airbyte.workload.launcher.pipeline.stages.model.SyncPayload
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.airbyte.workload.launcher.pods.factories.ResourceRequirementsFactory
 import io.airbyte.workload.launcher.pods.factories.RuntimeEnvVarFactory
 import io.fabric8.kubernetes.api.model.EnvVar
@@ -89,7 +89,7 @@ class PayloadKubeInputMapper(
     val sourceReqs = resourceRequirementsFactory.replSource(input)
     val sourceRuntimeEnvVars =
       runTimeEnvVarFactory.replicationConnectorEnvVars(input.sourceLauncherConfig, sourceReqs, input.useFileTransfer) +
-        runTimeEnvVarFactory.managedCredentialEnvVars(input.sourceConfiguration, FileConstants.SOURCE_DIR)
+        credentialEnvVars(input.sourceLauncherConfig)
 
     val destinationImage = input.destinationLauncherConfig.dockerImage.withImageRegistry()
     val destinationReqs = resourceRequirementsFactory.replDestination(input)
@@ -128,6 +128,7 @@ class PayloadKubeInputMapper(
       orchestratorRuntimeEnvVars = orchRuntimeEnvVars,
       sourceRuntimeEnvVars = sourceRuntimeEnvVars,
       destinationRuntimeEnvVars = destinationRuntimeEnvVars,
+      sourceCredentialRuntimeImage = input.sourceLauncherConfig.credentialRuntimeImage?.withImageRegistry(),
     )
   }
 
@@ -176,7 +177,7 @@ class PayloadKubeInputMapper(
 
     val runtimeEnvVars =
       runTimeEnvVarFactory.checkConnectorEnvVars(input.launcherConfig, input.getOrganizationId(), workloadId) +
-        runTimeEnvVarFactory.managedCredentialEnvVars(input.checkConnectionInput.connectionConfiguration, DEFAULT_CONNECTOR_CONFIG_DIR)
+        credentialEnvVars(input.launcherConfig)
     val connectorReqs = resourceRequirementsFactory.checkConnector(input)
     val initReqs = resourceRequirementsFactory.checkInit(input)
 
@@ -189,6 +190,7 @@ class PayloadKubeInputMapper(
       ResourceConversionUtils.domainToApi(initReqs),
       runtimeEnvVars,
       input.launcherConfig.workspaceId,
+      input.launcherConfig.credentialRuntimeImage?.withImageRegistry(),
     )
   }
 
@@ -225,7 +227,7 @@ class PayloadKubeInputMapper(
       )
     val runtimeEnvVars =
       runTimeEnvVarFactory.discoverConnectorEnvVars(input.launcherConfig, input.discoverCatalogInput, workloadId) +
-        runTimeEnvVarFactory.managedCredentialEnvVars(input.discoverCatalogInput.connectionConfiguration, DEFAULT_CONNECTOR_CONFIG_DIR)
+        credentialEnvVars(input.launcherConfig)
     val connectorReqs = resourceRequirementsFactory.discoverConnector(input)
     val initReqs = resourceRequirementsFactory.discoverInit(input)
 
@@ -238,6 +240,7 @@ class PayloadKubeInputMapper(
       ResourceConversionUtils.domainToApi(initReqs),
       runtimeEnvVars,
       input.launcherConfig.workspaceId,
+      input.launcherConfig.credentialRuntimeImage?.withImageRegistry(),
     )
   }
 
@@ -277,6 +280,9 @@ class PayloadKubeInputMapper(
       input.launcherConfig.workspaceId,
     )
   }
+
+  private fun credentialEnvVars(launcherConfig: IntegrationLauncherConfig): List<EnvVar> =
+    if (launcherConfig.credentialRuntimeImage == null) emptyList() else CredentialRuntime.envVars
 
   // Return an image ref with the image registry prefix, if the image registry is configured.
   private fun String.withImageRegistry(): String {
@@ -320,6 +326,8 @@ data class ReplicationKubeInput(
   val orchestratorRuntimeEnvVars: List<EnvVar>,
   val sourceRuntimeEnvVars: List<EnvVar>,
   val destinationRuntimeEnvVars: List<EnvVar>,
+  /** See [CredentialRuntime]. */
+  val sourceCredentialRuntimeImage: String? = null,
 )
 
 data class ConnectorKubeInput(
@@ -331,4 +339,6 @@ data class ConnectorKubeInput(
   val initReqs: ResourceRequirements,
   val runtimeEnvVars: List<EnvVar>,
   val workspaceId: UUID,
+  /** See [CredentialRuntime]. */
+  val credentialRuntimeImage: String? = null,
 )

@@ -5,6 +5,8 @@
 package io.airbyte.commons.server.handlers
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorCatalogWithUpdatedAt
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorStatus
@@ -339,12 +341,12 @@ class SourceHandler
       preserveExisting: Boolean = false,
     ) {
       val persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration
-      val incoming =
-        if (preserveExisting) {
-          AccountCredentialReferences.restoreAll(persisted, updatedSource.configuration)
-        } else {
-          updatedSource.configuration
-        }
+      val incoming = updatedSource.configuration
+      // A job sends its config back with the references it ran with. If the source uses another login by
+      // now, the config may hold values of the old one, and those must not be saved.
+      if (preserveExisting && AccountCredentialReferences.find(persisted) != AccountCredentialReferences.find(incoming)) {
+        throw StateConflictProblem(ProblemMessageData().message("The source's connected account has changed since this job started."))
+      }
       updatedSource.configuration =
         sourceCredentialBindings.apply(
           workspaceId = updatedSource.workspaceId,

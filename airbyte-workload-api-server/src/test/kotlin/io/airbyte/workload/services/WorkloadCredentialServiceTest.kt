@@ -57,6 +57,15 @@ class WorkloadCredentialServiceTest {
   }
 
   @Test
+  fun `a workload canceled while its access was opening does not keep it`() {
+    every { handler.getWorkload("id") } returnsMany listOf(workload(WorkloadStatus.LAUNCHED), workload(WorkloadStatus.CANCELLED))
+
+    assertThrows<StateConflictProblem> { service.open(request) }
+
+    verify { attempts.endForWorkload("id", canceled = true) }
+  }
+
+  @Test
   fun `a refusal and an outage are different API errors`() {
     every { handler.getWorkload("id") } returns workload(WorkloadStatus.RUNNING)
 

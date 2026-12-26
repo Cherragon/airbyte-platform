@@ -7,11 +7,11 @@ package io.airbyte.initContainer.hydration
 import com.fasterxml.jackson.core.JsonPointer
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.TextNode
+import io.airbyte.api.client.ApiException
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.initContainer.system.FileClient
 import io.airbyte.micronaut.runtime.AirbyteContextConfig
-import io.airbyte.micronaut.runtime.DEFAULT_CONNECTOR_CONFIG_DIR
 import io.airbyte.workers.hydration.AccountCredentialHydrator
 import io.airbyte.workers.pod.FileConstants
 import io.airbyte.workload.api.client.WorkloadApiClient
@@ -21,7 +21,6 @@ import io.airbyte.workload.api.domain.WorkloadCredentialRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.micronaut.context.annotation.Property
 import jakarta.inject.Singleton
 import java.security.MessageDigest
 import java.security.SecureRandom
@@ -37,6 +36,7 @@ private val logger = KotlinLogging.logger {}
 const val MANAGED_CREDENTIAL_PLACEHOLDER = "cherragon-managed-credential"
 
 private const val SECRET_BYTES = 32
+private const val UNPROCESSABLE = 422
 
 /**
  * Collects the connected accounts this workload's source uses.
@@ -50,7 +50,6 @@ class WorkloadCredentialHydrator(
   private val authorityClient: CredentialAuthorityDataClient,
   private val fileClient: FileClient,
   private val contextConfig: AirbyteContextConfig,
-  @param:Property(name = "airbyte.init.operation") private val operation: String,
 ) : AccountCredentialHydrator {
   private data class Credential(
     val bindingId: UUID,
@@ -65,12 +64,7 @@ class WorkloadCredentialHydrator(
         .distinct()
         .associateWith { newSecret() }
     val opened =
-      workloadApiClient.workloadCredentialsOpen(
-        WorkloadCredentialsOpenRequest(
-          workloadId = contextConfig.workloadId,
-          credentials = secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, digest(secret)) },
-        ),
-      )
+      open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, digest(secret)) })
     logger.info { "Opened access to ${opened.attempts.size} connected account(s)." }
 
     val renewable = opened.attempts.filter { it.mode == WorkloadCredentialMode.RENEWABLE_TOKEN }
@@ -94,6 +88,14 @@ class WorkloadCredentialHydrator(
       )
     }
   }
+
+  private fun open(credentials: List<WorkloadCredentialRequest>): WorkloadCredentialsOpenResponse =
+    try {
+      workloadApiClient.workloadCredentialsOpen(WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials))
+    } catch (e: ApiException) {
+      if (e.statusCode == UNPROCESSABLE) throw AccountRefusedException(e.message, e)
+      throw e
+    }
 
   private fun partsOf(
     opened: WorkloadCredentialsOpenResponse,
@@ -123,7 +125,7 @@ class WorkloadCredentialHydrator(
     attempt: WorkloadCredentialAttempt,
     secret: String,
   ) {
-    val directory = if (operation == "sync") FileConstants.SOURCE_DIR else DEFAULT_CONNECTOR_CONFIG_DIR
+    val directory = FileConstants.MANAGED_CREDENTIALS_DIR
     val caFile =
       opened.caCertificate?.let {
         fileClient.writeInputFile(FileConstants.MANAGED_CREDENTIALS_CA_FILE, it, directory)

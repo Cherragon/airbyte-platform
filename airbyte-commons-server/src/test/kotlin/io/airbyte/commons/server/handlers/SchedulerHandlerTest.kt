@@ -4,10 +4,12 @@
 
 package io.airbyte.commons.server.handlers
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.api.problems.model.generated.ProblemManualSyncTooFrequentData
 import io.airbyte.api.problems.throwable.generated.ActorNotReadyProblem
 import io.airbyte.api.problems.throwable.generated.BadRequestProblem
 import io.airbyte.api.problems.throwable.generated.ManualSyncTooFrequentProblem
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.api.server.generated.models.AirbyteStream
 import io.airbyte.api.server.generated.models.AirbyteStreamAndConfiguration
 import io.airbyte.api.server.generated.models.AirbyteStreamConfiguration
@@ -37,6 +39,7 @@ import io.airbyte.api.server.generated.models.LogFormatType
 import io.airbyte.api.server.generated.models.NonBreakingChangesPreference
 import io.airbyte.api.server.generated.models.SourceAutoPropagateChange
 import io.airbyte.api.server.generated.models.SourceCoreConfig
+import io.airbyte.api.server.generated.models.SourceCredentialBinding
 import io.airbyte.api.server.generated.models.SourceDiscoverSchemaRequestBody
 import io.airbyte.api.server.generated.models.SourceIdRequestBody
 import io.airbyte.api.server.generated.models.SourceUpdate
@@ -60,6 +63,7 @@ import io.airbyte.commons.server.errors.ValueConflictKnownException
 import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionScheduleHelper
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.helpers.DestinationHelpers
 import io.airbyte.commons.server.helpers.SecretSanitizer
@@ -104,6 +108,8 @@ import io.airbyte.config.helpers.FieldGenerator
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.StreamResetPersistence
 import io.airbyte.config.persistence.domain.StreamRefresh
+import io.airbyte.config.secrets.AccountCredentialReference
+import io.airbyte.config.secrets.ConfigWithProcessedSecrets
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.processConfigSecrets
 import io.airbyte.config.secrets.SecretsRepositoryWriter
 import io.airbyte.data.services.ActorDefinitionService
@@ -138,11 +144,13 @@ import io.airbyte.validation.json.JsonSchemaValidator
 import io.mockk.Called
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import org.assertj.core.api.Assertions
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
@@ -309,40 +317,42 @@ internal class SchedulerHandlerTest {
     every { actorDefinitionService.getActorDefinitionVersions(any()) } returns emptyList()
     every { oAuthConfigSupplier.injectDestinationOAuthParameters(any(), any(), any(), any()) } answers { lastArg() }
 
-    schedulerHandler =
-      SchedulerHandler(
-        actorDefinitionService,
-        catalogService,
-        connectionService,
-        synchronousSchedulerClient,
-        configurationUpdate,
-        jsonSchemaValidator,
-        jobPersistence,
-        eventRunner,
-        jobConverter,
-        connectionsHandler,
-        actorDefinitionVersionHelper,
-        featureFlagClient,
-        streamResetPersistence,
-        oAuthConfigSupplier,
-        jobCreator,
-        jobFactory,
-        jobNotifier,
-        jobTracker,
-        workspaceService,
-        streamRefreshesHandler,
-        connectionTimelineEventHelper,
-        sourceService,
-        destinationService,
-        catalogConverter,
-        metricClient,
-        secretSanitizer,
-        dataWorkerUsageService,
-        connectionScheduleHelper,
-        jobService,
-        passThroughCredentialBindings(),
-      )
+    schedulerHandler = handlerWith(passThroughCredentialBindings())
   }
+
+  private fun handlerWith(credentialBindings: SourceCredentialBindings) =
+    SchedulerHandler(
+      actorDefinitionService,
+      catalogService,
+      connectionService,
+      synchronousSchedulerClient,
+      configurationUpdate,
+      jsonSchemaValidator,
+      jobPersistence,
+      eventRunner,
+      jobConverter,
+      connectionsHandler,
+      actorDefinitionVersionHelper,
+      featureFlagClient,
+      streamResetPersistence,
+      oAuthConfigSupplier,
+      jobCreator,
+      jobFactory,
+      jobNotifier,
+      jobTracker,
+      workspaceService,
+      streamRefreshesHandler,
+      connectionTimelineEventHelper,
+      sourceService,
+      destinationService,
+      catalogConverter,
+      metricClient,
+      secretSanitizer,
+      dataWorkerUsageService,
+      connectionScheduleHelper,
+      jobService,
+      credentialBindings,
+    )
 
   @ParameterizedTest
   @ValueSource(booleans = [true, false])
@@ -846,6 +856,72 @@ internal class SchedulerHandlerTest {
     verify { jsonSchemaValidator.ensure(CONNECTOR_SPECIFICATION.getConnectionSpecification(), source.getConfiguration()) }
     verify { synchronousSchedulerClient.createSourceCheckConnectionJob(submittedSource, sourceVersion, false, null) }
     verify(exactly = 2) { actorDefinitionVersionHelper.getSourceVersion(sourceDefinition, source.workspaceId, source.sourceId) }
+  }
+
+  @Test
+  fun `testing an edit can switch a source to another connected account`() {
+    val before =
+      jsonNode(
+        mapOf(
+          "host" to "db",
+          "username" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode(),
+        ),
+      )
+    val newAccount = UUID.randomUUID()
+    val after = jsonNode(mapOf("host" to "db", "username" to AccountCredentialReference(newAccount, "postgres.login", "username").toConfigNode()))
+    val source = SourceHelpers.generateSource(UUID.randomUUID()).withConfiguration(before)
+    val edited = jsonNode(mapOf("host" to "db", "username" to "**********"))
+    val binding = SourceCredentialBinding(newAccount, "postgres.login")
+    val sourceVersion = ActorDefinitionVersion().withSpec(CONNECTOR_SPECIFICATION)
+    every { sourceService.getStandardSourceDefinition(source.sourceDefinitionId) } returns
+      StandardSourceDefinition().withSourceDefinitionId(source.sourceDefinitionId)
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns sourceVersion
+    every { sourceService.getSourceConnection(source.sourceId) } returns source
+    every { sourceService.getSourceConnectionIfExists(source.sourceId) } returns Optional.of(source)
+    every { configurationUpdate.source(source.sourceId, source.name, edited) } returns clone<SourceConnection>(source)
+    every { secretsRepositoryWriter.createEphemeralFromConfig(any(), any()) } answers { firstArg<ConfigWithProcessedSecrets>().originalConfig }
+    val tested = slot<SourceConnection>()
+    every { synchronousSchedulerClient.createSourceCheckConnectionJob(capture(tested), any(), any(), any()) } returns
+      jobResponse as SynchronousResponse<StandardCheckConnectionOutput>
+    // Behaves as the real rules do: a reference that is not saved yet is refused.
+    val rules =
+      mockk<SourceCredentialBindings> {
+        every { apply(any(), any(), any(), any(), any()) } answers {
+          if (arg<JsonNode>(3) != before) throw UnprocessableEntityProblem()
+          after
+        }
+      }
+
+    handlerWith(rules).checkSourceConnectionFromSourceIdForUpdate(
+      SourceUpdate(source.sourceId, edited, source.name, credentialBindings = listOf(binding)),
+    )
+
+    assertEquals(after, tested.captured.configuration)
+  }
+
+  @Test
+  fun `a source with a connected account never gets the cached schema`() {
+    val source =
+      SourceHelpers.generateSource(UUID.randomUUID()).withConfiguration(
+        jsonNode(mapOf("username" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode())),
+      )
+    every { workspaceService.getStandardWorkspaceNoSecrets(source.workspaceId, true) } returns
+      StandardWorkspace().withWorkspaceId(source.workspaceId).withTombstone(false)
+    every { sourceService.getSourceConnection(source.sourceId) } returns source
+    every { sourceService.getStandardSourceDefinition(source.sourceDefinitionId) } returns
+      StandardSourceDefinition().withSourceDefinitionId(source.sourceDefinitionId)
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns
+      ActorDefinitionVersion().withDockerImageTag(SOURCE_DOCKER_TAG).withSpec(CONNECTOR_SPECIFICATION)
+    every { catalogService.getActorCatalog(any(), any(), any()) } returns
+      Optional.of(ActorCatalog().withId(UUID.randomUUID()).withCatalog(jsonNode(airbyteCatalog)))
+    every { synchronousSchedulerClient.createDiscoverSchemaJob(any(), any(), any(), any(), any()) } throws IllegalStateException("discovered")
+
+    val error =
+      assertThrows(IllegalStateException::class.java) {
+        schedulerHandler.discoverSchemaForSourceFromSourceId(SourceDiscoverSchemaRequestBody(sourceId = source.sourceId))
+      }
+
+    assertEquals("discovered", error.message)
   }
 
   @Test

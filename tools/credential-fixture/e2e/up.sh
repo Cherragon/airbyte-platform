@@ -17,9 +17,9 @@ part=${2:-all}
 arch=$(docker version --format "{{.Server.Arch}}")
 cluster=cherragon-credentials-e2e
 node_image=kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f
-gmail_image=cherragon/source-gmail:managed-local
 google_names=(gmail.googleapis.com oauth2.googleapis.com accounts.google.com)
-gmail_base=${GMAIL_BASE_IMAGE:-$gmail_image} # built by bin/build_managed_connector.py in the Python CDK
+runtime_base=${RUNTIME_IMAGE:-cherragon/source-declarative-manifest:managed-local-3} # built from the Python CDK
+runtime_file=$work/runtime-image # the pinned name of the runtime inside the cluster
 export KUBECONFIG=$work/kubeconfig
 
 # Certificates for the fixture, and for the names of the Google services it stands in for.
@@ -37,19 +37,26 @@ kind get clusters 2>/dev/null | grep -qx "$cluster" ||
   kind create cluster --name "$cluster" --image "$node_image" --kubeconfig "$KUBECONFIG" --wait 120s
 
 load() {
+  # Each name is an argument of its own, because xargs on macOS limits what it substitutes to 255 characters.
   printf '%s\n' "$@" | xargs -P 3 -I{} sh -c \
-    'docker save "{}" | docker exec -i '"$cluster"'-control-plane ctr --namespace=k8s.io images import --platform linux/'"$arch"' - >/dev/null && echo "loaded {}"'
+    'docker save "$1" | docker exec -i "$2-control-plane" ctr --namespace=k8s.io images import --platform "linux/$3" - >/dev/null && echo "loaded $1"' \
+    load {} "$cluster" "$arch"
 }
 
 fixture() {
-  # The connector under test is unchanged, except that it trusts the fake Gmail's certificate.
-  mkdir -p "$work/gmail"
-  cp "$work/ca.pem" "$work/gmail/ca.pem"
-  printf 'FROM %s\nUSER root\nCOPY ca.pem /tmp/ca.pem\nRUN cat /tmp/ca.pem >> "$(python -m certifi)"\nUSER airbyte\n' "$gmail_base" >"$work/gmail/Dockerfile"
-  docker build -q -t cherragon/source-gmail:e2e-trust "$work/gmail"
-  load python:3.13-slim postgres:13-alpine cherragon/source-gmail:e2e-trust
-  docker exec "$cluster-control-plane" ctr --namespace=k8s.io images tag --force \
-    docker.io/cherragon/source-gmail:e2e-trust "docker.io/$gmail_image" >/dev/null
+  # The runtime under test is unchanged, except that it trusts the fake Gmail's certificate.
+  local node=(docker exec "$cluster-control-plane") local_name=cherragon/source-declarative-manifest:e2e-trust version digest
+  mkdir -p "$work/runtime"
+  cp "$work/ca.pem" "$work/runtime/ca.pem"
+  printf 'FROM %s\nUSER root\nCOPY ca.pem /tmp/ca.pem\nRUN cat /tmp/ca.pem >> "$(python -m certifi)"\nUSER airbyte\n' "$runtime_base" >"$work/runtime/Dockerfile"
+  docker build -q -t "$local_name" "$work/runtime"
+  load python:3.13-slim postgres:13-alpine airbyte/source-gmail:1.0.2 "$local_name"
+  # Airbyte accepts only a pinned runtime, so give the loaded image the name that a registry would.
+  version=$(docker run --rm --network none --entrypoint python "$local_name" -c 'from importlib.metadata import version; print(version("airbyte-cdk").split("+")[0])')
+  digest=$("${node[@]}" ctr --namespace=k8s.io images list "name==docker.io/$local_name" | awk 'NR == 2 { print $3 }')
+  echo "cherragon/source-declarative-manifest:$version-e2e@$digest" >"$runtime_file"
+  # Kubernetes looks up a name with a digest without its tag.
+  "${node[@]}" ctr --namespace=k8s.io images tag --force "docker.io/$local_name" "docker.io/cherragon/source-declarative-manifest@$digest" >/dev/null
 
   for namespace in fixture airbyte; do
     kubectl create namespace "$namespace" --dry-run=client -o yaml | kubectl apply -f -
@@ -59,6 +66,7 @@ fixture() {
   kubectl -n fixture create secret tls credential-fixture-tls --cert="$work/tls.crt" --key="$work/tls.key" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n airbyte create configmap credential-authority-ca --from-file=ca.pem="$work/ca.pem" --dry-run=client -o yaml | kubectl apply -f -
   kubectl apply -f "$here/fixture.yaml"
+  kubectl -n fixture rollout restart deployment credential-fixture # it reads its settings when it starts
 
   # Inside this cluster only, Google's names lead to the fixture.
   kubectl -n kube-system get configmap coredns -o yaml |
@@ -79,10 +87,13 @@ images() {
 }
 
 install_airbyte() {
+  local runtime
+  runtime=$(cat "$runtime_file") # its own line, so that a missing file stops the install
   kind get kubeconfig --name "$cluster" --internal >"$work/kubeconfig-internal"
   docker run --rm --network kind -v "$repo/charts/v2/airbyte:/chart:ro" -v "$here/values.yaml:/values.yaml:ro" \
     -v "$work/kubeconfig-internal:/kubeconfig:ro" -e KUBECONFIG=/kubeconfig alpine/helm:3.19.0 \
-    upgrade --install airbyte /chart --namespace airbyte --values /values.yaml --timeout 15m --wait
+    upgrade --install airbyte /chart --namespace airbyte --values /values.yaml --timeout 15m --wait \
+    --set-string "global.env_vars.CREDENTIAL_AUTHORITY_RUNTIME_IMAGE=$runtime"
   kubectl -n airbyte get pods
 }
 

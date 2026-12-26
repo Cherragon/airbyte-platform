@@ -28,11 +28,14 @@ data class CredentialProfile(
   val constantFields: Map<String, Any> = emptyMap(),
   /** Fields that receive the credential, mapped to the part each one takes. */
   val secretFields: Map<String, String>,
-  /** Fields filled from the account's non-secret details, mapped to the name of the detail. */
+  /**
+   * Fields filled from the account's non-secret details, mapped to the name of the detail. They stay
+   * as the account has them for as long as the source uses it.
+   */
   val detailFields: Map<String, String> = emptyMap(),
   /**
-   * The Cherragon-built image that can renew tokens. Required for [CredentialDeliveryMode.RENEWABLE_TOKEN],
-   * and used only for sources that use this profile. Every other source keeps its own image.
+   * The only values some other fields may have. For fields that could send the secret somewhere the
+   * account does not name, such as a tunnel.
    */
-  val image: String? = null,
+  val allowedValues: Map<String, Set<String>> = emptyMap(),
 )

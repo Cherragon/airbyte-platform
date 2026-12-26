@@ -7,6 +7,7 @@ package io.airbyte.commons.server.handlers
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.api.problems.throwable.generated.LicenseEntitlementProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorListFilters
 import io.airbyte.api.server.generated.models.ActorStatus
@@ -1018,6 +1019,26 @@ internal class SourceHandlerTest {
         sourceDefinitionSpecificationRead.connectionSpecification!!,
       )
     }
+  }
+
+  @Test
+  fun `a config sent back by a job is refused when the source has changed accounts since`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username")
+    val fromJob = Jsons.jsonNode(mapOf("host" to "db", "username" to reference.toConfigNode()))
+    sourceConnection.configuration = Jsons.jsonNode(mapOf("host" to "db", "username" to "typed"))
+    every { sourceService.getSourceConnection(sourceConnection.sourceId) } returns sourceConnection
+    every { sourceService.getStandardSourceDefinition(any()) } returns standardSourceDefinition
+    every { sourceService.getSourceDefinitionFromSource(sourceConnection.sourceId) } returns standardSourceDefinition
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), any(), any()) } returns sourceDefinitionVersion
+    every { configurationUpdate.source(any(), any(), any()) } returns Jsons.clone(sourceConnection).withConfiguration(fromJob)
+
+    Assertions.assertThrows(StateConflictProblem::class.java) {
+      sourceHandler.updateSource(
+        SourceUpdate(sourceConnection.sourceId, fromJob, sourceConnection.name, preserveCredentialBindings = true),
+      )
+    }
+
+    verify(exactly = 0) { sourceService.writeSourceConnectionNoSecrets(any()) }
   }
 
   @Test

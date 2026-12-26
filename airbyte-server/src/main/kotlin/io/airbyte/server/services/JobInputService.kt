@@ -316,10 +316,7 @@ class JobInputService(
       actorId = actorInfo.actorId,
       workspaceId = actorInfo.workspaceId,
       configuration = configWithOAuth,
-      dockerImage =
-        ActorDefinitionVersionHelper.getDockerImageName(definitionVersion).let {
-          if (actorInfo.actorType == ActorType.source) credentialProfiles.imageFor(effectiveConfiguration, it) else it
-        },
+      dockerImage = ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
       protocolVersion = Version(definitionVersion.protocolVersion),
       isCustomConnector =
         when (actorInfo.actorType) {
@@ -369,8 +366,8 @@ class JobInputService(
       getIntegrationLauncherConfig(
         jobId = currentJob.id.toString(),
         workspaceId = source.workspaceId,
-        dockerImage =
-          credentialProfiles.imageFor(source.configuration, ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)),
+        dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion),
+        credentialRuntimeImage = credentialProfiles.runtimeImageFor(source.configuration),
         protocolVersion = Version(sourceDefinitionVersion.protocolVersion),
         isCustomConnector = sourceDefinition.custom,
         attemptId = attemptNumber,
@@ -699,6 +696,7 @@ class JobInputService(
           allowedHosts = allowedHosts,
           connectionId = null,
           connectorDefinitionName = null,
+          credentialRuntimeImage = credentialProfiles.runtimeImageFor(configuration),
         ),
       checkConnectionInput =
         StandardCheckConnectionInput()
@@ -721,11 +719,13 @@ class JobInputService(
     allowedHosts: AllowedHosts?,
     connectionId: UUID?,
     connectorDefinitionName: String?,
+    credentialRuntimeImage: String? = null,
   ): IntegrationLauncherConfig =
     IntegrationLauncherConfig()
       .withJobId(jobId)
       .withWorkspaceId(workspaceId)
       .withDockerImage(dockerImage)
+      .withCredentialRuntimeImage(credentialRuntimeImage)
       .withProtocolVersion(protocolVersion)
       .withIsCustomConnector(isCustomConnector)
       .withAttemptId(attemptId)
@@ -777,6 +777,7 @@ class JobInputService(
           .withJobId(jobId)
           .withWorkspaceId(workspaceId)
           .withDockerImage(dockerImage)
+          .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(configuration))
           .withProtocolVersion(protocolVersion)
           .withIsCustomConnector(isCustomConnector)
           .withAttemptId(attemptId)
@@ -802,8 +803,7 @@ class JobInputService(
   ): DiscoverCommandInput.DiscoverCatalogInput {
     val (source, sourceDefinition, sourceDefinitionVersion, resourceRequirements) = getSourceInformation(sourceId)
 
-    val dockerImage =
-      credentialProfiles.imageFor(source.configuration, ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion))
+    val dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)
     val configWithOauthParams: JsonNode =
       oAuthConfigSupplier.injectSourceOAuthParameters(
         sourceDefinition.sourceDefinitionId,

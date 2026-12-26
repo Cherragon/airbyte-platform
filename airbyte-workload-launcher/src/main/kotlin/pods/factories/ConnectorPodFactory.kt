@@ -52,8 +52,10 @@ data class ConnectorPodFactory(
     initContainerReqs: ResourceRequirements,
     runtimeEnvVars: List<EnvVar>,
     workspaceId: UUID,
+    credentialRuntimeImage: String? = null,
   ): Pod {
-    val volumeMountPairs = volumeFactory.connector()
+    val volumeMountPairs = volumeFactory.connector().let { if (credentialRuntimeImage == null) it else it.withCredentialRuntime() }
+    val connector = kubePodInfo.mainContainerInfo!!
 
     val init: Container =
       initContainerFactory.create(
@@ -66,10 +68,21 @@ data class ConnectorPodFactory(
       buildMainContainer(
         resourceReqs = connectorContainerReqs,
         volumeMounts = volumeMountPairs.mainMounts,
-        containerInfo = kubePodInfo.mainContainerInfo!!,
+        containerInfo = if (credentialRuntimeImage == null) connector else connector.copy(image = credentialRuntimeImage),
         runtimeEnvVars = runtimeEnvVars,
       )
     val sidecar: Container = buildSidecarContainer(volumeMounts = volumeMountPairs.sidecarMounts, runtimeEnvVars = runtimeEnvVars)
+
+    val copyCode =
+      credentialRuntimeImage?.let {
+        CredentialRuntime.copyContainer(
+          connectorImage = connector.image,
+          runtimeImage = it,
+          pullPolicy = connector.pullPolicy,
+          resourceReqs = initContainerReqs,
+          securityContext = workloadSecurityContextProvider.rootlessContainerSecurityContext(),
+        )
+      }
 
     // TODO: We should inject the scheduler from the ENV and use this just for overrides
     val schedulerName = featureFlagClient.stringVariation(UseCustomK8sScheduler, Connection(ANONYMOUS))
@@ -89,7 +102,7 @@ data class ConnectorPodFactory(
       .withAutomountServiceAccountToken(false)
       .withRestartPolicy("Never")
       .withContainers(sidecar, main)
-      .withInitContainers(init)
+      .withInitContainers(listOfNotNull(copyCode, init))
       .withVolumes(volumeMountPairs.volumes)
       .withNodeSelector<String, String>(nodeSelection.nodeSelectors)
       .withTolerations(nodeSelection.tolerations)

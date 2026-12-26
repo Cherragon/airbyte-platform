@@ -8,10 +8,12 @@ import io.airbyte.api.problems.throwable.generated.ActorNotReadyProblem
 import io.airbyte.api.problems.throwable.generated.BadRequestProblem
 import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.problems.throwable.generated.TryAgainLaterConflictProblem
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.commons.DEFAULT_ORGANIZATION_ID
 import io.airbyte.commons.logging.LogClientManager
 import io.airbyte.commons.logging.LogEvents
 import io.airbyte.commons.net.BlockedAddressMatcher
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.temporal.scheduling.DiscoverCommandInput
 import io.airbyte.config.ActorCatalog
 import io.airbyte.config.ActorDefinitionVersion
@@ -116,6 +118,7 @@ class CommandServiceTest {
   private lateinit var scopedConfigurationService: ScopedConfigurationService
   private lateinit var connectRateLimiter: ConnectRateLimiter
   private lateinit var dataplaneGroupService: DataplaneGroupService
+  private val sourceCredentialBindings: SourceCredentialBindings = mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
   private lateinit var service: CommandService
 
   @BeforeEach
@@ -160,6 +163,7 @@ class CommandServiceTest {
       workspaceService = workspaceService,
       secretSanitizer = mockk(relaxed = true),
       configurationUpdate = mockk(relaxed = true),
+      sourceCredentialBindings = sourceCredentialBindings,
       sourceService = sourceService,
       destinationService = destinationService,
       actorDefinitionVersionHelper = actorDefinitionVersionHelper,
@@ -194,6 +198,19 @@ class CommandServiceTest {
     every { workloadService.cancelWorkload(WORKLOAD_ID, any(), any()) } throws InvalidStatusTransitionException("I am done")
     service.cancel(COMMAND_ID)
     verify(exactly = 1) { workloadService.cancelWorkload(WORKLOAD_ID, any(), any()) }
+  }
+
+  @Test
+  fun `checking an edited source goes through the rules for connected accounts`() {
+    val saved = Jsons.jsonNode(mapOf("host" to "db"))
+    val actorId = UUID.randomUUID()
+    every { actorRepository.findByActorId(actorId) } returns mockk(relaxed = true) { every { actorType } returns JooqActorType.source }
+    every { sourceService.getSourceConnection(actorId).configuration } returns saved
+    every { sourceCredentialBindings.apply(any(), any(), saved, any(), null) } throws UnprocessableEntityProblem()
+
+    assertThrows<UnprocessableEntityProblem> {
+      service.processCheckConfig(actorId, UUID.randomUUID(), UUID.randomUUID(), Jsons.jsonNode(mapOf("host" to "elsewhere")))
+    }
   }
 
   @Test
@@ -718,6 +735,27 @@ class CommandServiceTest {
     assertEquals(StandardCheckConnectionOutput.Status.FAILED, output?.status)
     verify(exactly = 0) { destinationService.promoteDestinationFromDraft(any()) }
     verify(exactly = 0) { sourceService.promoteSourceFromDraft(any()) }
+  }
+
+  @ParameterizedTest
+  @CsvSource("The connected account could not be used. Reconnect it.,CONFIG_ERROR", "The account service is down.,SYSTEM_ERROR")
+  fun `only a refused account is reported as something the user can fix`(
+    reason: String,
+    expected: FailureReason.FailureType,
+  ) {
+    every { workloadOutputReader.readSyncOutput(WORKLOAD_ID) } returns null
+    every { workloadService.getWorkload(WORKLOAD_ID) } returns
+      mockk {
+        every { status } returns WorkloadStatus.FAILURE
+        every { terminationSource } returns "source"
+        every { terminationReason } returns reason
+      }
+
+    val failure = service.getReplicationOutput(COMMAND_ID)?.failures?.singleOrNull()
+
+    assertEquals(expected, failure?.failureType)
+    assertEquals(FailureReason.FailureOrigin.SOURCE, failure?.failureOrigin)
+    assertEquals(reason, failure?.externalMessage)
   }
 
   @ParameterizedTest

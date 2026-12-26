@@ -5,6 +5,7 @@
 package io.airbyte.workload.api.client
 
 import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import dev.failsafe.RetryPolicy
 import dev.failsafe.RetryPolicyBuilder
 import dev.failsafe.retrofit.FailsafeCall
@@ -57,6 +58,15 @@ class WorkloadApiClient internal constructor(
   private val logUploadAuthorizationRetryPolicy by lazy { logUploadAuthorizationRetryPolicy(LOG_UPLOAD_AUTHORIZATION_ROUTE) }
   private val dataplaneLogUploadAuthorizationRetryPolicy by lazy { logUploadAuthorizationRetryPolicy(DATAPLANE_LOG_UPLOAD_AUTHORIZATION_ROUTE) }
 
+  private val problemReader = ObjectMapper()
+  private val credentialsOpenRetryPolicy: RetryPolicy<Response<WorkloadCredentialsOpenResponse>> by lazy {
+    createRetryPolicy(
+      exceptions = listOf(IOException::class.java),
+      abortExceptions = listOf(JsonProcessingException::class.java),
+      retryableResult = { response -> response.code() in 500..599 },
+    )
+  }
+
   private fun logUploadAuthorizationRetryPolicy(route: String): RetryPolicy<Response<LogUploadAuthorization>> =
     createRetryPolicy(
       exceptions = listOf(IOException::class.java),
@@ -93,8 +103,21 @@ class WorkloadApiClient internal constructor(
       .dataplaneLogUploadAuthorization(DataplaneLogUploadAuthorizationRequest(dataplaneId))
       .bodyOrNull(dataplaneLogUploadAuthorizationRetryPolicy, nullableSuccessCode = 204)
 
-  fun workloadCredentialsOpen(workloadCredentialsOpenRequest: WorkloadCredentialsOpenRequest): WorkloadCredentialsOpenResponse =
-    api.workloadCredentialsOpen(workloadCredentialsOpenRequest).body()
+  /** Safe to retry, because asking again with the same digests returns the same access. */
+  fun workloadCredentialsOpen(workloadCredentialsOpenRequest: WorkloadCredentialsOpenRequest): WorkloadCredentialsOpenResponse {
+    val call = api.workloadCredentialsOpen(workloadCredentialsOpenRequest)
+    val response = FailsafeCall.with(credentialsOpenRetryPolicy).compose(call).execute()
+    return response.body()
+      ?: throw ApiException(
+        statusCode = response.code(),
+        url = call.request().url.toString(),
+        message = response.problemMessage() ?: response.message(),
+      )
+  }
+
+  /** The message that a problem response (RFC 9457) carries for the user. */
+  private fun Response<*>.problemMessage(): String? =
+    runCatching { problemReader.readTree(errorBody()?.string()).at("/data/message").textValue() }.getOrNull()
 
   fun workloadHeartbeat(workloadHeartbeatRequest: WorkloadHeartbeatRequest) = api.workloadHeartbeat(workloadHeartbeatRequest).unit()
 

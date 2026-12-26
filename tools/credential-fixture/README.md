@@ -15,7 +15,9 @@ python3 tools/credential-fixture/test_fixture.py
 1. Build the service images and tag each one `airbyte/<service>:credentials-e2e`
    (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
    `docker build -f airbyte-<service>/Dockerfile airbyte-<service>/build/airbyte/docker`).
-2. Build `cherragon/source-gmail:managed-local` with `bin/build_managed_connector.py` from the Python CDK.
+2. Build the shared runtime from the Python CDK's `Dockerfile` and tag it
+   `cherragon/source-declarative-manifest:managed-local-3`, or name another tag in `RUNTIME_IMAGE`.
+   Connectors keep their published images. A source that renews tokens runs its own manifest on this one.
 3. Start it, then run the scenarios:
 
 ```bash

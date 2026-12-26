@@ -155,7 +155,7 @@ A profile describes how one connector consumes one kind of credential. Profiles 
 | Secret fields | `credentials.client_id`, `client_secret`, `client_refresh_token` |
 | Placeholder fields | any required non-secret field, with a schema-valid value |
 | Account details | extra values such as an instance URL |
-| Image | the Cherragon-built image, for renewable mode only |
+| Allowed values | the only values that settings may have which decide where a secret is sent |
 
 - Generate a first draft from each connector's `advanced_auth` block where one exists. This covers 33 of the 63 renewable connectors. Write the other 30 by hand from their manifests.
 - Declared scopes are a starting point, not the answer. Gmail's spec declares `gmail.modify`, which is wider than reading needs.
@@ -183,7 +183,7 @@ The Workload API:
 
 1. Confirms the calling data plane owns the workload, using the existing `WorkloadIdRule`, and that the workload is not finished.
 2. Confirms the **stored workload input** contains each requested binding. This also covers a check on a source that has not been saved yet.
-3. Confirms the connector is not custom, matches the profile and, for renewable mode, runs on the profile's image.
+3. Confirms the connector is not custom, matches the profile and, for renewable mode, runs on the shared runtime.
 4. Opens one attempt per binding with the authority. The operation is check, discover or read.
 5. Records the attempt in a new `credential_attempt` table: attempt ID, workload ID, binding ID, status and expiry. No secret or digest is stored.
 
@@ -282,15 +282,19 @@ The attempt secret and every token are added to the CDK's log filter before firs
 
 If a config contains the placeholder but the attempt file is missing, the authenticator fails with a clear message and does not contact the provider.
 
-### 6.3 Images
+### 6.3 Shared runtime
 
-A low-code connector image is the `source-declarative-manifest` base image plus its manifest and optional `components.py`. For the 63 connectors:
+A low-code connector image is the `source-declarative-manifest` base image plus its manifest and optional `components.py`. No connector is rebuilt. One image, built from the CDK fork, runs all of them.
 
-1. Build the Cherragon base image from the CDK fork.
-2. Rebuild each connector from that base with its **published manifest and components unchanged**. Record the digest of each input.
-3. Name the rebuilt image in the connector's profile.
+`CREDENTIAL_AUTHORITY_RUNTIME_IMAGE` names that image. It must have a tag that starts with its CDK version and a `sha256` digest, or the server does not start. If it is blank, accounts that renew tokens are refused and other accounts still work.
 
-The platform runs that image only for sources that use the profile. Every other source, including manual ones for the same connector, keeps its upstream image and the connector definition does not change. Rebuilding also moves a connector to the newer CDK, so each one needs the regression check in section 10.
+For a source that renews tokens, the job's pod:
+
+1. Runs a first init container on the **connector's own published image**, which copies its manifest and `components.py` unchanged. It stops the job, and says why, if the image has no manifest, or was built with a CDK older than 7.0.0 or newer than the runtime's.
+2. Runs the source on the shared runtime with those files mounted read-only.
+3. Keeps the file that gives access to the account on a memory volume that only the source and Airbyte's init container mount.
+
+Every other source, including manual ones for the same connector, keeps its upstream image and the connector definition does not change. The runtime can be newer than the CDK a connector was published with, so each one needs the regression check in section 10.
 
 Python connectors are outside this hook. Each needs its own small change, or remains on manual setup.
 
@@ -321,7 +325,7 @@ It is a test module, is not in the Helm chart, and its image is not published.
 ## 8. Safety rules
 
 1. **Known connectors only.** Custom connectors, Connector Builder projects and connectors with a user-supplied manifest cannot use account credentials. Their author could send a token anywhere.
-2. **Image check.** Renewable mode requires a Cherragon-built image listed in the profile. The job is refused before start otherwise.
+2. **Image check.** Renewable mode runs only on the pinned shared runtime (section 6.3). The job is refused before start otherwise.
 3. **Provider match.** A binding can only be used by a profile for the same provider.
 4. **Server address.** Where a user can type the API host, the profile must limit it to the provider's domains. Databases are excluded, because their host belongs with the login.
 5. **No secret in logs, metrics, errors, workload records, database rows or images.**
@@ -373,7 +377,7 @@ End-to-end acceptance:
 2. **Renewable OAuth:** a Gmail connector against the fake API, with tokens that expire at least three times in one sync. No records are lost or duplicated, and the provider token URL is never called.
 3. **Rotating connector:** one of the 26, showing the saved config does not change after a sync.
 4. **Session login:** one session-token connector on its unmodified upstream image.
-5. **Account lost mid-sync:** the job stops without retrying. If the account was disconnected at the authority, the message says to reconnect it. If the provider itself revoked access, the provider refuses the current token first, so its own "Unauthorized" error is shown.
+5. **Account lost mid-sync:** the job stops without retrying. The message says to reconnect the account, both when it was disconnected at the authority and when the provider itself revoked access.
 6. **Authority outage:** a two-minute outage during a sync recovers.
 7. **Secret search:** known fake secrets do not appear in logs, the database, workload records or images.
 8. **Feature off:** existing tests pass and behaviour is unchanged.
@@ -408,8 +412,8 @@ IDs are local to this document and need mapping to the ABF plan. Each task is on
 | ID | Task | Needs | Done when |
 |---|---|---|---|
 | C1 | `ManagedOauth2Authenticator` and factory branch | F1 | CDK tests in section 10 pass |
-| C2 | Cherragon base image and connector rebuild tool | C1 | Gmail rebuilds with its manifest and components unchanged |
-| P8 | Attempt file, launcher variable and image check | P5, P6 | A stock image is refused before start |
+| C2 | Shared runtime image | C1 | Gmail runs on it with its published manifest unchanged |
+| P8 | Attempt file, launcher variable and shared runtime in job pods | P5, P6 | A job without the shared runtime is refused before start |
 | X1 | End-to-end proof | C2, P7, P8 | Acceptance 1 to 8 pass |
 
 ### Phase 4: Account integration
@@ -424,7 +428,7 @@ IDs are local to this document and need mapping to the ABF plan. Each task is on
 
 | ID | Task | Needs | Done when |
 |---|---|---|---|
-| R1 | Profiles, scope documentation and images for the 63 connectors, in batches | X1 | Each has a profile, a rebuilt image and a fixture result |
+| R1 | Profiles and scope documentation for the 63 connectors, in batches | X1 | Each has a profile and a fixture result |
 | R2 | Profiles for the material connectors Cherragon needs first | X1 | Each has a profile and a result |
 | R3 | Assess the 28 individual connectors, starting with **Google Drive and Salesforce** | X1 | Each has a chosen approach and an estimate |
 | R4 | Credential picker in the Airbyte source form, if Cherragon's own product does not provide it | P4 | A user can choose a connected account |

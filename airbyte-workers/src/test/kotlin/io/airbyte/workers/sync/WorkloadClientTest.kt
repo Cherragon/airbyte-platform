@@ -5,6 +5,8 @@
 package io.airbyte.workers.sync
 
 import io.airbyte.commons.temporal.HeartbeatUtils
+import io.airbyte.config.ConnectorJobOutput
+import io.airbyte.config.FailureReason
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.WorkloadType
 import io.airbyte.workers.sync.WorkloadClient.Companion.CANCELLATION_SOURCE_STR
@@ -13,6 +15,7 @@ import io.airbyte.workers.workload.WorkloadOutputWriter
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadStatus
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -20,10 +23,13 @@ import io.mockk.slot
 import io.mockk.spyk
 import io.mockk.verify
 import io.temporal.activity.ActivityExecutionContext
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertDoesNotThrow
 import java.time.Clock
+import java.util.Optional
 import java.util.concurrent.Callable
 import java.util.concurrent.atomic.AtomicReference
 
@@ -47,6 +53,26 @@ class WorkloadClientTest {
     client.cancelWorkloadBestEffort(req)
 
     verify { workloadApiClient.workloadCancel(req) }
+  }
+
+  @Test
+  fun `only a refused account is reported as something the user can fix`() {
+    every { outputWriter.read("workloadId") } returns Optional.empty()
+
+    fun failureFor(reason: String): FailureReason {
+      every { workloadApiClient.workloadGet("workloadId") } returns
+        mockk {
+          every { status } returns WorkloadStatus.FAILURE
+          every { terminationSource } returns "source"
+          every { terminationReason } returns reason
+        }
+      return client.getConnectorJobOutput("workloadId") { ConnectorJobOutput().withFailureReason(it) }.failureReason
+    }
+
+    val refused = "The connected account could not be used. Reconnect it."
+    assertEquals(FailureReason.FailureType.CONFIG_ERROR, failureFor(refused).failureType)
+    assertEquals(refused, failureFor(refused).externalMessage)
+    assertNull(failureFor("The account service is down.").failureType)
   }
 
   @Test

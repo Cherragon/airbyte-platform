@@ -149,6 +149,14 @@ class WorkloadHandlerImpl(
     dataplaneVersion: String?,
   ): Boolean = workloadService.claimWorkload(workloadId, dataplaneId, deadline, dataplaneVersion) != null
 
+  /** Does not hold up the request. If this is lost, the periodic clean-up ends the access. */
+  private fun endCredentialAccess(
+    workloadId: String,
+    canceled: Boolean,
+  ) {
+    Thread.startVirtualThread { credentialAttemptService.endForWorkload(workloadId, canceled) }
+  }
+
   override fun cancelWorkload(
     workloadId: String,
     source: String?,
@@ -157,7 +165,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.cancelWorkload(workloadId, source, reason)
     }
-    credentialAttemptService.endForWorkload(workloadId, canceled = true)
+    endCredentialAccess(workloadId, canceled = true)
   }
 
   override fun failWorkload(
@@ -169,7 +177,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.failWorkload(workloadId, source, reason, dataplaneVersion)
     }
-    credentialAttemptService.endForWorkload(workloadId, canceled = false)
+    endCredentialAccess(workloadId, canceled = false)
   }
 
   override fun succeedWorkload(
@@ -179,7 +187,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.succeedWorkload(workloadId, dataplaneVersion)
     }
-    credentialAttemptService.endForWorkload(workloadId, canceled = false)
+    endCredentialAccess(workloadId, canceled = false)
   }
 
   override fun setWorkloadStatusToRunning(

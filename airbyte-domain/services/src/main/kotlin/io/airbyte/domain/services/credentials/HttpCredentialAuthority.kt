@@ -66,7 +66,7 @@ class HttpCredentialAuthority(
           .path("details")
           .fields()
           .asSequence()
-          .associate { (name, value) -> name to value.asText() },
+          .associate { (name, value) -> name to value },
       parts = body.path("parts").map { it.asText() }.toSet(),
     )
   }
@@ -98,13 +98,14 @@ class HttpCredentialAuthority(
     account: AccountWorkspace,
     attemptId: UUID,
     canceled: Boolean,
-  ) {
+  ): Boolean =
     try {
       post("attempts/settle", identity(account) + mapOf("attempt_id" to attemptId, "status" to if (canceled) "canceled" else "settled"))
+      true
     } catch (e: CredentialAuthorityRefusedException) {
       if (e.status != NOT_FOUND) throw e
+      false
     }
-  }
 
   private fun identity(account: AccountWorkspace): Map<String, Any> = mapOf("tenant_id" to account.tenantId, "workspace_id" to account.workspaceId)
 
@@ -130,6 +131,14 @@ class HttpCredentialAuthority(
       in 200..299 -> Jsons.deserialize(response.body())
       TOO_MANY_REQUESTS, in 500..599 ->
         throw CredentialAuthorityUnavailableException("The credential authority is not ready (HTTP ${response.statusCode()}).")
+      // Says nothing about the account, so whoever runs this Airbyte has to act, not the user.
+      UNAUTHORIZED ->
+        throw CredentialAuthorityUnavailableException("The credential authority does not accept this Airbyte instance's control token.")
+      FORBIDDEN ->
+        throw CredentialAuthorityRefusedException(
+          response.statusCode(),
+          "The account service does not allow this account to be used. Reconnect the account there, then try again.",
+        )
       // The body is left out, because the authority may echo what was sent.
       else ->
         throw CredentialAuthorityRefusedException(
@@ -140,6 +149,8 @@ class HttpCredentialAuthority(
   }
 
   companion object {
+    private const val UNAUTHORIZED = 401
+    private const val FORBIDDEN = 403
     private const val NOT_FOUND = 404
     private const val TOO_MANY_REQUESTS = 429
   }

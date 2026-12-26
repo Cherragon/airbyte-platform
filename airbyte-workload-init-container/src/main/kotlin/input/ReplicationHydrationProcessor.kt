@@ -7,6 +7,7 @@ package io.airbyte.initContainer.input
 import io.airbyte.commons.protocol.ProtocolSerializer
 import io.airbyte.commons.protocol.SerializationTarget
 import io.airbyte.config.JobSyncConfig.NamespaceDefinitionType
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.initContainer.serde.ObjectSerializer
 import io.airbyte.initContainer.system.FileClient
 import io.airbyte.mappers.transformations.DestinationCatalogGenerator
@@ -55,6 +56,9 @@ class ReplicationHydrationProcessor(
     logger.info { "Hydrating replication input..." }
     val hydrated: ReplicationInput = replicationInputHydrator.getHydratedReplicationInput(parsed)
     hydrated.setAdditionalProperty("logDeliveryMode", workload.logDeliveryMode.name)
+    val sourceConfiguration = hydrated.sourceConfiguration
+    // Only the source needs the values of a connected account. The orchestrator gets the references.
+    hydrated.sourceConfiguration = AccountCredentialReferences.restoreAll(parsed.sourceConfiguration, sourceConfiguration)
 
     // orchestrator input
     logger.info { "Writing orchestrator inputs..." }
@@ -73,7 +77,7 @@ class ReplicationHydrationProcessor(
 
     fileClient.writeInputFile(
       FileConstants.CONNECTOR_CONFIG_FILE,
-      serializer.serialize(hydrated.sourceConfiguration),
+      serializer.serialize(sourceConfiguration),
       SOURCE_DIR,
     )
 

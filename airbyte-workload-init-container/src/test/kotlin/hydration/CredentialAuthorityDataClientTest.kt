@@ -55,7 +55,8 @@ class CredentialAuthorityDataClientTest {
     replies += Reply(200, """{"kind": "username_password", "value": {"username": "reader", "password": "p"}}""")
     replies += Reply(200, """{"kind": "api_key", "value": "key"}""")
 
-    assertEquals(mapOf("username" to "reader", "password" to "p"), resolve())
+    val login = resolve()
+    assertEquals(listOf("reader", "p"), listOf(login["username"], login["password"]))
     assertEquals(mapOf("value" to "key"), resolve())
 
     val (path, body) = requests.first()
@@ -101,14 +102,34 @@ class CredentialAuthorityDataClientTest {
 
     assertEquals(1, requests.size)
     assertFalse(error.message!!.contains("leaked"))
+    assertFalse(error is AccountRefusedException)
+
+    replies.clear()
+    replies += Reply(403, "leaked")
+    assertFalse(assertThrows<AccountRefusedException> { resolve() }.message!!.contains("leaked"))
   }
 
   @Test
-  fun `an empty credential and an unencrypted address are refused`() {
-    replies += Reply(200, """{"value": {"password": ""}}""")
-    assertThrows<AccountCredentialException> { resolve() }
+  fun `values that are not text keep their meaning`() {
+    replies += Reply(200, """{"value": {"client_email": "a@b", "port": 5432, "key": null, "note": ""}}""")
+    val parts = resolve()
 
-    requests.clear()
+    assertEquals("5432", parts["port"])
+    assertEquals(setOf("client_email", "port", "value"), parts.keys)
+    // A service account key is one secret: the whole object, as JSON.
+    assertEquals(
+      Jsons.deserialize("""{"client_email": "a@b", "port": 5432, "key": null, "note": ""}"""),
+      Jsons.deserialize(parts.getValue("value")),
+    )
+
+    replies.clear()
+    replies += Reply(200, """{"value": null}""")
+    assertEquals(emptyMap<String, String>(), resolve())
+  }
+
+  @Test
+  fun `an unencrypted address is refused`() {
+    replies += Reply(200, "{}")
     assertThrows<AccountCredentialException> { client.resolve(authority(allowHttp = false), ATTEMPT, "secret") }
     assertEquals(0, requests.size)
   }

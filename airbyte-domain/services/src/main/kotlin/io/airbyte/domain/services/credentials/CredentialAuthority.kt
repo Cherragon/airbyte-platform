@@ -39,10 +39,14 @@ interface CredentialAuthority {
     expiresAt: OffsetDateTime,
   )
 
-  /** Ends an attempt. Ending one that has already ended, or was never opened, succeeds. */
+  /**
+   * Ends an attempt. Ending one that has already ended succeeds.
+   *
+   * @return false if the authority does not know the attempt. A request to open it may still be on its way.
+   */
   fun end(
     account: AccountWorkspace,
     attemptId: UUID,
     canceled: Boolean,
-  )
+  ): Boolean
 }

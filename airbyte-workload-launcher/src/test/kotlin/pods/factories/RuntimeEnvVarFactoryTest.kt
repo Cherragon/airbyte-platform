@@ -4,7 +4,6 @@
 
 package io.airbyte.workload.launcher.pods.factories
 
-import io.airbyte.commons.json.Jsons
 import io.airbyte.config.ActorContext
 import io.airbyte.config.ActorType
 import io.airbyte.config.Configs.AirbyteEdition
@@ -12,7 +11,6 @@ import io.airbyte.config.ConnectionContext
 import io.airbyte.config.StandardDiscoverCatalogInput
 import io.airbyte.config.WorkerEnvConstants
 import io.airbyte.config.WorkloadType
-import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.featureflag.ConcurrentSourceStreamRead
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.ConnectorApmEnabled
@@ -120,18 +118,6 @@ internal class RuntimeEnvVarFactoryTest {
       )
 
     factory = factoryForEdition(airbyteEdition)
-  }
-
-  @Test
-  fun `only a source that uses a connected account is told where to find its credentials`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), "gmail.oauth", "value").toConfigNode()
-
-    assertEquals(
-      listOf(EnvVar("AIRBYTE_MANAGED_CREDENTIALS_FILE", "/source/managedCredentials.json", null)),
-      factory.managedCredentialEnvVars(Jsons.jsonNode(mapOf("credentials" to mapOf("client_id" to reference))), "/source"),
-    )
-    assertEquals(emptyList<EnvVar>(), factory.managedCredentialEnvVars(Jsons.jsonNode(mapOf("client_id" to "typed")), "/source"))
-    assertEquals(emptyList<EnvVar>(), factory.managedCredentialEnvVars(null, "/source"))
   }
 
   @Test

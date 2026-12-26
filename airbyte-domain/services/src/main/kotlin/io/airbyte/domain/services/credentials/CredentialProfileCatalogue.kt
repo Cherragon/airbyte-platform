@@ -41,19 +41,14 @@ class CredentialProfileCatalogue(
 
   fun find(profileId: String): CredentialProfile? = profiles[profileId]
 
-  /**
-   * The image a source must run on. Sources that renew tokens run on the Cherragon build named by
-   * their profile. Every other source keeps [defaultImage].
-   */
-  fun imageFor(
-    configuration: JsonNode?,
-    defaultImage: String,
-  ): String =
-    AccountCredentialReferences
-      .find(configuration)
-      .values
-      .firstNotNullOfOrNull { find(it.profileId)?.image }
-      ?: defaultImage
+  /** The image that runs connectors which renew tokens, or null if this Airbyte has none. */
+  val runtimeImage: String? = config.runtimeImage.ifBlank { null }
+
+  /** The image to run a source's manifest on, or null if the source runs on its own image as usual. */
+  fun runtimeImageFor(configuration: JsonNode?): String? =
+    runtimeImage.takeIf {
+      AccountCredentialReferences.find(configuration).values.any { find(it.profileId)?.mode == CredentialDeliveryMode.RENEWABLE_TOKEN }
+    }
 
   companion object {
     const val BUNDLED_CATALOGUE = "/credential-profiles.yaml"
@@ -74,16 +69,11 @@ class CredentialProfileCatalogue(
         val coordinate = AccountCredentialReference(UUID(0, 0), profile.id, part).coordinate
         requireNotNull(AccountCredentialReference.parse(coordinate)) { "Credential profile ${profile.id} has an invalid ID or part: $part" }
       }
-      (profile.resetFields + profile.constantFields.keys + profile.secretFields.keys + profile.detailFields.keys).forEach {
-        require(it.startsWith("/")) { "Credential profile ${profile.id} has a field that is not a JSON pointer: $it" }
-        JsonPointer.compile(it)
-      }
-      when (profile.mode) {
-        CredentialDeliveryMode.RENEWABLE_TOKEN ->
-          require(!profile.image.isNullOrBlank()) { "Credential profile ${profile.id} renews tokens, so it must name an image" }
-        else ->
-          require(profile.image == null) { "Credential profile ${profile.id} does not renew tokens, so it must not name an image" }
-      }
+      (profile.resetFields + profile.constantFields.keys + profile.secretFields.keys + profile.detailFields.keys + profile.allowedValues.keys)
+        .forEach {
+          require(it.startsWith("/")) { "Credential profile ${profile.id} has a field that is not a JSON pointer: $it" }
+          JsonPointer.compile(it)
+        }
     }
   }
 }

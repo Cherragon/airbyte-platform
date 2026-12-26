@@ -24,10 +24,16 @@ private const val MAX_TRIES = 6
 private const val MAX_WAIT_SECONDS = 30L
 
 /** A connected account could not be used. Messages never contain a secret. */
-class AccountCredentialException(
+open class AccountCredentialException(
   message: String,
   cause: Throwable? = null,
 ) : RuntimeException(message, cause)
+
+/** The account was refused, so its owner has to act. The message is shown to them. */
+class AccountRefusedException(
+  message: String,
+  cause: Throwable? = null,
+) : AccountCredentialException(message, cause)
 
 /** Collects secrets and tokens from the credential authority for a job that has been given access. */
 @Singleton
@@ -38,24 +44,24 @@ open class CredentialAuthorityDataClient {
     val expiresIn: Duration?,
   )
 
-  /** Returns the credential's parts by name. A credential with a single value has the part `value`. */
+  /**
+   * Returns the credential's parts by name. Parts without a value are left out.
+   *
+   * The part `value` is the credential as a whole. Connectors take secrets as text, so anything else,
+   * such as a service account key, is returned as JSON.
+   */
   open fun resolve(
     authority: WorkloadCredentialsOpenResponse,
     attempt: WorkloadCredentialAttempt,
     secret: String,
   ): Map<String, String> {
-    val body = send(authority, "/v1/credentials/resolve", "application/json", Jsons.serialize(identity(attempt, secret)))
-    val value = body.path("value")
-    val parts =
-      if (value.isObject) {
-        value.fields().asSequence().associate { (name, part) -> name to part.asText() }
-      } else {
-        mapOf("value" to value.asText())
-      }
-    if (parts.isEmpty() || parts.values.any { it.isEmpty() }) {
-      throw AccountCredentialException("The credential authority returned an empty credential.")
-    }
+    val value = send(authority, "/v1/credentials/resolve", "application/json", Jsons.serialize(identity(attempt, secret))).path("value")
+    val parts = (if (value.isObject) value.fields().asSequence().associate { it.key to it.value } else emptyMap()).toMutableMap()
+    parts.putIfAbsent("value", value)
     return parts
+      .filterValues { !it.isNull && !it.isMissingNode }
+      .mapValues { (_, part) -> part.textValue() ?: Jsons.serialize(part) }
+      .filterValues { it.isNotBlank() }
   }
 
   open fun token(
@@ -130,11 +136,9 @@ open class CredentialAuthorityDataClient {
                 .orElse(null)
                 ?.toLongOrNull()
           }
-          // The body is left out, because the authority may echo what was sent.
-          else ->
-            throw AccountCredentialException(
-              "The credential authority refused access (HTTP ${response.statusCode()}). The account may need to be reconnected.",
-            )
+          // The bodies are left out, because the authority may echo what was sent.
+          FORBIDDEN -> throw AccountRefusedException("The account service refused access. Reconnect the account there, then try again.")
+          else -> throw AccountCredentialException("The credential authority refused the request (HTTP ${response.statusCode()}).")
         }
       } catch (e: IOException) {
         lastFailure = e
@@ -149,6 +153,7 @@ open class CredentialAuthorityDataClient {
 
   companion object {
     const val TOKEN_PATH = "/v1/credentials/token"
+    private const val FORBIDDEN = 403
     private const val TOO_MANY_REQUESTS = 429
   }
 }

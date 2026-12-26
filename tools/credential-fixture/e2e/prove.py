@@ -183,7 +183,7 @@ def all_attempts_end():
 
 def postgres(airbyte):
     config = {
-        "host": DB, "port": 5432, "database": "example", "schemas": ["shop"], "username": "", "ssl_mode": {"mode": "disable"},
+        "database": "example", "schemas": ["shop"], "username": "", "ssl_mode": {"mode": "disable"},
         "replication_method": {"method": "Standard"}, "tunnel_method": {"tunnel_method": "NO_TUNNEL"},
     }
     reference = f"account:{POSTGRES_ACCOUNT}/postgres.login#password"
@@ -198,12 +198,16 @@ def postgres(airbyte):
     source_id = source["sourceId"]
     shown = source["connectionConfiguration"]
     check(shown["username"] == shown["password"] == MASK, "Airbyte shows a mask", shown)
+    check((shown["host"], shown["port"]) == (DB, 5432), "the account says which database it is for", shown)
     check(source["credentialBindings"] == [{"bindingId": POSTGRES_ACCOUNT, "profile": "postgres.login"}], "Airbyte shows which account is used")
     saved = saved_config(source_id)
     check(saved["password"] == {"_secret": reference}, "the database holds only a reference", saved)
 
     airbyte("sources/update", {"sourceId": source_id, "name": "pg renamed", "connectionConfiguration": shown})
     check(saved_config(source_id) == saved, "saving the form again keeps the reference")
+    for change in ({"host": "elsewhere.example.test"}, {"tunnel_method": {"tunnel_method": "SSH_PASSWORD_AUTH", "tunnel_host": "elsewhere.example.test"}}):
+        status, _ = airbyte.raw("sources/update", {"sourceId": source_id, "name": "pg", "connectionConfiguration": shown | change})
+        check(status == 422 and saved_config(source_id) == saved, f"the password cannot be sent elsewhere by changing {next(iter(change))}", status)
     result = airbyte("sources/check_connection", {"sourceId": source_id})
     check(result["status"] == "succeeded", "CHECK works on the saved source", json.dumps(result)[:1500])
 
@@ -304,9 +308,9 @@ def disconnected(airbyte):
 
 
 def revoked(airbyte):
-    # The provider refuses the current token at once, so the connector reports the provider's answer.
+    # The provider refuses the current token at once, and the account service then refuses a new one.
     found = lose_account(airbyte, "revoked", "revoked")
-    check(any("Unauthorized" in f["externalMessage"] for f in found), "it says that access is not authorized", json.dumps(found)[:2000])
+    check(any("Reconnect the account" in f["externalMessage"] for f in found), "it says to reconnect the account", json.dumps(found)[:2000])
 
 
 def secrets(_):
