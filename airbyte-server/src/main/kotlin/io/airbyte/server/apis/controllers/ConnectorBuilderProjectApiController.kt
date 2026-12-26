@@ -162,6 +162,7 @@ class ConnectorBuilderProjectApiController(
     }
 
   @Status(HttpStatus.OK)
+  @ExecuteOn(AirbyteTaskExecutors.IO)
   @AuthorizeOperation(
     access = RouteAccessPolicy.PROTECTED,
     rule = BuilderBaseImageRule::class,

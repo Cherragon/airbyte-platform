@@ -45,7 +45,8 @@ class WorkloadCredentialHydratorTest {
   fun `a login is collected once and split into its parts`() {
     opens(WorkloadCredentialMode.MATERIAL)
     val secret = slot<String>()
-    every { authority.resolve(any(), any(), capture(secret)) } returns mapOf("username" to TextNode.valueOf("reader"), "password" to TextNode.valueOf("hunter2"))
+    every { authority.resolve(any(), any(), capture(secret)) } returns
+      mapOf("username" to TextNode.valueOf("reader"), "password" to TextNode.valueOf("hunter2"))
 
     val values = hydrator().valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
 
@@ -176,15 +177,27 @@ class WorkloadCredentialHydratorTest {
               accountWorkspaceId = UUID(2, 2),
               expiresAt = now.plusHours(1),
               jobEndsBy = now.plusHours(1),
-              scope = if (mode == WorkloadCredentialMode.RENEWABLE_TOKEN) Jsons.jsonNode(mapOf(
-                "operation" to "READ", "workload_id" to "workload",
-                "airbyte_workspace_id" to UUID(3, 3).toString(), "source_id" to UUID(4, 4).toString(),
-                "definition_id" to UUID(5, 5).toString(), "definition_version_id" to UUID(6, 6).toString(),
-                "runtime_release_id" to "cdk-753", "runtime_version" to "7.53.0",
-                "manifest_sha256" to "a".repeat(64), "credential_ref" to bindingId.toString(),
-                "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
-                "mode" to "token",
-              )) else null,
+              scope =
+                if (mode == WorkloadCredentialMode.RENEWABLE_TOKEN) {
+                  Jsons.jsonNode(
+                    mapOf(
+                      "operation" to "READ",
+                      "workload_id" to "workload",
+                      "airbyte_workspace_id" to UUID(3, 3).toString(),
+                      "source_id" to UUID(4, 4).toString(),
+                      "definition_id" to UUID(5, 5).toString(),
+                      "definition_version_id" to UUID(6, 6).toString(),
+                      "runtime_release_id" to "cdk-753",
+                      "runtime_version" to "7.53.0",
+                      "manifest_sha256" to "a".repeat(64),
+                      "credential_ref" to bindingId.toString(),
+                      "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
+                      "mode" to "token",
+                    ),
+                  )
+                } else {
+                  null
+                },
               materialFieldTypes = if (mode == WorkloadCredentialMode.MATERIAL) materialFieldTypes else emptyMap(),
             ),
           ),

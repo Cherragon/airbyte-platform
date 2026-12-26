@@ -378,7 +378,13 @@ class ConnectorPodFactoryTest {
     ) = factory.create(
       allLabels,
       nodeSelectors,
-      if (credentialRuntimeImage == null) kubePodInfo else kubePodInfo.copy(mainContainerInfo = kubePodInfo.mainContainerInfo!!.copy(image = "main-image@sha256:${"b".repeat(64)}")),
+      if (credentialRuntimeImage ==
+        null
+      ) {
+        kubePodInfo
+      } else {
+        kubePodInfo.copy(mainContainerInfo = kubePodInfo.mainContainerInfo!!.copy(image = "main-image@sha256:${"b".repeat(64)}"))
+      },
       annotations,
       connectorContainerReqs,
       initContainerReqs,

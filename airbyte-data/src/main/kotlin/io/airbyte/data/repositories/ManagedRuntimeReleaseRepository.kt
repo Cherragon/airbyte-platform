@@ -20,10 +20,22 @@ interface ManagedRuntimeReleaseRepository : CrudRepository<ManagedRuntimeRelease
     """,
     nativeQuery = true,
   )
-  fun register(releaseId: String, major: Int, version: String, repository: String, digest: String): Long
+  fun register(
+    releaseId: String,
+    major: Int,
+    version: String,
+    repository: String,
+    digest: String,
+  ): Long
 
-  @Query("INSERT INTO managed_runtime_approval (approval_id, fingerprint) VALUES (:approvalId, :fingerprint) ON CONFLICT DO NOTHING", nativeQuery = true)
-  fun registerApproval(approvalId: String, fingerprint: String): Long
+  @Query(
+    "INSERT INTO managed_runtime_approval (approval_id, fingerprint) VALUES (:approvalId, :fingerprint) ON CONFLICT DO NOTHING",
+    nativeQuery = true,
+  )
+  fun registerApproval(
+    approvalId: String,
+    fingerprint: String,
+  ): Long
 
   @Query("SELECT fingerprint FROM managed_runtime_approval WHERE approval_id = :approvalId")
   fun approvalFingerprint(approvalId: String): String?

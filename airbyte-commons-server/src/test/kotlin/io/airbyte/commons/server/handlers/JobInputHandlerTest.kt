@@ -27,6 +27,7 @@ import io.airbyte.config.JobConfig
 import io.airbyte.config.JobResetConnectionConfig
 import io.airbyte.config.JobStatus
 import io.airbyte.config.JobSyncConfig
+import io.airbyte.config.RefreshConfig
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.StandardDestinationDefinition
 import io.airbyte.config.StandardSourceDefinition
@@ -46,6 +47,7 @@ import io.airbyte.data.services.ScopedConfigurationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.TestClient
@@ -57,10 +59,14 @@ import io.airbyte.persistence.job.models.JobRunConfig
 import io.airbyte.workers.models.JobInput
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.util.UUID
 
 /**
@@ -78,6 +84,7 @@ internal class JobInputHandlerTest {
   private lateinit var secretReferenceService: SecretReferenceService
   private lateinit var jobPersistence: JobPersistence
   private lateinit var configInjector: ConfigInjector
+  private val credentialProfiles = spyk(CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()))
   private lateinit var oAuthConfigSupplier: OAuthConfigSupplier
 
   private lateinit var actorDefinitionVersionHelper: ActorDefinitionVersionHelper
@@ -117,7 +124,7 @@ internal class JobInputHandlerTest {
         apiPojoConverters,
         scopedConfigurationService,
         secretReferenceService,
-        CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()),
+        credentialProfiles,
       )
 
     every { configInjector.injectConfig(any(), any()) } answers { firstArg() }
@@ -151,10 +158,7 @@ internal class JobInputHandlerTest {
         every { name } returns "Source"
       }
     every { sourceService.getStandardSourceDefinition(any()) } returns sourceDefinition
-    every { actorDefinitionVersionHelper.getSourceVersion(any<StandardSourceDefinition>(), any(), any()) } returns
-      mockk<ActorDefinitionVersion> {
-        every { allowedHosts } returns null
-      }
+    every { actorDefinitionVersionHelper.getSourceVersion(any<StandardSourceDefinition>(), any(), any()) } returns ActorDefinitionVersion()
 
     every {
       oAuthConfigSupplier.injectDestinationOAuthParameters(
@@ -222,10 +226,7 @@ internal class JobInputHandlerTest {
         any<UUID>(),
         any<UUID>(),
       )
-    } returns
-      mockk<ActorDefinitionVersion> {
-        every { allowedHosts } returns null
-      }
+    } returns ActorDefinitionVersion()
 
     every { stateHandler.getState(ConnectionIdRequestBody(connectionId = CONNECTION_ID)) } returns
       ConnectionState(
@@ -522,7 +523,66 @@ internal class JobInputHandlerTest {
     Assertions.assertFalse(jobInputHandler.shouldIncludeFiles(jobSyncConfig, sourceAdv, destinationAdv))
   }
 
+  @ParameterizedTest
+  @EnumSource(JobConfig.ConfigType::class, names = ["SYNC", "REFRESH"])
+  fun `a managed job runs exactly what it was queued with`(type: JobConfig.ConfigType) {
+    val source = queueManagedJob(type)
+    every { credentialProfiles.verifyJobSelection(SELECTION, source, any(), any(), true) } returns SELECTION
+    every { credentialProfiles.inlinedConfiguration(source, SELECTION) } returns SOURCE_CONFIGURATION
+
+    val input = jobInputHandler.getJobInput(SyncInput(jobId = JOB_ID, attemptNumber = ATTEMPT_NUMBER)) as JobInput
+
+    val launcher = input.sourceLauncherConfig!!
+    Assertions.assertEquals(PINNED_IMAGE, launcher.dockerImage)
+    Assertions.assertEquals(RUNTIME_IMAGE, launcher.credentialRuntimeImage)
+    Assertions.assertEquals(SELECTION, launcher.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION])
+    Assertions.assertEquals(SOURCE_CONFIGURATION, input.syncInput!!.sourceConfiguration)
+    verify(exactly = 0) { oAuthConfigSupplier.injectSourceOAuthParameters(any(), any(), any(), any()) }
+  }
+
+  @ParameterizedTest
+  @EnumSource(JobConfig.ConfigType::class, names = ["SYNC", "REFRESH"])
+  fun `a managed job does not start when its source changed after it was queued`(type: JobConfig.ConfigType) {
+    val source = queueManagedJob(type)
+    every { credentialProfiles.verifyJobSelection(SELECTION, source, any(), any(), true) } throws
+      CredentialBindingRejectedException("Start a new sync.")
+
+    // The handler wraps every failure, so look for the cause.
+    val failure = assertThrows<Exception> { jobInputHandler.getJobInput(SyncInput(jobId = JOB_ID, attemptNumber = ATTEMPT_NUMBER)) }
+    Assertions.assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it is CredentialBindingRejectedException })
+    verify(exactly = 0) { attemptHandler.saveSyncConfig(any()) }
+  }
+
+  private fun queueManagedJob(type: JobConfig.ConfigType): SourceConnection {
+    val source =
+      SourceConnection()
+        .withSourceId(SOURCE_ID)
+        .withSourceDefinitionId(UUID.randomUUID())
+        .withWorkspaceId(WORKSPACE_ID)
+        .withConfiguration(SOURCE_CONFIGURATION)
+    every { sourceService.getSourceConnection(SOURCE_ID) } returns source
+    every { stateHandler.getState(ConnectionIdRequestBody(connectionId = CONNECTION_ID)) } returns
+      ConnectionState(stateType = ConnectionStateType.NOT_SET, connectionId = CONNECTION_ID)
+    every { oAuthConfigSupplier.injectSourceOAuthParameters(any(), any(), any(), any()) } returns SOURCE_CONFIGURATION
+
+    val config = JobConfig().withConfigType(type)
+    val catalog = ConfiguredAirbyteCatalog().withStreams(emptyList())
+    if (type == JobConfig.ConfigType.SYNC) {
+      config.sync = JobSyncConfig().withWorkspaceId(WORKSPACE_ID).withSourceDockerImage("example/source:1").withConfiguredAirbyteCatalog(catalog)
+      config.sync.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, SELECTION)
+    } else {
+      config.refresh = RefreshConfig().withWorkspaceId(WORKSPACE_ID).withSourceDockerImage("example/source:1").withConfiguredAirbyteCatalog(catalog)
+      config.refresh.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, SELECTION)
+    }
+    every { jobPersistence.getJob(JOB_ID) } returns
+      Job(JOB_ID, type, CONNECTION_ID.toString(), config, mutableListOf(), JobStatus.PENDING, 1001L, 1000L, 1002L, true)
+    return source
+  }
+
   companion object {
+    private const val RUNTIME_IMAGE = "registry.example/runtime:7.53.0@sha256:aaaa"
+    private const val PINNED_IMAGE = "docker.io/example/source:1@sha256:bbbb"
+    private val SELECTION = jsonNode(mapOf("pinnedSourceImage" to PINNED_IMAGE, "runtimeImage" to RUNTIME_IMAGE))
     private val SECRET_REF_ID: UUID = UUID.randomUUID()
     private val SOURCE_CONFIGURATION =
       jsonNode(

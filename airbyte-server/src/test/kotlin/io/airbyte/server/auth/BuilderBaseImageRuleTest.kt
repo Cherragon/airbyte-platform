@@ -45,9 +45,17 @@ class BuilderBaseImageRuleTest {
     assertThrows<BadRequestProblem> {
       rule.readInput(arrayOf(DeclarativeManifestRequestBody(manifest = manifest, workspaceId = workspace)))
     }
-    val input = rule.readInput(arrayOf(DeclarativeManifestRequestBody(
-      manifest = manifest, workspaceId = workspace, builderProjectId = project, spec = Jsons.emptyObject(),
-    )))
+    val input =
+      rule.readInput(
+        arrayOf(
+          DeclarativeManifestRequestBody(
+            manifest = manifest,
+            workspaceId = workspace,
+            builderProjectId = project,
+            spec = Jsons.emptyObject(),
+          ),
+        ),
+      )
     assertEquals(BuilderSavedInput(workspace, project), input)
     val owner = WorkspaceAndOrganization(workspace, UUID.randomUUID())
     every { data.workspaceAndOrganization(workspace) } returns owner

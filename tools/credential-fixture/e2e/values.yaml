@@ -16,6 +16,7 @@ global:
     CREDENTIAL_AUTHORITY_CONTROL_TOKEN: fixture-control
     CREDENTIAL_AUTHORITY_DATA_URL: https://credential-fixture.fixture.svc.cluster.local
     CREDENTIAL_AUTHORITY_CA_FILE: /etc/credential-authority/ca.pem
+    CREDENTIAL_AUTHORITY_PROFILES_FILE: /etc/credential-authority/profiles.yaml
 server: &trust
   extraVolumes:
     - name: credential-authority-ca

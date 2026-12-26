@@ -6,6 +6,8 @@
 
 package io.airbyte.server.apis
 
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.commons.server.errors.BadObjectSchemaKnownException
 import io.airbyte.commons.server.errors.BadRequestException
 import io.airbyte.commons.server.errors.ConflictException
@@ -13,6 +15,7 @@ import io.airbyte.commons.server.errors.IdNotFoundKnownException
 import io.airbyte.commons.server.errors.OperationNotAllowedException
 import io.airbyte.config.persistence.ConfigNotFoundException
 import io.airbyte.data.services.InactiveUserAccessException
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.metrics.lib.ApmTraceUtils
 import io.airbyte.validation.json.JsonValidationException
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -43,6 +46,7 @@ internal fun <T> execute(call: Callable<T>): T {
         e,
       )
       is OperationNotAllowedException -> throw e
+      is CredentialBindingRejectedException -> throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
       is InactiveUserAccessException -> throw ConflictException(e.message, e)
       is IOException -> throw RuntimeException(e)
       is DataAccessException -> throw ConflictException("Failed to access database. Check the server logs for more information", e)

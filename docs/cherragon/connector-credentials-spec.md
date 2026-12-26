@@ -286,12 +286,12 @@ If a config contains the placeholder but the attempt file is missing, the authen
 
 A low-code connector image is the `source-declarative-manifest` base image plus its manifest and optional `components.py`. No connector is rebuilt. One image, built from the CDK fork, runs all of them.
 
-`CREDENTIAL_AUTHORITY_RUNTIME_IMAGE` names that image. It must have a tag that starts with its CDK version and a `sha256` digest, or the server does not start. If it is blank, accounts that renew tokens are refused and other accounts still work.
+`CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` lists the approved runtime releases, each with its CDK version and `sha256` digest, and the exact connector releases that may use an account. A connector release that is not listed cannot use an account. While the feature is on, the older `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE` must be blank, or the server does not start.
 
 For a source that renews tokens, the job's pod:
 
-1. Runs a first init container on the **connector's own published image**, which copies its manifest and `components.py` unchanged. It stops the job, and says why, if the image has no manifest, or was built with a CDK older than 7.0.0 or newer than the runtime's.
-2. Runs the source on the shared runtime with those files mounted read-only.
+1. Runs a first init container on the **connector's own published image**, which copies its manifest unchanged. It stops the job, and says why, if the image has no manifest, has custom code in `components.py`, or was built with a CDK older than 7.0.0 or newer than the runtime's.
+2. Runs the source on the shared runtime with the manifest mounted read-only.
 3. Keeps the file that gives access to the account on a memory volume that only the source and Airbyte's init container mount.
 
 Every other source, including manual ones for the same connector, keeps its upstream image and the connector definition does not change. The runtime can be newer than the CDK a connector was published with, so each one needs the regression check in section 10.

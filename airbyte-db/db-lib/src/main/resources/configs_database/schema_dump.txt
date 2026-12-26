@@ -33,6 +33,7 @@ create table "public"."actor" (
   "enable_backfill" boolean not null default false,
   "backfill_start_time" timestamp(6) with time zone,
   "is_draft" boolean not null default false,
+  "configuration_revision" uuid not null default gen_random_uuid(),
   constraint "actor_pkey" primary key ("id")
 );
 create table "public"."actor_catalog" (
@@ -121,6 +122,7 @@ create table "public"."actor_definition_version" (
   "supports_file_transfer" boolean not null default false,
   "supports_data_activation" boolean not null default false,
   "connector_ipc_options" jsonb,
+  "managed_runtime_pin" jsonb,
   constraint "actor_definition_version_pkey" primary key ("id"),
   constraint "actor_definition_version_actor_definition_id_version_key" unique ("actor_definition_id", "docker_image_tag")
 );
@@ -479,6 +481,19 @@ create table "public"."group_member" (
   "created_at" timestamp(6) with time zone not null default current_timestamp,
   constraint "group_member_pkey" primary key ("id"),
   constraint "group_member_group_id_user_id_key" unique ("group_id", "user_id")
+);
+create table "public"."managed_runtime_approval" (
+  "approval_id" varchar(128) not null,
+  "fingerprint" varchar(64) not null,
+  constraint "managed_runtime_approval_pkey" primary key ("approval_id")
+);
+create table "public"."managed_runtime_release" (
+  "release_id" varchar(128) not null,
+  "major" int not null,
+  "version" varchar(64) not null,
+  "repository" varchar(512) not null,
+  "digest" varchar(71) not null,
+  constraint "managed_runtime_release_pkey" primary key ("release_id")
 );
 create table "public"."notification_configuration" (
   "id" uuid not null,
@@ -909,8 +924,12 @@ where ((job_id IS NOT NULL));
 create index "connector_builder_project_workspace_idx" on "public"."connector_builder_project"("workspace_id" asc);
 create unique index "actor_definition_id_state_tag_unique_idx" on "public"."connector_rollout"("actor_definition_id" asc, "tag" asc)
 where (((state)::text = ANY ((ARRAY['initialized'::character varying, 'in_progress'::character varying, 'paused'::character varying, 'workflow_started'::character varying, 'finalizing'::character varying, 'errored'::character varying])::text[])));
+create unique index "credential_attempt_one_active_binding_idx" on "public"."credential_attempt"("workload_id" asc, "binding_id" asc, "profile_id" asc)
+where (((status)::text = ANY ((ARRAY['open'::character varying, 'cancel_pending'::character varying, 'settle_pending'::character varying])::text[])));
 create index "credential_attempt_open_workload_idx" on "public"."credential_attempt"("workload_id" asc)
 where (((status)::text = 'open'::text));
+create index "credential_attempt_pending_idx" on "public"."credential_attempt"("updated_at" asc)
+where (((status)::text = ANY ((ARRAY['cancel_pending'::character varying, 'settle_pending'::character varying])::text[])));
 create unique index "idx_data_subject_deletion_request_email_active" on "public"."data_subject_deletion_request"("email_hash" asc)
 where ((status = ANY (ARRAY['previewed'::data_subject_deletion_status, 'running'::data_subject_deletion_status])));
 create index "idx_data_subject_deletion_request_email_hash" on "public"."data_subject_deletion_request"("email_hash" asc);

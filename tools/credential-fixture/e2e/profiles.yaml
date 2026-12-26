@@ -1,0 +1,31 @@
+# The credential profiles of the end-to-end proof. They replace the bundled ones.
+
+# The same as the bundled profile.
+- id: postgres.login
+  sourceDefinitionId: decd338e-5647-4c0b-adf4-da0e75f5a750
+  provider: postgres
+  kind: username_password
+  mode: MATERIAL
+  secretFields:
+    /username: username
+    /password: password
+  detailFields:
+    /host: host
+    /port: port
+  allowedValues:
+    /tunnel_method/tunnel_method: [NO_TUNNEL]
+    /jdbc_url_params: [""]
+
+# Gmail 0.0.52 takes its login at the top level, and signs in with a plain OAuthAuthenticator. Later
+# releases choose between two logins with a SelectiveAuthenticator, which the shared runtime refuses.
+- id: gmail.oauth.top-level
+  sourceDefinitionId: f7833dac-fc18-4feb-a2a9-94b22001edc6
+  provider: google
+  kind: oauth
+  mode: RENEWABLE_TOKEN
+  requiredScopes:
+    - https://www.googleapis.com/auth/gmail.readonly
+  secretFields:
+    /client_id: value
+    /client_secret: value
+    /client_refresh_token: value

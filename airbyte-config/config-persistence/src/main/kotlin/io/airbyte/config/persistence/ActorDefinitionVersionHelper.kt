@@ -300,10 +300,19 @@ class ActorDefinitionVersionHelper(
      */
     fun getDockerImageName(actorDefinitionVersion: ActorDefinitionVersion): String =
       actorDefinitionVersion.additionalProperties["managedRuntimePin"]?.let { value ->
-        val pin = io.airbyte.commons.json.Jsons.jsonNode(value)
+        val pin =
+          io.airbyte.commons.json.Jsons
+            .jsonNode(value)
         val image = requireNotNull(pin.path("image").textValue())
-        require(image.startsWith("${actorDefinitionVersion.dockerRepository}:${actorDefinitionVersion.dockerImageTag}@sha256:") &&
-          io.airbyte.data.services.ManagedRuntimeInventory.digest(io.airbyte.commons.json.Jsons.jsonNode(actorDefinitionVersion.spec)) == pin.path("specSha256").textValue()) {
+        require(
+          image.startsWith("${actorDefinitionVersion.dockerRepository}:${actorDefinitionVersion.dockerImageTag}@sha256:") &&
+            io.airbyte.data.services.ManagedRuntimeInventory
+              .digest(
+                io.airbyte.commons.json.Jsons
+                  .jsonNode(actorDefinitionVersion.spec),
+              ) ==
+            pin.path("specSha256").textValue(),
+        ) {
           "The builder executable does not match its immutable release."
         }
         image

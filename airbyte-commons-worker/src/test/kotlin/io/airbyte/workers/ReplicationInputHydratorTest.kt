@@ -247,6 +247,27 @@ internal class ReplicationInputHydratorTest {
   }
 
   @Test
+  fun `a managed sync keeps the configuration it was approved with even when the account is the same`() {
+    mockNonRefresh()
+
+    val account = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode()
+
+    fun using(host: String) = Jsons.jsonNode(mapOf("username" to account, "host" to host))
+    mockJobInputForSecretRefresh(currentSourceConfiguration = using("changed"))
+
+    fun hydrate(managed: Boolean): ReplicationActivityInput {
+      val launcher = IntegrationLauncherConfig()
+      if (managed) launcher.setAdditionalProperty("managedCredentialSelection", Jsons.emptyObject())
+      return getDefaultReplicationActivityInputForTest(false)
+        .copy(sourceConfiguration = using("queued"), sourceLauncherConfig = launcher)
+        .also { replicationInputHydrator.getHydratedReplicationInput(it) }
+    }
+
+    assertEquals(using("queued"), hydrate(managed = true).sourceConfiguration)
+    assertEquals(using("changed"), hydrate(managed = false).sourceConfiguration)
+  }
+
+  @Test
   fun testDeclaredStreamFieldsAreComputedBeforeFieldSelectionPrunesCatalog() {
     val schema =
       Jsons.deserialize(

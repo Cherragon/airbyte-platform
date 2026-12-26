@@ -16,5 +16,8 @@ interface DeclarativeManifestImageVersionService {
 
   fun registerManagedRuntimeRelease(release: ManagedRuntimeRelease): ManagedRuntimeRelease
 
-  fun registerManagedApproval(approvalId: String, fingerprint: String)
+  fun registerManagedApproval(
+    approvalId: String,
+    fingerprint: String,
+  )
 }

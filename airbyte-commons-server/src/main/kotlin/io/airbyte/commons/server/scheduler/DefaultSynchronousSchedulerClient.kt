@@ -69,16 +69,17 @@ class DefaultSynchronousSchedulerClient(
   ): SynchronousResponse<StandardCheckConnectionOutput> {
     val dockerImage = getDockerImageName(sourceVersion)
     val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
-    val configWithOauthParams = if (selection != null) {
-      source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
-    } else {
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        source.sourceDefinitionId,
-        source.sourceId,
-        source.workspaceId,
-        source.configuration,
-      )
-    }
+    val configWithOauthParams =
+      if (selection != null) {
+        source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
+      } else {
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          source.sourceDefinitionId,
+          source.sourceId,
+          source.workspaceId,
+          source.configuration,
+        )
+      }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
     selection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
@@ -185,16 +186,17 @@ class DefaultSynchronousSchedulerClient(
   ): SynchronousResponse<UUID> {
     val dockerImage = getDockerImageName(sourceVersion)
     val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
-    val configWithOauthParams = if (selection != null) {
-      source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
-    } else {
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        source.sourceDefinitionId,
-        source.sourceId,
-        source.workspaceId,
-        source.configuration,
-      )
-    }
+    val configWithOauthParams =
+      if (selection != null) {
+        source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
+      } else {
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          source.sourceDefinitionId,
+          source.sourceId,
+          source.workspaceId,
+          source.configuration,
+        )
+      }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
     selection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 

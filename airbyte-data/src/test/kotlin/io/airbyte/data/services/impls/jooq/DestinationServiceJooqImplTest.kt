@@ -114,6 +114,27 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
   }
 
   @Test
+  fun `a source is read with a revision that follows its saved configuration`() {
+    val helper = JooqTestDbSetupHelper()
+    helper.setUpDependencies()
+    val sourceId = helper.source!!.sourceId
+
+    fun revision() = sourceServiceJooqImpl.getSourceConnection(sourceId).additionalProperties["configurationRevision"] as String
+
+    val first = revision()
+    Assertions.assertDoesNotThrow { UUID.fromString(first) }
+    Assertions.assertEquals(first, revision(), "Reading does not change it")
+
+    val changed =
+      sourceServiceJooqImpl
+        .getSourceConnection(sourceId)
+        .withConfiguration(jsonNode(mapOf("host" to "changed")))
+    sourceServiceJooqImpl.writeSourceConnectionNoSecrets(changed)
+
+    Assertions.assertNotEquals(first, revision(), "Saving a configuration changes it, whatever revision the caller holds")
+  }
+
+  @Test
   fun `draft state persists and promotion is idempotent for sources and destinations`() {
     val helper = JooqTestDbSetupHelper()
     helper.setUpDependencies()

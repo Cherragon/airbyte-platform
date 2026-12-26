@@ -33,7 +33,11 @@ object CredentialRuntime {
   private const val RUNTIME_CDK_VERSION = "RUNTIME_CDK_VERSION"
   private val CODE_FILES = listOf("manifest.yaml", "components.py")
   private const val MANIFEST_SHA256 = "MANIFEST_SHA256"
-  data class Identity(val manifestSha256: String, val runtimeVersion: String) {
+
+  data class Identity(
+    val manifestSha256: String,
+    val runtimeVersion: String,
+  ) {
     init {
       require(Regex("[0-9a-f]{64}").matches(manifestSha256))
       require(Regex("[0-9]+\\.[0-9]+\\.[0-9]+").matches(runtimeVersion))

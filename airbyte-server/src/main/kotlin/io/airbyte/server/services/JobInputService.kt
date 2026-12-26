@@ -316,14 +316,20 @@ class JobInputService(
       actorId = actorInfo.actorId,
       workspaceId = actorInfo.workspaceId,
       configuration = configWithOAuth,
-      credentialSelection = if (actorInfo.actorType == ActorType.source) {
-        credentialProfiles.jobSelection(
-          SourceConnection().withSourceId(actorInfo.actorId).withWorkspaceId(actorInfo.workspaceId)
-            .withSourceDefinitionId(actorInfo.actorDefinitionId).withConfiguration(configWithOAuth),
-          definitionVersion,
-          ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
-        )
-      } else null,
+      credentialSelection =
+        if (actorInfo.actorType == ActorType.source) {
+          credentialProfiles.jobSelection(
+            SourceConnection()
+              .withSourceId(actorInfo.actorId)
+              .withWorkspaceId(actorInfo.workspaceId)
+              .withSourceDefinitionId(actorInfo.actorDefinitionId)
+              .withConfiguration(configWithOAuth),
+            definitionVersion,
+            ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
+          )
+        } else {
+          null
+        },
       dockerImage = ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
       protocolVersion = Version(definitionVersion.protocolVersion),
       isCustomConnector =
@@ -375,9 +381,18 @@ class JobInputService(
       when (currentJob.config.configType) {
         JobConfig.ConfigType.SYNC, JobConfig.ConfigType.REFRESH -> {
           val properties =
-            if (currentJob.config.configType == JobConfig.ConfigType.SYNC) currentJob.config.sync.additionalProperties
-            else currentJob.config.refresh.additionalProperties
-          credentialProfiles.verifyJobSelection(properties[CredentialProfileCatalogue.JOB_SELECTION], source, sourceDefinitionVersion, sourceImage, pinSourceConfiguration = true)
+            if (currentJob.config.configType == JobConfig.ConfigType.SYNC) {
+              currentJob.config.sync.additionalProperties
+            } else {
+              currentJob.config.refresh.additionalProperties
+            }
+          credentialProfiles.verifyJobSelection(
+            properties[CredentialProfileCatalogue.JOB_SELECTION],
+            source,
+            sourceDefinitionVersion,
+            sourceImage,
+            pinSourceConfiguration = true,
+          )
         }
         else -> null
       }
@@ -423,15 +438,19 @@ class JobInputService(
     return ReplicationActivityInput(
       sourceId = connection.sourceId,
       destinationId = connection.destinationId,
-      sourceConfiguration = if (currentJob.config.configType in setOf(JobConfig.ConfigType.RESET_CONNECTION, JobConfig.ConfigType.CLEAR) &&
-        io.airbyte.config.secrets.AccountCredentialReferences.find(source.configuration).isNotEmpty()) {
-        Jsons.emptyObject()
-      } else if (sourceCredentialSelection == null) {
-        source.configuration
-      } else {
-        val inlined = credentialProfiles.inlinedConfiguration(source, sourceCredentialSelection)
-        credentialProfiles.verifyExecutableConfiguration(sourceCredentialSelection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
-      },
+      sourceConfiguration =
+        if (currentJob.config.configType in setOf(JobConfig.ConfigType.RESET_CONNECTION, JobConfig.ConfigType.CLEAR) &&
+          io.airbyte.config.secrets.AccountCredentialReferences
+            .find(source.configuration)
+            .isNotEmpty()
+        ) {
+          Jsons.emptyObject()
+        } else if (sourceCredentialSelection == null) {
+          source.configuration
+        } else {
+          val inlined = credentialProfiles.inlinedConfiguration(source, sourceCredentialSelection)
+          credentialProfiles.verifyExecutableConfiguration(sourceCredentialSelection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
+        },
       destinationConfiguration = destination.configuration,
       jobRunConfig =
         JobRunConfig()

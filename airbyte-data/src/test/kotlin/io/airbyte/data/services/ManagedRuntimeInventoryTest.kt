@@ -20,14 +20,15 @@ class ManagedRuntimeInventoryTest {
   private val manifest = Jsons.deserialize("""{"version":"7.0.0","type":"DeclarativeSource"}""")
   private val spec = Jsons.emptyObject()
   private val runtime = ManagedRuntimeRelease("cdk-753", 7, "7.53.0", "registry.example/runtime", "sha256:${"a".repeat(64)}")
-  private val approval = ManagedBuilderRelease(
-    "builder-approval",
-    workspace,
-    project,
-    ManagedRuntimeInventory.digest(manifest),
-    ManagedRuntimeInventory.digest(spec),
-    runtime.releaseId,
-  )
+  private val approval =
+    ManagedBuilderRelease(
+      "builder-approval",
+      workspace,
+      project,
+      ManagedRuntimeInventory.digest(manifest),
+      ManagedRuntimeInventory.digest(spec),
+      runtime.releaseId,
+    )
 
   @Test
   fun `builder publication and base image resolve the same exact release`() {
@@ -47,9 +48,18 @@ class ManagedRuntimeInventoryTest {
   fun `identical manifests in separate projects resolve independently`() {
     val other = runtime.copy(releaseId = "cdk-754", version = "7.54.0", digest = "sha256:${"b".repeat(64)}")
     val otherProject = UUID.randomUUID()
-    val inventory = inventory(listOf(runtime, other), listOf(approval, approval.copy(
-      approvalId = "other", projectId = otherProject, runtimeReleaseId = other.releaseId,
-    )))
+    val inventory =
+      inventory(
+        listOf(runtime, other),
+        listOf(
+          approval,
+          approval.copy(
+            approvalId = "other",
+            projectId = otherProject,
+            runtimeReleaseId = other.releaseId,
+          ),
+        ),
+      )
     assertEquals(runtime.releaseId, inventory.approvedBuilder(workspace, project, manifest, spec)?.runtimeReleaseId)
     assertEquals(other.releaseId, inventory.approvedBuilder(workspace, otherProject, manifest, spec)?.runtimeReleaseId)
     assertNull(inventory.approvedBuilder(workspace, UUID.randomUUID(), manifest, spec))

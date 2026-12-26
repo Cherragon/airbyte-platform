@@ -32,6 +32,7 @@ import io.airbyte.config.StandardSync
 import io.airbyte.config.SyncResourceRequirements
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.ConfigInjector
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.data.repositories.ActorDefinitionRepository
 import io.airbyte.data.repositories.ActorRepository
@@ -43,6 +44,7 @@ import io.airbyte.data.services.JobService
 import io.airbyte.data.services.ScopedConfigurationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.db.instance.configs.jooq.generated.enums.ActorType
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.DisableOAuthMaskingForCommands
@@ -60,10 +62,12 @@ import io.airbyte.workers.models.ReplicationFeatureFlags
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.spyk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
 import java.util.UUID
@@ -86,6 +90,7 @@ class JobInputServiceTest {
   private lateinit var featureFlagClient: FeatureFlagClient
   private lateinit var attemptService: AttemptService
   private lateinit var jobInputService: JobInputService
+  private val credentialProfiles = spyk(CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()))
   private val sourceCredentialBindings: SourceCredentialBindings =
     mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
 
@@ -144,7 +149,7 @@ class JobInputServiceTest {
         replicationFeatureFlags,
         featureFlagClient,
         attemptService,
-        CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()),
+        credentialProfiles,
         sourceCredentialBindings,
       )
   }
@@ -170,6 +175,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.resourceRequirements } returns null
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.1.0"
@@ -249,6 +255,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.resourceRequirements } returns ScopedResourceRequirements()
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.protocolVersion } returns "0.2.0"
@@ -323,6 +330,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.resourceRequirements } returns null
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.1.0"
@@ -394,6 +402,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.resourceRequirements } returns ScopedResourceRequirements()
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.2.0"
@@ -469,6 +478,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.resourceRequirements } returns null
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.1.0"
@@ -527,6 +537,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.resourceRequirements } returns null
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.1.0"
@@ -589,6 +600,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.resourceRequirements } returns ScopedResourceRequirements()
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.2.0"
@@ -648,6 +660,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.resourceRequirements } returns ScopedResourceRequirements()
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.2.0"
@@ -716,6 +729,7 @@ class JobInputServiceTest {
         ),
       )
     val mockSourceDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockSourceDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockSourceDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockSourceDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockSourceDefinitionVersion.protocolVersion } returns protocolVersion
@@ -740,6 +754,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.name } returns "Destination"
 
     val mockDestinationDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockDestinationDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockDestinationDefinitionVersion.dockerImageTag } returns destinationImageTag
     every { mockDestinationDefinitionVersion.dockerRepository } returns destinationImage
     every { mockDestinationDefinitionVersion.protocolVersion } returns protocolVersion
@@ -765,6 +780,7 @@ class JobInputServiceTest {
       JobConfig.ConfigType.SYNC -> {
         every { jobConfig.sync } returns
           mockk {
+            every { additionalProperties } returns emptyMap()
             every { namespaceDefinition } returns expectedNamespaceDefinition
             every { namespaceFormat } returns expectedNamespaceFormat
             every { prefix } returns expectedPrefix
@@ -776,6 +792,7 @@ class JobInputServiceTest {
       JobConfig.ConfigType.REFRESH -> {
         every { jobConfig.refresh } returns
           mockk {
+            every { additionalProperties } returns emptyMap()
             every { namespaceDefinition } returns expectedNamespaceDefinition
             every { namespaceFormat } returns expectedNamespaceFormat
             every { prefix } returns expectedPrefix
@@ -902,6 +919,63 @@ class JobInputServiceTest {
 
     val actual = jobInputService.getReplicationInput(connectionId, appliedCatalogDiff, signalInput, jobId, attemptNumber.toLong())
     assertEquals(expected, actual)
+
+    // The same job for a source that uses a connected account: it runs what it was queued with, and a reset gets no account.
+    val account = Jsons.jsonNode(mapOf("password" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()))
+    every { mockSource.configuration } returns account
+    every { credentialProfiles.verifyJobSelection(any(), mockSource, mockSourceDefinitionVersion, testDockerImage, true) } returns SELECTION
+    every { credentialProfiles.inlinedConfiguration(mockSource, SELECTION) } returns account
+    every { configInjector.injectConfig(any(), any()) } answers { firstArg() }
+
+    val managed = jobInputService.getReplicationInput(connectionId, appliedCatalogDiff, signalInput, jobId, attemptNumber.toLong())
+    if (isResetExpected) {
+      assertEquals(Jsons.emptyObject(), managed.sourceConfiguration)
+      assertEquals(null, managed.sourceLauncherConfig!!.credentialRuntimeImage)
+    } else {
+      assertEquals(account, managed.sourceConfiguration)
+      assertManaged(managed.sourceLauncherConfig!!)
+
+      every { credentialProfiles.verifyJobSelection(any(), any(), any(), any(), any()) } throws CredentialBindingRejectedException("changed")
+      assertThrows<CredentialBindingRejectedException> {
+        jobInputService.getReplicationInput(connectionId, appliedCatalogDiff, signalInput, jobId, attemptNumber.toLong())
+      }
+    }
+  }
+
+  @Test
+  fun `a check and a discover of a managed source run the approved images`() {
+    every { actorRepository.findByActorId(sourceId) } returns
+      mockk {
+        every { actorType } returns ActorType.source
+        every { actorDefinitionId } returns sourceDefinitionId
+        every { workspaceId } returns this@JobInputServiceTest.workspaceId
+      }
+    every { sourceService.getSourceConnection(sourceId) } returns
+      SourceConnection()
+        .withSourceId(sourceId)
+        .withSourceDefinitionId(sourceDefinitionId)
+        .withWorkspaceId(workspaceId)
+        .withConfiguration(configuration)
+    every { sourceService.getStandardSourceDefinition(sourceDefinitionId) } returns
+      StandardSourceDefinition().withSourceDefinitionId(sourceDefinitionId).withCustom(false)
+    every { actorDefinitionVersionHelper.getSourceVersion(any(), workspaceId, sourceId) } returns
+      ActorDefinitionVersion().withDockerRepository(dockerRepository).withDockerImageTag(dockerImageTag).withProtocolVersion("0.1.0")
+    every { oAuthConfigSupplier.injectSourceOAuthParameters(any(), any(), any(), any()) } returns configuration
+    every { configInjector.injectConfig(any(), any()) } returns configuration
+    every { secretReferenceService.getConfigWithSecretReferences(any(), any(), any()) } returns ConfigWithSecretReferences(configuration, mapOf())
+    every { contextBuilder.fromSource(any()) } returns mockk()
+    every { contextBuilder.fromActorDefinitionId(any(), any(), any()) } returns mockk()
+    every { scopedConfigurationService.getScopedConfigurations(any(), any()) } returns emptyList()
+    every { credentialProfiles.jobSelection(any(), any(), testDockerImage) } returns SELECTION
+
+    assertManaged(jobInputService.getCheckInput(actorId = sourceId, jobId = "job", attemptId = 0L).launcherConfig)
+    assertManaged(jobInputService.getDiscoverInput(sourceId, "job", 0L).integrationLauncherConfig)
+  }
+
+  private fun assertManaged(launcher: IntegrationLauncherConfig) {
+    assertEquals("docker.io/airbyte/docker:1.0.0@sha256:bbbb", launcher.dockerImage)
+    assertEquals("registry.example/runtime:7.53.0@sha256:aaaa", launcher.credentialRuntimeImage)
+    assertEquals(SELECTION, launcher.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION])
   }
 
   @Test
@@ -968,6 +1042,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.custom } returns false
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
 
@@ -1007,6 +1082,7 @@ class JobInputServiceTest {
     every { mockDestinationDefinition.custom } returns true
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerRepository } returns destinationImage
     every { mockActorDefinitionVersion.dockerImageTag } returns destinationImageTag
 
@@ -1056,6 +1132,7 @@ class JobInputServiceTest {
     every { mockSourceDefinition.resourceRequirements } returns null
 
     val mockActorDefinitionVersion = mockk<ActorDefinitionVersion>()
+    every { mockActorDefinitionVersion.additionalProperties } returns emptyMap()
     every { mockActorDefinitionVersion.dockerImageTag } returns dockerImageTag
     every { mockActorDefinitionVersion.dockerRepository } returns dockerRepository
     every { mockActorDefinitionVersion.protocolVersion } returns "0.1.0"
@@ -1117,5 +1194,15 @@ class JobInputServiceTest {
     assertEquals("new", merged.get("nested").get("value").asText())
     // Verify: fields not in providedConfig are preserved
     assertEquals("user", merged.get("username").asText())
+  }
+
+  companion object {
+    private val SELECTION =
+      Jsons.jsonNode(
+        mapOf(
+          "pinnedSourceImage" to "docker.io/airbyte/docker:1.0.0@sha256:bbbb",
+          "runtimeImage" to "registry.example/runtime:7.53.0@sha256:aaaa",
+        ),
+      )
   }
 }

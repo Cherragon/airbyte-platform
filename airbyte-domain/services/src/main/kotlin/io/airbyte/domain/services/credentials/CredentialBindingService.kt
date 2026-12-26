@@ -78,8 +78,9 @@ class CredentialBindingService(
       }.also { updated ->
         profilesIn(updated).filter { it.id !in bindings.map { binding -> binding.profileId } }.forEach { profile ->
           profile.detailFields.keys.forEach { field ->
-            if (persisted == null || updated.at(field) != persisted.at(field))
+            if (persisted == null || updated.at(field) != persisted.at(field)) {
               throw CredentialBindingRejectedException("The connected account sets $field, so it cannot be changed here.")
+            }
           }
         }
         checkAllowedValues(updated)

@@ -144,9 +144,15 @@ object ConnectorMetadataJooqHelper {
         ).where(Tables.ACTOR_DEFINITION_VERSION.ID.eq(versionId))
         .execute()
     } else {
-      require(!ctx.fetchExists(ctx.selectOne().from(Tables.ACTOR_DEFINITION_VERSION)
-        .where(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID.eq(actorDefinitionVersion.actorDefinitionId))
-        .and(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN.isNotNull))) {
+      require(
+        !ctx.fetchExists(
+          ctx
+            .selectOne()
+            .from(Tables.ACTOR_DEFINITION_VERSION)
+            .where(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID.eq(actorDefinitionVersion.actorDefinitionId))
+            .and(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN.isNotNull),
+        ),
+      ) {
         "A managed builder definition cannot acquire another version; publish a new approved definition."
       }
       // If the version id is provided, use it (useful for mocks). Otherwise, generate a new one.
@@ -158,9 +164,10 @@ object ConnectorMetadataJooqHelper {
         .set(Tables.ACTOR_DEFINITION_VERSION.ID, versionId)
         .set(Tables.ACTOR_DEFINITION_VERSION.CREATED_AT, timestamp)
         .set(Tables.ACTOR_DEFINITION_VERSION.UPDATED_AT, timestamp)
-        .set(Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN,
-          actorDefinitionVersion.additionalProperties["managedRuntimePin"]?.let { JSONB.valueOf(Jsons.serialize(it)) })
-        .set(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID, actorDefinitionVersion.actorDefinitionId)
+        .set(
+          Tables.ACTOR_DEFINITION_VERSION.MANAGED_RUNTIME_PIN,
+          actorDefinitionVersion.additionalProperties["managedRuntimePin"]?.let { JSONB.valueOf(Jsons.serialize(it)) },
+        ).set(Tables.ACTOR_DEFINITION_VERSION.ACTOR_DEFINITION_ID, actorDefinitionVersion.actorDefinitionId)
         .set(Tables.ACTOR_DEFINITION_VERSION.DOCKER_REPOSITORY, actorDefinitionVersion.dockerRepository)
         .set(Tables.ACTOR_DEFINITION_VERSION.DOCKER_IMAGE_TAG, actorDefinitionVersion.dockerImageTag)
         .set(Tables.ACTOR_DEFINITION_VERSION.SPEC, JSONB.valueOf(Jsons.serialize(actorDefinitionVersion.spec)))

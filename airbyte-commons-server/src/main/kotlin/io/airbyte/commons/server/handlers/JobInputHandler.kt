@@ -122,13 +122,14 @@ open class JobInputHandler(
             source.workspaceId,
             source.sourceId,
           )
-        sourceCredentialSelection = credentialProfiles.verifyJobSelection(
-          config.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION],
-          source,
-          checkNotNull(sourceVersion),
-          ActorDefinitionVersionHelper.getDockerImageName(checkNotNull(sourceVersion)),
-          pinSourceConfiguration = true,
-        )
+        sourceCredentialSelection =
+          credentialProfiles.verifyJobSelection(
+            config.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION],
+            source,
+            checkNotNull(sourceVersion),
+            ActorDefinitionVersionHelper.getDockerImageName(checkNotNull(sourceVersion)),
+            pinSourceConfiguration = true,
+          )
         attemptSyncConfig.sourceConfiguration = sourceCredentialSelection?.let { selection ->
           val inlined = credentialProfiles.inlinedConfiguration(source, selection)
           credentialProfiles.verifyExecutableConfiguration(selection, configInjector.injectConfig(inlined, source.sourceDefinitionId))

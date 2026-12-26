@@ -6,9 +6,9 @@ package io.airbyte.domain.services.credentials
 
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.SourceConnection
-import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.repositories.CredentialAttemptRepository
 import io.airbyte.data.repositories.entities.CredentialAttempt
+import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
@@ -41,10 +41,11 @@ class CredentialAttemptServiceTest {
       every { isOpen(any()) } returns true
     }
   private val catalogue = catalogue()
-  private val definitions = mockk<ActorDefinitionService> {
-    every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
-    every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
-  }
+  private val definitions =
+    mockk<ActorDefinitionService> {
+      every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
+      every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
+    }
   private val sources = mockk<io.airbyte.data.services.SourceService>()
   private val service = CredentialAttemptService(ENABLED, catalogue, mappings, authority, repository, definitions, sources)
 
@@ -105,7 +106,8 @@ class CredentialAttemptServiceTest {
     val persisted = sources.getSourceConnection(SOURCE)
     (persisted.configuration as com.fasterxml.jackson.databind.node.ObjectNode).put("database", "changed")
     assertRejected(fresh, loginRequest)
-    every { sources.getSourceConnection(SOURCE) } throws io.airbyte.data.ConfigNotFoundException(io.airbyte.config.ConfigNotFoundType.SOURCE_CONNECTION, SOURCE)
+    every { sources.getSourceConnection(SOURCE) } throws
+      io.airbyte.data.ConfigNotFoundException(io.airbyte.config.ConfigNotFoundType.SOURCE_CONNECTION, SOURCE)
     assertRejected(fresh, loginRequest)
     verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
@@ -129,9 +131,15 @@ class CredentialAttemptServiceTest {
   @Test
   fun `changed account destination or revoked scope is rejected before grant`() {
     val job = sync()
-    every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT.copy(
-      details = POSTGRES_ACCOUNT.details + ("host" to com.fasterxml.jackson.databind.node.TextNode("other-host")),
-    )
+    every { authority.describe(ACCOUNT, BINDING) } returns
+      POSTGRES_ACCOUNT.copy(
+        details =
+          POSTGRES_ACCOUNT.details + (
+            "host" to
+              com.fasterxml.jackson.databind.node
+                .TextNode("other-host")
+          ),
+      )
     assertRejected(job, loginRequest)
     verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
@@ -247,43 +255,87 @@ class CredentialAttemptServiceTest {
     assertTrue(difference < Duration.ofMinutes(1), "Expected about $expected, but it expires at $expiresAt")
   }
 
-  private fun sync(destination: Boolean = false, custom: String = "false", definition: UUID = POSTGRES): CredentialJob {
-    val config = json("""{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""")
+  private fun sync(
+    destination: Boolean = false,
+    custom: String = "false",
+    definition: UUID = POSTGRES,
+  ): CredentialJob {
+    val config =
+      json(
+        """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""",
+      )
     every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT
     val launcher = launcher(config, POSTGRES, null, custom)
-    return job(CredentialOperation.READ,
+    return job(
+      CredentialOperation.READ,
       """{"sourceConfiguration": ${if (destination) "{}" else config}, "destinationConfiguration": $config,
-      "connectionContext": {"sourceDefinitionId":"$definition","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}""")
+      "connectionContext": {"sourceDefinitionId":"$definition","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}""",
+    )
   }
 
-  private fun gmail(operation: CredentialOperation, runtimeImage: String? = RUNTIME_IMAGE): CredentialJob {
-    val config = json("""{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_secret":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_refresh_token":{"_secret":"account:$BINDING/gmail.oauth#value"}}}""")
+  private fun gmail(
+    operation: CredentialOperation,
+    runtimeImage: String? = RUNTIME_IMAGE,
+  ): CredentialJob {
+    val token = """{"_secret":"account:$BINDING/gmail.oauth#value"}"""
+    val config =
+      json("""{"credentials":{"auth_type":"Client","client_id":$token,"client_secret":$token,"client_refresh_token":$token}}""")
     every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
     val launcher = launcher(config, GMAIL, runtimeImage, "false", operation)
-    val context = """{"actorDefinitionId":"$GMAIL","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
-    return job(operation, when (operation) {
-      CredentialOperation.READ -> """{"sourceConfiguration":$config,"connectionContext":{"sourceDefinitionId":"$GMAIL","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}"""
-      CredentialOperation.DISCOVER -> """{"discoverCatalogInput":{"connectionConfiguration":$config,"actorContext":$context},"launcherConfig":$launcher}"""
-      CredentialOperation.CHECK -> """{"checkConnectionInput":{"actorType":"source","connectionConfiguration":$config,"actorContext":$context},"launcherConfig":$launcher}"""
-    })
-  }
-
-  private fun launcher(configuration: com.fasterxml.jackson.databind.JsonNode, definition: UUID, runtimeImage: String?, custom: String, operation: CredentialOperation = CredentialOperation.READ): String {
-    val version = credentialVersion(definition)
-    val source = SourceConnection().withSourceId(SOURCE).withWorkspaceId(WORKSPACE)
-      .withSourceDefinitionId(definition).withConfiguration(configuration).also {
-        it.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+    val actor = """"actorContext":{"actorDefinitionId":"$GMAIL","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
+    val connection = """{"sourceDefinitionId":"$GMAIL","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
+    val input =
+      when (operation) {
+        CredentialOperation.READ ->
+          """{"sourceConfiguration":$config,"connectionContext":$connection,"sourceLauncherConfig":$launcher}"""
+        CredentialOperation.DISCOVER ->
+          """{"discoverCatalogInput":{"connectionConfiguration":$config,$actor},"launcherConfig":$launcher}"""
+        CredentialOperation.CHECK ->
+          """{"checkConnectionInput":{"actorType":"source","connectionConfiguration":$config,$actor},"launcherConfig":$launcher}"""
       }
-    every { sources.getSourceConnection(SOURCE) } returns source
-    val selection = catalogue.jobSelection(source, version, "${version.dockerRepository}:${version.dockerImageTag}",
-      pinSourceConfiguration = operation == CredentialOperation.READ)!!
-    return Jsons.serialize(mapOf("dockerImage" to selection.path("pinnedSourceImage").textValue(),
-      "isCustomConnector" to json(custom), "workspaceId" to WORKSPACE,
-      "credentialRuntimeImage" to runtimeImage, CredentialProfileCatalogue.JOB_SELECTION to selection))
+    return job(operation, input)
   }
 
-  private fun job(operation: CredentialOperation, payload: String) =
-    CredentialJob("workload", UUID.randomUUID(), WORKSPACE, operation, payload)
+  private fun launcher(
+    configuration: com.fasterxml.jackson.databind.JsonNode,
+    definition: UUID,
+    runtimeImage: String?,
+    custom: String,
+    operation: CredentialOperation = CredentialOperation.READ,
+  ): String {
+    val version = credentialVersion(definition)
+    val source =
+      SourceConnection()
+        .withSourceId(SOURCE)
+        .withWorkspaceId(WORKSPACE)
+        .withSourceDefinitionId(definition)
+        .withConfiguration(configuration)
+        .also {
+          it.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+        }
+    every { sources.getSourceConnection(SOURCE) } returns source
+    val selection =
+      catalogue.jobSelection(
+        source,
+        version,
+        "${version.dockerRepository}:${version.dockerImageTag}",
+        pinSourceConfiguration = operation == CredentialOperation.READ,
+      )!!
+    return Jsons.serialize(
+      mapOf(
+        "dockerImage" to selection.path("pinnedSourceImage").textValue(),
+        "isCustomConnector" to json(custom),
+        "workspaceId" to WORKSPACE,
+        "credentialRuntimeImage" to runtimeImage,
+        CredentialProfileCatalogue.JOB_SELECTION to selection,
+      ),
+    )
+  }
+
+  private fun job(
+    operation: CredentialOperation,
+    payload: String,
+  ) = CredentialJob("workload", UUID.randomUUID(), WORKSPACE, operation, payload)
 
   private fun attempt() =
     CredentialAttempt(

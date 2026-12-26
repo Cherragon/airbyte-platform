@@ -128,6 +128,15 @@ internal class PayloadKubeInputMapperTest {
       IntegrationLauncherConfig()
         .withDockerImage("src-docker-img")
         .withCredentialRuntimeImage("runtime-img")
+        .withAdditionalProperty(
+          "managedCredentialSelection",
+          mapOf(
+            "pinnedSourceImage" to "src-docker-img",
+            "runtimeImage" to "runtime-img",
+            "manifestSha256" to "a".repeat(64),
+            "runtimeVersion" to "7.53.0",
+          ),
+        )
     val destLauncherConfig =
       IntegrationLauncherConfig()
         .withDockerImage("dest-docker-img")
@@ -208,6 +217,7 @@ internal class PayloadKubeInputMapperTest {
     assertEquals(expectedOrchestratorRuntimeEnvVars, result.orchestratorRuntimeEnvVars)
     assertEquals(expectedSrcRuntimeEnvVars + CredentialRuntime.envVars, result.sourceRuntimeEnvVars)
     assertEquals("runtime-img", result.sourceCredentialRuntimeImage)
+    assertEquals(CredentialRuntime.Identity("a".repeat(64), "7.53.0"), result.runtimeIdentity)
     assertEquals(expectedDestRuntimeEnvVars, result.destinationRuntimeEnvVars)
   }
 
@@ -283,9 +293,16 @@ internal class PayloadKubeInputMapperTest {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
         every { credentialRuntimeImage } returns "runtime-img"
-        every { additionalProperties } returns mapOf("managedCredentialSelection" to mapOf(
-          "pinnedSourceImage" to imageName, "runtimeImage" to "runtime-img", "manifestSha256" to "a".repeat(64), "runtimeVersion" to "7.53.0"
-        ))
+        every { additionalProperties } returns
+          mapOf(
+            "managedCredentialSelection" to
+              mapOf(
+                "pinnedSourceImage" to imageName,
+                "runtimeImage" to "runtime-img",
+                "manifestSha256" to "a".repeat(64),
+                "runtimeVersion" to "7.53.0",
+              ),
+          )
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority
@@ -412,9 +429,16 @@ internal class PayloadKubeInputMapperTest {
         every { connectionId } returns UUID.randomUUID()
         every { dockerImage } returns imageName
         every { credentialRuntimeImage } returns "runtime-img"
-        every { additionalProperties } returns mapOf("managedCredentialSelection" to mapOf(
-          "pinnedSourceImage" to imageName, "runtimeImage" to "runtime-img", "manifestSha256" to "a".repeat(64), "runtimeVersion" to "7.53.0"
-        ))
+        every { additionalProperties } returns
+          mapOf(
+            "managedCredentialSelection" to
+              mapOf(
+                "pinnedSourceImage" to imageName,
+                "runtimeImage" to "runtime-img",
+                "manifestSha256" to "a".repeat(64),
+                "runtimeVersion" to "7.53.0",
+              ),
+          )
         every { isCustomConnector } returns customConnector
         every { workspaceId } returns workspaceId1
         every { priority } returns workloadPriority

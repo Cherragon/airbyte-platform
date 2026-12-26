@@ -5,9 +5,9 @@
 package io.airbyte.data.services
 
 import com.fasterxml.jackson.core.JsonParser
+import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.DeserializationFeature
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import io.airbyte.commons.json.Jsons
@@ -53,6 +53,9 @@ data class ManagedRuntimeDocument(
   val builder: List<ManagedBuilderRelease> = emptyList(),
 )
 
+/** A project with managed approvals was changed to a manifest or specification that none of them covers. */
+class ManagedBuilderNotApprovedException : IllegalStateException("The builder project does not have an approved managed manifest/spec release.")
+
 @Singleton
 class ManagedRuntimeInventory(
   config: AirbyteCredentialAuthorityConfig,
@@ -70,33 +73,53 @@ class ManagedRuntimeInventory(
     document.builder.forEach { versions.registerManagedApproval(it.approvalId, digest(Jsons.jsonNode(it))) }
   }
 
-  fun register() { registered }
+  fun register() {
+    registered
+  }
 
   fun runtime(id: String): ManagedRuntimeRelease? {
     register()
     return releases[id]
   }
 
-  fun connector(definitionId: UUID, sourceImage: String, profileId: String): ManagedConnectorRelease? {
+  fun connector(
+    definitionId: UUID,
+    sourceImage: String,
+    profileId: String,
+  ): ManagedConnectorRelease? {
     register()
     return connectorApprovals[Triple(definitionId, sourceImage, profileId)]
   }
 
-  fun hasProfile(definitionId: UUID, profileId: String, profileSha256: String): Boolean {
+  fun hasProfile(
+    definitionId: UUID,
+    profileId: String,
+    profileSha256: String,
+  ): Boolean {
     register()
     return document.connectors.any { it.definitionId == definitionId && it.profileId == profileId && it.profileSha256 == profileSha256 }
   }
 
-  fun approvedBuilder(workspaceId: UUID, projectId: UUID, manifest: JsonNode, spec: JsonNode): ManagedBuilderRelease? {
+  fun approvedBuilder(
+    workspaceId: UUID,
+    projectId: UUID,
+    manifest: JsonNode,
+    spec: JsonNode,
+  ): ManagedBuilderRelease? {
     register()
     val approvals = document.builder.filter { it.workspaceId == workspaceId && it.projectId == projectId }
     if (approvals.isEmpty()) return null
     return approvals.singleOrNull { it.manifestSha256 == digest(manifest) && it.specSha256 == digest(spec) }
-      ?: error("The builder project does not have an approved managed manifest/spec release.")
+      ?: throw ManagedBuilderNotApprovedException()
   }
 
   companion object {
-    private val encoder = ObjectMapper().registerKotlinModule().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+    private val encoder =
+      ObjectMapper()
+        .registerKotlinModule()
+        .enable(
+          DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES,
+        ).enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
     private val idPattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
     private val semver = Regex("(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)")
     private val digestPattern = Regex("sha256:[0-9a-f]{64}")
@@ -108,19 +131,38 @@ class ManagedRuntimeInventory(
     fun parse(json: String): ManagedRuntimeDocument {
       if (json.isBlank()) return ManagedRuntimeDocument()
       val doc: ManagedRuntimeDocument = encoder.readValue(json)
-      require(doc.releases.map { it.releaseId }.distinct().size == doc.releases.size) { "Duplicate runtime release IDs." }
+      require(
+        doc.releases
+          .map { it.releaseId }
+          .distinct()
+          .size == doc.releases.size,
+      ) { "Duplicate runtime release IDs." }
       val approvalIds = doc.connectors.map { it.approvalId } + doc.builder.map { it.approvalId }
       require(approvalIds.all(idPattern::matches) && approvalIds.distinct().size == approvalIds.size) { "Invalid or duplicate approval IDs." }
       doc.releases.forEach { release ->
-        require(idPattern.matches(release.releaseId) && release.repository.length <= 512 && repository.matches(release.repository)) { "Invalid runtime release ID or OCI repository." }
+        require(idPattern.matches(release.releaseId) && release.repository.length <= 512 && repository.matches(release.repository)) {
+          "Invalid runtime release ID or OCI repository."
+        }
         require(qualified(release.repository) == release.repository) { "Runtime repository must name an explicit registry." }
-        require(release.version.length <= 64 && semver.matches(release.version) && release.version.substringBefore('.').toIntOrNull() == release.major) { "Runtime major and semantic version disagree." }
+        require(
+          release.version.length <= 64 && semver.matches(release.version) && release.version.substringBefore('.').toIntOrNull() == release.major,
+        ) {
+          "Runtime major and semantic version disagree."
+        }
         require(release.major in 0..7 && digestPattern.matches(release.digest)) { "Unsupported runtime major or invalid digest." }
       }
       val versions = doc.releases.associateBy { it.releaseId }
-      require(doc.connectors.map { Triple(it.definitionId, it.sourceImage, it.profileId) }.distinct().size == doc.connectors.size) { "Ambiguous connector approvals." }
+      require(
+        doc.connectors
+          .map {
+            Triple(it.definitionId, it.sourceImage, it.profileId)
+          }.distinct()
+          .size == doc.connectors.size,
+      ) { "Ambiguous connector approvals." }
       doc.connectors.forEach {
-        require(idPattern.matches(it.profileId) && digestPattern.matches(it.sourceDigest) && hex.matches(it.specSha256) && hex.matches(it.profileSha256))
+        require(
+          idPattern.matches(it.profileId) && digestPattern.matches(it.sourceDigest) && hex.matches(it.specSha256) && hex.matches(it.profileSha256),
+        )
         if (it.runtimeReleaseId != null) {
           require(versions[it.runtimeReleaseId]?.major == 7 && it.manifestSha256 != null && hex.matches(it.manifestSha256)) {
             "Managed token connectors require an approved major-7 runtime and manifest digest."
@@ -131,14 +173,25 @@ class ManagedRuntimeInventory(
         val repo = it.sourceImage.substringBeforeLast(':', "")
         val imageTag = it.sourceImage.substringAfterLast(':', "")
         require(repository.matches(repo) && tag.matches(imageTag) && imageTag.lowercase() != "latest") { "Invalid connector release image." }
-        require((it.runtimeReleaseId == null || it.authenticators.isNotEmpty()) && it.authenticators.all { (path, type) ->
-          path.startsWith("/streams/") && path.endsWith("/authenticator") && type in authenticatorTypes
-        }) { "Missing or unsupported resolved authenticator approval." }
+        require(
+          (it.runtimeReleaseId == null || it.authenticators.isNotEmpty()) &&
+            it.authenticators.all { (path, type) ->
+              path.startsWith("/streams/") && path.endsWith("/authenticator") && type in authenticatorTypes
+            },
+        ) { "Missing or unsupported resolved authenticator approval." }
       }
       doc.builder.forEach {
-        require(versions.containsKey(it.runtimeReleaseId) && hex.matches(it.manifestSha256) && hex.matches(it.specSha256)) { "Invalid builder release." }
+        require(
+          versions.containsKey(it.runtimeReleaseId) && hex.matches(it.manifestSha256) && hex.matches(it.specSha256),
+        ) { "Invalid builder release." }
       }
-      require(doc.builder.map { listOf(it.workspaceId, it.projectId, it.manifestSha256, it.specSha256) }.distinct().size == doc.builder.size) { "Ambiguous builder approvals." }
+      require(
+        doc.builder
+          .map {
+            listOf(it.workspaceId, it.projectId, it.manifestSha256, it.specSha256)
+          }.distinct()
+          .size == doc.builder.size,
+      ) { "Ambiguous builder approvals." }
       return doc
     }
 
@@ -150,13 +203,19 @@ class ManagedRuntimeInventory(
 
     /** Canonical object ordering; arrays retain their exact order. Never call on secret config. */
     fun digest(node: JsonNode): String {
-      fun canonical(value: JsonNode): JsonNode = when {
-        value.isObject -> encoder.createObjectNode().also { result ->
-          value.fields().asSequence().sortedBy { it.key }.forEach { (key, child) -> result.set<JsonNode>(key, canonical(child)) }
+      fun canonical(value: JsonNode): JsonNode =
+        when {
+          value.isObject ->
+            encoder.createObjectNode().also { result ->
+              value
+                .fields()
+                .asSequence()
+                .sortedBy { it.key }
+                .forEach { (key, child) -> result.set<JsonNode>(key, canonical(child)) }
+            }
+          value.isArray -> encoder.createArrayNode().also { result -> value.forEach { result.add(canonical(it)) } }
+          else -> value
         }
-        value.isArray -> encoder.createArrayNode().also { result -> value.forEach { result.add(canonical(it)) } }
-        else -> value
-      }
       return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(encoder.writeValueAsBytes(canonical(node))))
     }
   }

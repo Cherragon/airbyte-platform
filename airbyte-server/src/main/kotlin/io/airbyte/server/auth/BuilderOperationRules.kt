@@ -252,7 +252,10 @@ class BuilderBaseImageRule(
     return BuilderSavedInput(workspace, project)
   }
 
-  override fun authorize(caller: Authentication, input: OperationInput) {
+  override fun authorize(
+    caller: Authentication,
+    input: OperationInput,
+  ) {
     if (input == MetadataOperationInput) return metadata.authorize(caller, input)
     val request = input as BuilderSavedInput
     owner(caller, request.workspace, true)

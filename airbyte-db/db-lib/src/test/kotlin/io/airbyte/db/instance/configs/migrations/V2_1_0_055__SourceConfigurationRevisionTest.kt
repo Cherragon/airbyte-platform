@@ -18,7 +18,13 @@ import java.util.UUID
 internal class V2_1_0_055__SourceConfigurationRevisionTest : AbstractConfigsDatabaseTest() {
   @Test
   fun `existing actors receive a revision and only configuration writes advance it`() {
-    val flyway = FlywayFactory.create(dataSource, javaClass.simpleName, ConfigsDatabaseMigrator.DB_IDENTIFIER, ConfigsDatabaseMigrator.MIGRATION_FILE_LOCATION)
+    val flyway =
+      FlywayFactory.create(
+        dataSource,
+        javaClass.simpleName,
+        ConfigsDatabaseMigrator.DB_IDENTIFIER,
+        ConfigsDatabaseMigrator.MIGRATION_FILE_LOCATION,
+      )
     val migrator = ConfigsDatabaseMigrator(database!!, flyway)
     DevDatabaseMigrator(migrator, V2_1_0_054__ManagedRuntimeRelease().version).createBaseline()
     val ctx = dslContext!!
@@ -29,11 +35,19 @@ internal class V2_1_0_055__SourceConfigurationRevisionTest : AbstractConfigsData
     ctx.execute("INSERT INTO organization (id, name, email) VALUES (?, 'test', 'test@example.com')", organization)
     ctx.execute(
       "INSERT INTO workspace (id, name, slug, initial_setup_complete, organization_id, dataplane_group_id) VALUES (?, 'test', ?, true, ?, (SELECT id FROM dataplane_group LIMIT 1))",
-      workspace, workspace.toString(), organization,
+      workspace,
+      workspace.toString(),
+      organization,
     )
     ctx.execute("INSERT INTO actor_definition (id, name, actor_type) VALUES (?, 'test', 'source')", definition)
-    ctx.execute("INSERT INTO actor (id, workspace_id, actor_definition_id, name, configuration, actor_type) VALUES (?, ?, ?, 'test', '{}'::jsonb, 'source')", actor, workspace, definition)
+    ctx.execute(
+      "INSERT INTO actor (id, workspace_id, actor_definition_id, name, configuration, actor_type) VALUES (?, ?, ?, 'test', '{}'::jsonb, 'source')",
+      actor,
+      workspace,
+      definition,
+    )
     migrator.migrate()
+
     fun revision() = ctx.fetchValue("SELECT configuration_revision FROM actor WHERE id = ?", actor)
     val initial = revision()
     assertNotNull(initial)

@@ -545,8 +545,9 @@ class TemporalClient(
         .withWorkspaceId(workspaceId)
         .withDockerImage(config.dockerImage)
         .withCredentialRuntimeImage(config.credentialRuntimeImage)
-        .also { launcher -> config.additionalProperties["managedCredentialSelection"]?.let { launcher.setAdditionalProperty("managedCredentialSelection", it) } }
-        .withProtocolVersion(config.protocolVersion)
+        .also { launcher ->
+          config.additionalProperties["managedCredentialSelection"]?.let { launcher.setAdditionalProperty("managedCredentialSelection", it) }
+        }.withProtocolVersion(config.protocolVersion)
         .withIsCustomConnector(config.isCustomConnector)
         .withPriority(WorkloadPriority.HIGH)
 
@@ -590,8 +591,9 @@ class TemporalClient(
         .withWorkspaceId(workspaceId)
         .withDockerImage(config.getDockerImage())
         .withCredentialRuntimeImage(config.credentialRuntimeImage)
-        .also { launcher -> config.additionalProperties["managedCredentialSelection"]?.let { launcher.setAdditionalProperty("managedCredentialSelection", it) } }
-        .withProtocolVersion(config.getProtocolVersion())
+        .also { launcher ->
+          config.additionalProperties["managedCredentialSelection"]?.let { launcher.setAdditionalProperty("managedCredentialSelection", it) }
+        }.withProtocolVersion(config.getProtocolVersion())
         .withIsCustomConnector(config.getIsCustomConnector())
         .withPriority(priority)
     val input =

@@ -143,14 +143,17 @@ class DefaultSyncJobFactory(
     // The immutable managed selection is based on the stored source, not on
     // mutable OAuth/config injections applied while preparing a workload.
     if (sourceVersion.additionalProperties["managedRuntimePin"] == null &&
-      io.airbyte.config.secrets.AccountCredentialReferences.find(sourceConnection.configuration).isEmpty()
+      io.airbyte.config.secrets.AccountCredentialReferences
+        .find(sourceConnection.configuration)
+        .isEmpty()
     ) {
-      val sourceConfiguration = oAuthConfigSupplier.injectSourceOAuthParameters(
-        sourceConnection.sourceDefinitionId,
-        sourceConnection.sourceId,
-        sourceConnection.workspaceId,
-        sourceConnection.configuration,
-      )
+      val sourceConfiguration =
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          sourceConnection.sourceDefinitionId,
+          sourceConnection.sourceId,
+          sourceConnection.workspaceId,
+          sourceConnection.configuration,
+        )
       sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
     }
 

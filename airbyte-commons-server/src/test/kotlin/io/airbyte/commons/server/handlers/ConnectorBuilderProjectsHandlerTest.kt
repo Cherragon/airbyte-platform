@@ -8,6 +8,8 @@ import com.fasterxml.jackson.core.JsonProcessingException
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.databind.node.ObjectNode
+import io.airbyte.api.problems.throwable.generated.BadRequestProblem
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.api.server.generated.models.BaseActorDefinitionVersionInfo
 import io.airbyte.api.server.generated.models.BuilderProjectForDefinitionRequestBody
 import io.airbyte.api.server.generated.models.BuilderProjectOauthConsentRequest
@@ -32,6 +34,7 @@ import io.airbyte.api.server.generated.models.ExistingConnectorBuilderProjectWit
 import io.airbyte.api.server.generated.models.OAuthConsentRead
 import io.airbyte.api.server.generated.models.WorkspaceIdRequestBody
 import io.airbyte.commons.constants.AirbyteCatalogConstants.AIRBYTE_SOURCE_DECLARATIVE_MANIFEST_IMAGE
+import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.json.Jsons.clone
 import io.airbyte.commons.json.Jsons.deserialize
 import io.airbyte.commons.json.Jsons.emptyObject
@@ -59,14 +62,19 @@ import io.airbyte.config.secrets.persistence.RuntimeSecretPersistenceFactory
 import io.airbyte.config.specs.RemoteDefinitionsProvider
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.repositories.entities.DeclarativeManifestImageVersion
+import io.airbyte.data.repositories.entities.ManagedRuntimeRelease
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.ConnectorBuilderService
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import io.airbyte.data.services.ManagedBuilderRelease
+import io.airbyte.data.services.ManagedRuntimeDocument
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.data.services.SecretPersistenceConfigService
 import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.WorkspaceService
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.TestClient
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.oauth.OAuthImplementationFactory
 import io.airbyte.oauth.declarative.DeclarativeOAuthFlow
 import io.airbyte.protocol.models.v0.AdvancedAuth
@@ -77,9 +85,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.net.URI
 import java.net.http.HttpClient
 import java.time.OffsetDateTime
@@ -154,6 +164,30 @@ internal class ConnectorBuilderProjectsHandlerTest {
       """.trimIndent(),
     )
 
+  private val managedRuntimeInventory =
+    ManagedRuntimeInventory(
+      AirbyteCredentialAuthorityConfig(
+        runtimeInventory =
+          Jsons.serialize(
+            ManagedRuntimeDocument(
+              releases = listOf(MANAGED_RUNTIME),
+              builder =
+                listOf(
+                  ManagedBuilderRelease(
+                    "builder-1",
+                    A_WORKSPACE_ID,
+                    MANAGED_PROJECT_ID,
+                    ManagedRuntimeInventory.digest(A_MANIFEST),
+                    ManagedRuntimeInventory.digest(jsonNode(MANAGED_SPEC)),
+                    MANAGED_RUNTIME.releaseId,
+                  ),
+                ),
+            ),
+          ),
+      ),
+      mockk(relaxed = true),
+    )
+
   @BeforeEach
   fun setUp() {
     declarativeManifestImageVersionService =
@@ -204,6 +238,7 @@ internal class ConnectorBuilderProjectsHandlerTest {
         remoteDefinitionsProvider,
         oauthImplementationFactory,
         runtimeSecretPersistenceFactory,
+        managedRuntimeInventory,
       )
 
     every { manifestInjector.getCdkVersion(any()) } returns A_CDK_VERSION
@@ -1394,6 +1429,70 @@ internal class ConnectorBuilderProjectsHandlerTest {
   }
 
   @Test
+  fun `an approved project publishes and shows its exact runtime, and other projects keep the default one`() {
+    setupManagedProject()
+    val published = mutableListOf<ActorDefinitionVersion>()
+    every { sourceService.writeCustomConnectorMetadata(any(), capture(published), any(), any()) } returns Unit
+
+    val image = "${MANAGED_RUNTIME.repository}:${MANAGED_RUNTIME.version}@${MANAGED_RUNTIME.digest}"
+    val otherProject = UUID.randomUUID()
+    for (projectId in listOf(MANAGED_PROJECT_ID, otherProject)) {
+      connectorBuilderProjectsHandler.publishConnectorBuilderProject(anyConnectorBuilderProjectRequest(projectId, A_WORKSPACE_ID, A_NAME))
+    }
+
+    assertEquals(listOf(MANAGED_RUNTIME.version, A_DECLARATIVE_MANIFEST_IMAGE_VERSION.imageVersion), published.map { it.dockerImageTag })
+    assertEquals(listOf(MANAGED_RUNTIME.repository, AIRBYTE_SOURCE_DECLARATIVE_MANIFEST_IMAGE), published.map { it.dockerRepository })
+    val pin = jsonNode(published[0].additionalProperties["managedRuntimePin"])
+    assertEquals(listOf("builder-1", image), listOf(pin.path("approvalId").asText(), pin.path("image").asText()))
+    assertEquals(emptyMap<String, Any>(), published[1].additionalProperties)
+    assertEquals(listOf(image, A_BASE_IMAGE), listOf(MANAGED_PROJECT_ID, otherProject).map { baseImage(it) })
+  }
+
+  @Test
+  fun `an approved project cannot publish anything it was not approved for`() {
+    setupManagedProject()
+    val approved = anyConnectorBuilderProjectRequest(MANAGED_PROJECT_ID, A_WORKSPACE_ID)
+
+    listOf(
+      approved.copy(initialDeclarativeManifest = anyInitialManifest().copy(manifest = jsonNode(mapOf("changed" to true)))),
+      approved.copy(componentsFileContent = A_CUSTOM_COMPONENTS_FILE_CONTENT),
+    ).forEach { request ->
+      assertThrows<UnprocessableEntityProblem> { connectorBuilderProjectsHandler.publishConnectorBuilderProject(request) }
+    }
+    every { manifestInjector.getCdkVersion(any()) } returns Version("7.54.0")
+    assertThrows<UnprocessableEntityProblem> { connectorBuilderProjectsHandler.publishConnectorBuilderProject(approved) }
+    verify(exactly = 0) { sourceService.writeCustomConnectorMetadata(any(), any(), any(), any()) }
+  }
+
+  @Test
+  fun `a base image request needs a complete scope and a project of that workspace`() {
+    setupManagedProject()
+    assertThrows<BadRequestProblem> {
+      connectorBuilderProjectsHandler.getDeclarativeManifestBaseImage(
+        DeclarativeManifestRequestBody(manifest = A_MANIFEST, builderProjectId = MANAGED_PROJECT_ID),
+      )
+    }
+    assertThrows<ConfigNotFoundException> { baseImage(MANAGED_PROJECT_ID, UUID.randomUUID()) }
+  }
+
+  private fun setupManagedProject() {
+    every { uuidSupplier.get() } returns A_SOURCE_DEFINITION_ID
+    every { manifestInjector.createDeclarativeManifestConnectorSpecification(any()) } returns MANAGED_SPEC
+    every { manifestInjector.getCdkVersion(any()) } returns Version("7.0.0")
+    every { connectorBuilderService.getConnectorBuilderProject(any(), any()) } answers {
+      generateBuilderProject().withBuilderProjectId(firstArg()).withWorkspaceId(A_WORKSPACE_ID)
+    }
+  }
+
+  private fun baseImage(
+    projectId: UUID,
+    workspaceId: UUID = A_WORKSPACE_ID,
+  ) = connectorBuilderProjectsHandler
+    .getDeclarativeManifestBaseImage(
+      DeclarativeManifestRequestBody(manifest = A_MANIFEST, workspaceId = workspaceId, builderProjectId = projectId, spec = A_SPEC),
+    ).baseImage
+
+  @Test
   fun testGetConnectorBuilderProjectIdBySourceDefinitionId() {
     val actorDefinitionId = UUID.randomUUID()
     val projectId = UUID.randomUUID()
@@ -2093,6 +2192,10 @@ internal class ConnectorBuilderProjectsHandlerTest {
   }
 
   companion object {
+    private val MANAGED_PROJECT_ID: UUID = UUID.randomUUID()
+    private val MANAGED_RUNTIME =
+      ManagedRuntimeRelease("cdk-753", major = 7, version = "7.53.0", repository = "registry.example/runtime", digest = "sha256:${"a".repeat(64)}")
+    private val MANAGED_SPEC: ConnectorSpecification = ConnectorSpecification().withDocumentationUrl(URI.create("http://documentation.url"))
     private val A_SOURCE_DEFINITION_ID: UUID = UUID.randomUUID()
     private val A_BUILDER_PROJECT_ID: UUID = UUID.randomUUID()
     private val A_WORKSPACE_ID: UUID = UUID.randomUUID()

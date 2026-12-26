@@ -819,7 +819,6 @@ interface SecretsManagerConfig {
   fun toEnvVarMap(): Map<String, String>
 }
 
-
 /**
  * The external service that owns connected accounts. Off by default.
  *

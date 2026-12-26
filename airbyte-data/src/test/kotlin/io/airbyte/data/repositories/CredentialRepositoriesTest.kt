@@ -7,11 +7,11 @@ package io.airbyte.data.repositories
 import io.airbyte.data.repositories.entities.CredentialAttempt
 import io.airbyte.data.repositories.entities.ManagedRuntimeRelease
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
-import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -21,7 +21,9 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
 
   @AfterEach
   fun cleanUp() {
-    jooqDslContext.execute("TRUNCATE credential_attempt, account_workspace_mapping, managed_runtime_release, managed_runtime_approval, workload, workspace CASCADE")
+    jooqDslContext.execute(
+      "TRUNCATE credential_attempt, account_workspace_mapping, managed_runtime_release, managed_runtime_approval, workload, workspace CASCADE",
+    )
   }
 
   @Test

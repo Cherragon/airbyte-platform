@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Proves that Airbyte runs connectors with accounts held by an external service.
 
-Usage: prove.py <work-dir> [postgres] [gmail] [outage] [disconnected] [revoked] [secrets]
+Usage: prove.py <work-dir> [versions] [unmanaged] [postgres] [refresh] [fencing] [gmail] [outage] [disconnected] [revoked] [secrets]
 
 Uses the cluster made by up.sh with the same work directory. With no names it runs every scenario.
+`versions` only selects the connector releases, so that inventory.py can measure and approve them.
 """
 
 import base64
@@ -18,7 +19,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 WORK = Path(sys.argv[1]).resolve()
-SCENARIOS = sys.argv[2:] or ["postgres", "gmail", "outage", "disconnected", "revoked", "secrets"]
+SCENARIOS = sys.argv[2:] or ["unmanaged", "postgres", "refresh", "fencing", "gmail", "outage", "disconnected", "revoked", "secrets"]
 
 TENANT, WORKSPACE = "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001", "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001"
 POSTGRES_ACCOUNT, GMAIL_ACCOUNT = "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01", "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a02"
@@ -79,13 +80,12 @@ class Airbyte:
             check(False, f"call {path}", f"{status} {json.dumps(response)[:1500]}")
         return response
 
-    def source(self, name, definition, config, binding, profile):
+    def source(self, name, definition, config, binding=None, profile=None):
         body = {
             "workspaceId": self.workspace,
             "sourceDefinitionId": definition,
             "connectionConfiguration": config,
-            "credentialBindings": [{"bindingId": binding, "profile": profile}],
-        }
+        } | ({"credentialBindings": [{"bindingId": binding, "profile": profile}]} if binding else {})
         result = self("scheduler/sources/check_connection", body)
         check(result["status"] == "succeeded", "CHECK works before the source is saved", json.dumps(result)[:1500])
         return self("sources/create", body | {"name": name})
@@ -95,7 +95,7 @@ class Airbyte:
         check(bool(result.get("catalog")), "DISCOVER finds streams", json.dumps(result)[:1500])
         return result
 
-    def connection(self, name, source_id, streams):
+    def connection(self, name, source_id, streams, cursor=None):
         # Rows of an earlier run would look like duplicates.
         sql(f"DROP SCHEMA IF EXISTS {name} CASCADE")
         found = self.discover(source_id)
@@ -103,6 +103,10 @@ class Airbyte:
         for stream in catalog["streams"]:
             selected = stream["stream"]["name"] in streams
             stream["config"] |= {"selected": selected, "syncMode": "full_refresh", "destinationSyncMode": "overwrite"}
+            if cursor:
+                stream["config"] |= {
+                    "syncMode": "incremental", "destinationSyncMode": "append_dedup", "cursorField": [cursor], "primaryKey": [[cursor]],
+                }
         catalog["streams"] = [s for s in catalog["streams"] if s["config"]["selected"]]
         check(len(catalog["streams"]) == len(streams), f"streams {streams} exist")
         destination = self(
@@ -143,6 +147,11 @@ class Airbyte:
         check(job["job"]["status"] == "succeeded", "the sync succeeds", json.dumps(failures(job))[:2000])
         return job
 
+    def refresh(self, connection_id):
+        job = self.wait(self("connections/refresh", {"connectionId": connection_id, "refreshMode": "Truncate"})["job"]["id"])
+        kind, status = job["job"]["configType"], job["job"]["status"]
+        check((kind, status) == ("refresh", "succeeded"), "the refresh succeeds", f"{kind} {status} {json.dumps(failures(job))[:2000]}")
+
 
 def failures(job):
     return [
@@ -181,11 +190,76 @@ def all_attempts_end():
     check(not active, "every job's access has ended", active)
 
 
-def postgres(airbyte):
-    config = {
+def versions(airbyte):
+    for definition, tag in ((SOURCE_POSTGRES, "3.8.11"), (SOURCE_GMAIL, "0.0.52")):
+        airbyte("source_definitions/update", {"sourceDefinitionId": definition, "workspaceId": airbyte.workspace, "dockerImageTag": tag})
+    print("  ok   the connector releases of this proof are selected")
+
+
+def postgres_config():
+    return {
         "database": "example", "schemas": ["shop"], "username": "", "ssl_mode": {"mode": "disable"},
         "replication_method": {"method": "Standard"}, "tunnel_method": {"tunnel_method": "NO_TUNNEL"},
     }
+
+
+def unmanaged(airbyte):
+    """The same connector with a typed login works as it always did."""
+    before = len(journal())
+    config = postgres_config() | {"host": DB, "port": 5432, "username": "postgres", "password": "postgres"}
+    source_id = airbyte.source("pg unmanaged", SOURCE_POSTGRES, config)["sourceId"]
+    connection = airbyte.connection("unmanaged_out", source_id, ["orders"], cursor="id")
+    airbyte.sync(connection)
+    airbyte.refresh(connection)
+    rows = sql("SELECT count(*), count(DISTINCT id) FROM unmanaged_out.orders")
+    check(rows == "1000|1000", "all 1000 rows arrive once", rows)
+    check(not [e for e in journal()[before:] if not e["path"].startswith("/test/")], "the account service is never asked")
+
+
+def postgres_source(airbyte, name):
+    return airbyte.source(name, SOURCE_POSTGRES, postgres_config(), POSTGRES_ACCOUNT, "postgres.login")
+
+
+def refresh(airbyte):
+    connection = airbyte.connection("refresh_out", postgres_source(airbyte, "pg refresh")["sourceId"], ["orders"], cursor="id")
+    airbyte.sync(connection)
+    airbyte.refresh(connection)
+    rows = sql("SELECT count(*), count(DISTINCT id) FROM refresh_out.orders")
+    check(rows == "1000|1000", "all 1000 rows are there once after the refresh", rows)
+    all_attempts_end()
+
+
+def fencing(airbyte):
+    """A job that waits while its source changes must not run with the changed source."""
+    source = postgres_source(airbyte, "pg fencing")
+    connection = airbyte.connection("fencing_out", source["sourceId"], ["orders"])
+    launcher = "deploy/airbyte-workload-launcher"
+    kubectl("-n", "airbyte", "scale", launcher, "--replicas=0")
+    while "workload-launcher" in kubectl("-n", "airbyte", "get", "pods", "-o", "name"):
+        time.sleep(2)
+    before = len(journal())
+    try:
+        job_id = airbyte.start(connection)
+        waiting = "SELECT count(*) FROM workload WHERE type = 'sync' AND status = 'pending'"
+        deadline = time.time() + 180
+        while sql(waiting, "airbyte", "airbyte-db-0", "airbyte", "db-airbyte") == "0" and time.time() < deadline:
+            time.sleep(2)
+        shown = source["connectionConfiguration"] | {"schemas": ["shop", "public"]}
+        airbyte("sources/update", {"sourceId": source["sourceId"], "name": "pg fencing", "connectionConfiguration": shown})
+    finally:
+        kubectl("-n", "airbyte", "scale", launcher, "--replicas=1")
+    job = airbyte.wait(job_id)
+    check(job["job"]["status"] == "failed", "the waiting job does not run", job["job"]["status"])
+    check("Start a new sync" in json.dumps(failures(job)), "it says to start a new sync", json.dumps(failures(job))[:2000])
+    given = [e for e in calls(journal()[before:], "/v1/credentials/resolve") if e["status"] == 200]
+    check(not given, "it never receives the password", given)
+    airbyte.sync(connection)
+    check(sql("SELECT count(*) FROM fencing_out.orders") == "1000", "a new sync runs with the changed source")
+    all_attempts_end()
+
+
+def postgres(airbyte):
+    config = postgres_config()
     reference = f"account:{POSTGRES_ACCOUNT}/postgres.login#password"
     for typed in ({"_secret": reference}, f"secret_coordinate::{reference}"):
         status, _ = airbyte.raw(
@@ -194,7 +268,7 @@ def postgres(airbyte):
         )
         check(status == 422, "a reference typed into a field is refused", status)
 
-    source = airbyte.source("pg", SOURCE_POSTGRES, config, POSTGRES_ACCOUNT, "postgres.login")
+    source = postgres_source(airbyte, "pg")
     source_id = source["sourceId"]
     shown = source["connectionConfiguration"]
     check(shown["username"] == shown["password"] == MASK, "Airbyte shows a mask", shown)
@@ -217,7 +291,7 @@ def postgres(airbyte):
 
 
 def gmail_source(airbyte, name):
-    return airbyte.source(name, SOURCE_GMAIL, {"credentials": {}, "start_date": "2024-12-20T00:00:00Z"}, GMAIL_ACCOUNT, "gmail.oauth")["sourceId"]
+    return airbyte.source(name, SOURCE_GMAIL, {"include_spam_and_trash": False}, GMAIL_ACCOUNT, "gmail.oauth.top-level")["sourceId"]
 
 
 def gmail_count(schema):

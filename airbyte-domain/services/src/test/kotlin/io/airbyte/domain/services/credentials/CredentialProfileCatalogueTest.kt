@@ -6,10 +6,15 @@ package io.airbyte.domain.services.credentials
 
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.ActorDefinitionVersion
+import io.airbyte.config.JobConfig
+import io.airbyte.config.JobSyncConfig
+import io.airbyte.config.RefreshConfig
 import io.airbyte.config.SourceConnection
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
+import io.micronaut.context.BeanProvider
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -34,6 +39,25 @@ class CredentialProfileCatalogueTest {
   fun `the bundled profiles load`() {
     assertEquals(CredentialDeliveryMode.MATERIAL, catalogue.find("postgres.login")?.mode)
     assertEquals(CredentialDeliveryMode.RENEWABLE_TOKEN, catalogue.find("gmail.oauth")?.mode)
+  }
+
+  @Test
+  fun `a service without a database can create it while the feature is off`() {
+    val catalogue =
+      CredentialProfileCatalogue(
+        AirbyteCredentialAuthorityConfig(),
+        BeanProvider { error("There is no database.") },
+        BeanProvider { error("There is no database.") },
+      )
+
+    assertNull(catalogue.find("postgres.login"))
+  }
+
+  @Test
+  fun `bad approvals stop startup while the feature is on`() {
+    assertThrows<IllegalStateException> {
+      CredentialProfileCatalogue(ENABLED, BeanProvider { error("Bad approvals.") }, null as BeanProvider<SecretReferenceService>?)
+    }
   }
 
   @Test
@@ -74,8 +98,12 @@ class CredentialProfileCatalogueTest {
 
   @Test
   fun `queued read fences every persisted configuration revision even when account references are unchanged`() {
-    val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
-      .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+    val source =
+      SourceConnection()
+        .withSourceId(UUID.randomUUID())
+        .withWorkspaceId(UUID.randomUUID())
+        .withSourceDefinitionId(GMAIL)
+        .withConfiguration(using("gmail.oauth"))
     val version = credentialVersion(GMAIL)
     val image = "airbyte/source-gmail:1"
     assertThrows<CredentialBindingRejectedException> { catalogue.jobSelection(source, version, image, true) }
@@ -94,23 +122,69 @@ class CredentialProfileCatalogueTest {
   }
 
   @Test
+  fun `a selection still matches after it was stored with its job`() {
+    for ((definition, profile, image) in listOf(
+      Triple(POSTGRES, "postgres.login", "airbyte/source-postgres:3"),
+      Triple(GMAIL, "gmail.oauth", "airbyte/source-gmail:1"),
+    )) {
+      val source =
+        SourceConnection()
+          .withSourceId(UUID.randomUUID())
+          .withWorkspaceId(UUID.randomUUID())
+          .withSourceDefinitionId(definition)
+          .withConfiguration(using(profile))
+      source.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+      val version = credentialVersion(definition)
+      val job = JobConfig().withSync(JobSyncConfig()).withRefresh(RefreshConfig())
+      val selection = catalogue.jobSelection(source, version, image, true)
+      job.sync.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, selection)
+      job.refresh.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, selection)
+
+      val stored = Jsons.deserialize(Jsons.serialize(job), JobConfig::class.java)
+      for (properties in listOf(stored.sync.additionalProperties, stored.refresh.additionalProperties)) {
+        assertEquals(
+          selection,
+          catalogue.verifyJobSelection(properties[CredentialProfileCatalogue.JOB_SELECTION], source, version, image, true),
+        )
+      }
+    }
+  }
+
+  @Test
   fun `queued job refuses a changed secret coordinate without an actor write`() {
-    val ref = io.airbyte.config.secrets.SecretReferenceConfig(
-      io.airbyte.config.secrets.SecretCoordinate.ExternalSecretCoordinate("reference-v1"),
-    )
+    val ref =
+      io.airbyte.config.secrets.SecretReferenceConfig(
+        io.airbyte.config.secrets.SecretCoordinate
+          .ExternalSecretCoordinate("reference-v1"),
+      )
     val refs = io.mockk.mockk<io.airbyte.domain.services.secrets.SecretReferenceService>()
     var current = ref
     io.mockk.every { refs.getConfigWithSecretReferences(any(), any(), any()) } answers {
-      io.airbyte.config.secrets.ConfigWithSecretReferences(secondArg(), mapOf("$.otherSecret" to current))
+      io.airbyte.config.secrets
+        .ConfigWithSecretReferences(secondArg(), mapOf("$.otherSecret" to current))
     }
-    val withRefs = CredentialProfileCatalogue(ENABLED,
-      io.airbyte.data.services.ManagedRuntimeInventory(ENABLED, io.mockk.mockk(relaxed = true)), refs)
-    val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
-      .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+    val withRefs =
+      CredentialProfileCatalogue(
+        ENABLED,
+        io.airbyte.data.services
+          .ManagedRuntimeInventory(ENABLED, io.mockk.mockk(relaxed = true)),
+        refs,
+      )
+    val source =
+      SourceConnection()
+        .withSourceId(UUID.randomUUID())
+        .withWorkspaceId(UUID.randomUUID())
+        .withSourceDefinitionId(GMAIL)
+        .withConfiguration(using("gmail.oauth"))
     source.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
     val version = credentialVersion(GMAIL)
     val selection = checkNotNull(withRefs.jobSelection(source, version, "airbyte/source-gmail:1", true))
-    current = ref.copy(secretCoordinate = io.airbyte.config.secrets.SecretCoordinate.ExternalSecretCoordinate("reference-v2"))
+    current =
+      ref.copy(
+        secretCoordinate =
+          io.airbyte.config.secrets.SecretCoordinate
+            .ExternalSecretCoordinate("reference-v2"),
+      )
     assertThrows<CredentialBindingRejectedException> {
       withRefs.verifyJobSelection(selection, source, version, "airbyte/source-gmail:1", true)
     }
@@ -120,18 +194,26 @@ class CredentialProfileCatalogueTest {
   @Test
   fun `profile mapping cannot be changed under an existing connector approval`() {
     val original = checkNotNull(CredentialProfileCatalogue::class.java.getResource(CredentialProfileCatalogue.BUNDLED_CATALOGUE)).readText()
-    val changed = java.nio.file.Files.createTempFile("credential-profile", ".yaml")
+    val changed =
+      java.nio.file.Files
+        .createTempFile("credential-profile", ".yaml")
     try {
-      java.nio.file.Files.writeString(changed, original.replace("gmail.readonly", "gmail.modify"))
+      java.nio.file.Files
+        .writeString(changed, original.replace("gmail.readonly", "gmail.modify"))
       val changedCatalogue = catalogue(ENABLED.copy(profilesFile = changed.toString()))
       assertEquals(false, changedCatalogue.supportsProfile(GMAIL, "gmail.oauth"))
-      val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
-        .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+      val source =
+        SourceConnection()
+          .withSourceId(UUID.randomUUID())
+          .withWorkspaceId(UUID.randomUUID())
+          .withSourceDefinitionId(GMAIL)
+          .withConfiguration(using("gmail.oauth"))
       assertThrows<CredentialBindingRejectedException> {
         changedCatalogue.jobSelection(source, credentialVersion(GMAIL), "airbyte/source-gmail:1")
       }
     } finally {
-      java.nio.file.Files.deleteIfExists(changed)
+      java.nio.file.Files
+        .deleteIfExists(changed)
     }
   }
 
@@ -184,9 +266,12 @@ class CredentialProfileCatalogueTest {
     ).forEach { assertThrows<Exception>(it) { CredentialProfileCatalogue.parse(it) } }
   }
 
-  private fun using(profileId: String) = if (profileId == "gmail.oauth") {
-    json("""{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/$profileId#value"},"client_secret":{"_secret":"account:$BINDING/$profileId#value"},"client_refresh_token":{"_secret":"account:$BINDING/$profileId#value"}}}""")
-  } else {
-    json("""{"username":{"_secret":"account:$BINDING/$profileId#username"},"password":{"_secret":"account:$BINDING/$profileId#password"}}""")
-  }
+  private fun using(profileId: String) =
+    if (profileId == "gmail.oauth") {
+      json(
+        """{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/$profileId#value"},"client_secret":{"_secret":"account:$BINDING/$profileId#value"},"client_refresh_token":{"_secret":"account:$BINDING/$profileId#value"}}}""",
+      )
+    } else {
+      json("""{"username":{"_secret":"account:$BINDING/$profileId#username"},"password":{"_secret":"account:$BINDING/$profileId#password"}}""")
+    }
 }

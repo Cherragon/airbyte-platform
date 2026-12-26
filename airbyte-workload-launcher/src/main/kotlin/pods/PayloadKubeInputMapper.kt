@@ -4,8 +4,8 @@
 
 package io.airbyte.workload.launcher.pods
 
-import io.airbyte.commons.workers.config.WorkerConfigs
 import io.airbyte.commons.json.Jsons
+import io.airbyte.commons.workers.config.WorkerConfigs
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.ContainerOrchestratorDevImage
@@ -291,8 +291,10 @@ class PayloadKubeInputMapper(
       require(launcher.credentialRuntimeImage == null) { "Missing managed executable identity." }
       return null
     }
-    require(selection.path("pinnedSourceImage").textValue() == launcher.dockerImage &&
-      selection.path("runtimeImage").textValue() == launcher.credentialRuntimeImage) { "Managed executable identity mismatch." }
+    require(
+      selection.path("pinnedSourceImage").textValue() == launcher.dockerImage &&
+        selection.path("runtimeImage").textValue() == launcher.credentialRuntimeImage,
+    ) { "Managed executable identity mismatch." }
     if (launcher.credentialRuntimeImage == null) return null
     return CredentialRuntime.Identity(
       requireNotNull(selection.path("manifestSha256").textValue()),

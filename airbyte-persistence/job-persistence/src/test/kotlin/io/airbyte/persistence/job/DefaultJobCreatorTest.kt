@@ -5,6 +5,7 @@
 package io.airbyte.persistence.job
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.json.Jsons.clone
 import io.airbyte.commons.json.Jsons.deserialize
 import io.airbyte.commons.json.Jsons.emptyObject
@@ -45,6 +46,7 @@ import io.airbyte.config.persistence.StreamRefreshesRepository
 import io.airbyte.config.persistence.domain.StreamRefresh
 import io.airbyte.config.provider.ResourceRequirementsProvider
 import io.airbyte.db.instance.configs.jooq.generated.enums.RefreshType
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.featureflag.DestResourceOverrides
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.OrchestratorResourceOverrides
@@ -303,6 +305,61 @@ internal class DefaultJobCreatorTest {
     )
 
     verify { jobPersistence.enqueueJob(expectedScope, jobConfig, isScheduled) }
+  }
+
+  @Test
+  fun `a sync and a refresh of a managed source store what they were approved to run`() {
+    val selection = Jsons.jsonNode(mapOf("version" to 3, "configurationRevision" to UUID.randomUUID().toString()))
+    val profiles =
+      mockk<CredentialProfileCatalogue> {
+        every { jobSelection(SOURCE_CONNECTION, SOURCE_DEFINITION_VERSION, SOURCE_IMAGE_NAME, true) } returns selection
+      }
+    jobCreator =
+      DefaultJobCreator(jobPersistence, resourceRequirementsProvider, mFeatureFlagClient, streamRefreshesRepository, null, profiles)
+    val configs = mutableListOf<JobConfig>()
+    every { jobPersistence.enqueueJob(any(), capture(configs), any()) } returns Optional.of(JOB_ID)
+
+    jobCreator.createSyncJob(
+      SOURCE_CONNECTION,
+      DESTINATION_CONNECTION,
+      STANDARD_SYNC,
+      SOURCE_IMAGE_NAME,
+      SOURCE_IMAGE_IS_DEFAULT,
+      SOURCE_PROTOCOL_VERSION,
+      DESTINATION_IMAGE_NAME,
+      DESTINATION_IMAGE_IS_DEFAULT,
+      DESTINATION_PROTOCOL_VERSION,
+      listOf(STANDARD_SYNC_OPERATION),
+      PERSISTED_WEBHOOK_CONFIGS,
+      STANDARD_SOURCE_DEFINITION_WITH_SOURCE_TYPE,
+      STANDARD_DESTINATION_DEFINITION,
+      SOURCE_DEFINITION_VERSION,
+      DESTINATION_DEFINITION_VERSION,
+      WORKSPACE_ID,
+      false,
+    )
+    jobCreator.createRefreshConnection(
+      SOURCE_CONNECTION,
+      DESTINATION_CONNECTION,
+      STANDARD_SYNC,
+      SOURCE_IMAGE_NAME,
+      SOURCE_PROTOCOL_VERSION,
+      DESTINATION_IMAGE_NAME,
+      DESTINATION_PROTOCOL_VERSION,
+      listOf(STANDARD_SYNC_OPERATION),
+      PERSISTED_WEBHOOK_CONFIGS,
+      STANDARD_SOURCE_DEFINITION_WITH_SOURCE_TYPE,
+      STANDARD_DESTINATION_DEFINITION,
+      SOURCE_DEFINITION_VERSION,
+      DESTINATION_DEFINITION_VERSION.withSupportsRefreshes(true),
+      WORKSPACE_ID,
+      listOf(StreamRefresh(UUID.randomUUID(), STANDARD_SYNC.connectionId, "name", "namespace", null, RefreshType.MERGE)),
+    )
+
+    assertEquals(
+      listOf(selection, selection),
+      listOf(configs[0].sync.additionalProperties, configs[1].refresh.additionalProperties).map { it[CredentialProfileCatalogue.JOB_SELECTION] },
+    )
   }
 
   private fun mockResourcesRequirement(expectedSourceType: Optional<String>) {

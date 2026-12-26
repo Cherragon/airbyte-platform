@@ -7,7 +7,10 @@ package io.airbyte.commons.server.handlers
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
 import io.airbyte.api.problems.model.generated.FailedPreconditionData
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.BadRequestProblem
 import io.airbyte.api.problems.throwable.generated.FailedPreconditionProblem
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.api.server.generated.models.BaseActorDefinitionVersionInfo
 import io.airbyte.api.server.generated.models.BuilderProjectForDefinitionRequestBody
 import io.airbyte.api.server.generated.models.BuilderProjectForDefinitionResponse
@@ -38,7 +41,6 @@ import io.airbyte.api.server.generated.models.SourceDefinitionIdBody
 import io.airbyte.api.server.generated.models.WorkspaceIdRequestBody
 import io.airbyte.commons.constants.AirbyteCatalogConstants
 import io.airbyte.commons.json.Jsons
-import io.airbyte.commons.version.Version
 import io.airbyte.commons.server.builder.manifest.processor.ManifestServerManifestProcessor
 import io.airbyte.commons.server.errors.NotFoundException
 import io.airbyte.commons.server.handlers.helpers.BuilderProjectUpdater
@@ -46,6 +48,7 @@ import io.airbyte.commons.server.handlers.helpers.DeclarativeSourceManifestInjec
 import io.airbyte.commons.server.handlers.helpers.OAuthHelper.mapToCompleteOAuthResponse
 import io.airbyte.commons.server.handlers.helpers.OAuthHelper.updateOauthConfigToAcceptAdditionalUserInputProperties
 import io.airbyte.commons.version.AirbyteProtocolVersion
+import io.airbyte.commons.version.Version
 import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.config.ConfigNotFoundType
 import io.airbyte.config.ConnectorBuilderProject
@@ -63,9 +66,13 @@ import io.airbyte.config.secrets.persistence.RuntimeSecretPersistenceFactory
 import io.airbyte.config.specs.RemoteDefinitionsProvider
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.repositories.entities.DeclarativeManifestImageVersion
+import io.airbyte.data.repositories.entities.ManagedRuntimeRelease
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.ConnectorBuilderService
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import io.airbyte.data.services.ManagedBuilderNotApprovedException
+import io.airbyte.data.services.ManagedBuilderRelease
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.data.services.SecretPersistenceConfigService
 import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.WorkspaceService
@@ -115,7 +122,7 @@ open class ConnectorBuilderProjectsHandler
     private val remoteDefinitionsProvider: RemoteDefinitionsProvider,
     @param:Named("oauthImplementationFactory") private val oAuthImplementationFactory: OAuthImplementationFactory,
     private val runtimeSecretPersistenceFactory: RuntimeSecretPersistenceFactory,
-    private val managedRuntimeInventory: io.airbyte.data.services.ManagedRuntimeInventory? = null,
+    private val managedRuntimeInventory: ManagedRuntimeInventory? = null,
   ) {
     private fun getProjectDetailsWithoutBaseAdvInfo(project: ConnectorBuilderProject): ConnectorBuilderProjectDetailsRead =
       ConnectorBuilderProjectDetailsRead(
@@ -422,7 +429,7 @@ open class ConnectorBuilderProjectsHandler
       projectId: UUID,
     ): UUID {
       val connectorSpecification = manifestInjector.createDeclarativeManifestConnectorSpecification(spec)
-      val (approval, runtime) = resolveManagedBuilder(workspaceId, projectId, manifest, Jsons.jsonNode(connectorSpecification), componentFileContent)
+      val (approval, runtime) = resolveManagedBuilder(workspaceId, projectId, manifest, connectorSpecification, componentFileContent)
       val actorDefinitionId = uuidSupplier.get()
       val source =
         StandardSourceDefinition()
@@ -447,13 +454,18 @@ open class ConnectorBuilderProjectsHandler
           .withSupportsFileTransfer(manifestHasFileUploader(manifest))
 
       if (approval != null && runtime != null) {
-        defaultVersion.setAdditionalProperty("managedRuntimePin", Jsons.jsonNode(mapOf(
-          "approvalId" to approval.approvalId,
-          "runtimeReleaseId" to runtime.releaseId,
-          "image" to runtime.image(),
-          "manifestSha256" to approval.manifestSha256,
-          "specSha256" to approval.specSha256,
-        )))
+        defaultVersion.setAdditionalProperty(
+          "managedRuntimePin",
+          Jsons.jsonNode(
+            mapOf(
+              "approvalId" to approval.approvalId,
+              "runtimeReleaseId" to runtime.releaseId,
+              "image" to runtime.image(),
+              "manifestSha256" to approval.manifestSha256,
+              "specSha256" to approval.specSha256,
+            ),
+          ),
+        )
       }
       // Scope connector to the organization if present, otherwise scope to the workspace.
       val organizationId = workspaceService.getOrganizationIdFromWorkspaceId(workspaceId)
@@ -508,9 +520,9 @@ open class ConnectorBuilderProjectsHandler
       try {
         val project = connectorBuilderService.getConnectorBuilderProject(requestBody.builderProjectId, false)
         validateProjectUnderRightWorkspace(project, requestBody.workspaceId)
-        require(managedRuntimeInventory?.document?.builder?.none {
-          it.projectId == requestBody.builderProjectId && it.workspaceId == requestBody.workspaceId
-        } != false) { "Managed builder test reads require a separately approved Manifest Server." }
+        if (hasManagedApproval(requestBody.workspaceId, requestBody.builderProjectId)) {
+          throw notApproved("Managed builder test reads require a separately approved Manifest Server.")
+        }
         val secretPersistenceConfig = getSecretPersistenceConfig(project.workspaceId)
         val existingHydratedTestingValues =
           getHydratedTestingValues(project, secretPersistenceConfig.orElse(null)).orElse(Jsons.emptyObject())
@@ -671,14 +683,22 @@ open class ConnectorBuilderProjectsHandler
       val project = declarativeManifestRequestBody.builderProjectId
       val spec = declarativeManifestRequestBody.spec
       val components = declarativeManifestRequestBody.componentsFileContent
-      require((workspace == null && project == null && spec == null && components == null) ||
-        (workspace != null && project != null && spec != null)) { "Managed base image lookup requires workspace, project and specification." }
+      val unscoped = listOf(workspace, project, spec, components).all { it == null }
+      if (!unscoped && listOf(workspace, project, spec).any { it == null }) {
+        throw BadRequestProblem(ProblemMessageData().message("Managed base image lookup requires workspace, project and specification."))
+      }
       if (workspace != null && project != null && spec != null) {
         validateProjectUnderRightWorkspace(project, workspace)
         val preparedSpec = spec.deepCopy<JsonNode>()
         manifestInjector.addInjectedDeclarativeManifest(preparedSpec)
-        val (_, runtime) = resolveManagedBuilder(workspace, project, declarativeManifest,
-          Jsons.jsonNode(manifestInjector.createDeclarativeManifestConnectorSpecification(preparedSpec)), components)
+        val (_, runtime) =
+          resolveManagedBuilder(
+            workspace,
+            project,
+            declarativeManifest,
+            manifestInjector.createDeclarativeManifestConnectorSpecification(preparedSpec),
+            components,
+          )
         if (runtime != null) return DeclarativeManifestBaseImageRead(baseImage = runtime.image())
       }
       val declarativeManifestImageVersion = getImageVersionForManifest(declarativeManifest)
@@ -696,19 +716,32 @@ open class ConnectorBuilderProjectsHandler
       workspaceId: UUID,
       projectId: UUID,
       manifest: JsonNode,
-      preparedSpecification: JsonNode,
+      preparedSpecification: ConnectorSpecification,
       components: String?,
-    ): Pair<io.airbyte.data.services.ManagedBuilderRelease?, io.airbyte.data.repositories.entities.ManagedRuntimeRelease?> {
-      val approval = managedRuntimeInventory?.approvedBuilder(workspaceId, projectId, manifest, preparedSpecification)
-      val runtime = approval?.let { checkNotNull(managedRuntimeInventory?.runtime(it.runtimeReleaseId)) }
-      if (runtime != null) {
-        require(components.isNullOrEmpty()) { "Custom code is not approved for managed builder execution." }
-        val version = manifestInjector.getCdkVersion(manifest)
-        require(version.getMajorVersion()!!.toInt() == runtime.major &&
-          version.lessThanOrEqualTo(Version(runtime.version))) { "Builder runtime version is incompatible." }
+    ): Pair<ManagedBuilderRelease?, ManagedRuntimeRelease?> {
+      if (!hasManagedApproval(workspaceId, projectId)) return null to null
+      val inventory = checkNotNull(managedRuntimeInventory)
+      val approval =
+        try {
+          checkNotNull(inventory.approvedBuilder(workspaceId, projectId, manifest, Jsons.jsonNode(preparedSpecification)))
+        } catch (e: ManagedBuilderNotApprovedException) {
+          throw notApproved(e.message)
+        }
+      val runtime = checkNotNull(inventory.runtime(approval.runtimeReleaseId))
+      if (!components.isNullOrEmpty()) throw notApproved("Custom code is not approved for managed builder execution.")
+      val version = manifestInjector.getCdkVersion(manifest)
+      if (version.getMajorVersion()!!.toInt() != runtime.major || !version.lessThanOrEqualTo(Version(runtime.version))) {
+        throw notApproved("Builder runtime version is incompatible.")
       }
       return approval to runtime
     }
+
+    private fun hasManagedApproval(
+      workspaceId: UUID,
+      projectId: UUID,
+    ): Boolean = managedRuntimeInventory?.document?.builder?.any { it.projectId == projectId && it.workspaceId == workspaceId } == true
+
+    private fun notApproved(message: String?) = UnprocessableEntityProblem(ProblemMessageData().message(message))
 
     private fun getImageVersionForManifest(declarativeManifest: JsonNode): DeclarativeManifestImageVersion {
       val manifestVersion = manifestInjector.getCdkVersion(declarativeManifest)

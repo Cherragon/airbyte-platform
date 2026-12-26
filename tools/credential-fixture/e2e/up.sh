@@ -18,7 +18,7 @@ arch=$(docker version --format "{{.Server.Arch}}")
 cluster=cherragon-credentials-e2e
 node_image=kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f
 google_names=(gmail.googleapis.com oauth2.googleapis.com accounts.google.com)
-runtime_base=${RUNTIME_IMAGE:-cherragon/source-declarative-manifest:managed-local-3} # built from the Python CDK
+runtime_base=${RUNTIME_IMAGE:-cherragon/source-declarative-manifest:managed-local-4} # built from the Python CDK
 runtime_file=$work/runtime-image # the pinned name of the runtime inside the cluster
 export KUBECONFIG=$work/kubeconfig
 
@@ -50,7 +50,7 @@ fixture() {
   cp "$work/ca.pem" "$work/runtime/ca.pem"
   printf 'FROM %s\nUSER root\nCOPY ca.pem /tmp/ca.pem\nRUN cat /tmp/ca.pem >> "$(python -m certifi)"\nUSER airbyte\n' "$runtime_base" >"$work/runtime/Dockerfile"
   docker build -q -t "$local_name" "$work/runtime"
-  load python:3.13-slim postgres:13-alpine airbyte/source-gmail:1.0.2 "$local_name"
+  load python:3.13-slim postgres:13-alpine "$local_name"
   # Airbyte accepts only a pinned runtime, so give the loaded image the name that a registry would.
   version=$(docker run --rm --network none --entrypoint python "$local_name" -c 'from importlib.metadata import version; print(version("airbyte-cdk").split("+")[0])')
   digest=$("${node[@]}" ctr --namespace=k8s.io images list "name==docker.io/$local_name" | awk 'NR == 2 { print $3 }')
@@ -64,7 +64,8 @@ fixture() {
   kubectl -n fixture create configmap credential-fixture --from-file=fixture.py="$here/../fixture.py" \
     --from-file=bindings.json="$here/../bindings.example.json" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n fixture create secret tls credential-fixture-tls --cert="$work/tls.crt" --key="$work/tls.key" --dry-run=client -o yaml | kubectl apply -f -
-  kubectl -n airbyte create configmap credential-authority-ca --from-file=ca.pem="$work/ca.pem" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n airbyte create configmap credential-authority-ca --from-file=ca.pem="$work/ca.pem" \
+    --from-file=profiles.yaml="$here/profiles.yaml" --dry-run=client -o yaml | kubectl apply -f -
   kubectl apply -f "$here/fixture.yaml"
   kubectl -n fixture rollout restart deployment credential-fixture # it reads its settings when it starts
 
@@ -89,7 +90,8 @@ images() {
 install_airbyte() {
   local runtime
   runtime=$(cat "$runtime_file") # its own line, so that a missing file stops the install
-  local inventory=${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE:?Provide exact fixture approvals as a JSON file}
+  local inventory=${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE:-$work/inventory.json}
+  [ -f "$inventory" ] || python3 "$here/inventory.py" "$work" --runtime-only >/dev/null
   python3 - "$inventory" "$runtime" "$work/managed-values.json" <<'PYDATA'
 import json, sys
 with open(sys.argv[1]) as f:

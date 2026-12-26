@@ -16,17 +16,36 @@ python3 tools/credential-fixture/test_fixture.py
    (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
    `docker build -f airbyte-<service>/Dockerfile airbyte-<service>/build/airbyte/docker`).
 2. Build the shared runtime from the Python CDK's `Dockerfile` and tag it
-   `cherragon/source-declarative-manifest:managed-local-3`, or name another tag in `RUNTIME_IMAGE`.
+   `cherragon/source-declarative-manifest:managed-local-4`, or name another tag in `RUNTIME_IMAGE`.
    Connectors keep their published images. A source that renews tokens runs its own manifest on this one.
-3. Start it, then run the scenarios:
+3. Start it. The first install approves only the runtime, because Airbyte has no specifications to measure yet:
 
 ```bash
 tools/credential-fixture/e2e/up.sh <work-dir>
 ```
 
+4. Select the connector releases, measure and approve them, and install again with those approvals:
+
+```bash
+python3 tools/credential-fixture/e2e/prove.py <work-dir> versions
+```
+
+```bash
+python3 tools/credential-fixture/e2e/inventory.py <work-dir>
+```
+
+```bash
+tools/credential-fixture/e2e/up.sh <work-dir> install
+```
+
+5. Run the scenarios:
+
 ```bash
 python3 tools/credential-fixture/e2e/prove.py <work-dir>
 ```
+
+The proof uses its own `e2e/profiles.yaml`. The bundled `gmail.oauth` profile is for Gmail releases that
+choose their login with a `SelectiveAuthenticator`, and the shared runtime does not accept those.
 
 `up.sh` describes how to remove everything again.
 
@@ -52,8 +71,8 @@ Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. 
 IDs cannot be reused for altered artifacts or changed credential profiles. Managed queued READ/REFRESH selections also pin the database-owned source configuration revision and resolved secret coordinates; changing either requires a new sync. The unscoped Builder base-image endpoint only returns the ordinary upstream base. To request an approved managed base, supply workspaceId, builderProjectId and the same pre-injection spec used for publication. Remove/change approvals to refuse old queued
 work, then enqueue new work explicitly. The upstream default-by-major records are not
 modified by this inventory. Standard connectors continue to use the existing path.
-When using the isolated proof, first prepare the images and supply an exact fixture
-inventory through `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` for the install step.
+The isolated proof installs `<work-dir>/inventory.json`, which `e2e/inventory.py` measures.
+Name another file in `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` to use that instead.
 The installer checks its loaded runtime's digest against that inventory; source and
 runtime manifest digests must be measured rather than invented. The local fixture's
 older proof is not evidence for this new release contract.

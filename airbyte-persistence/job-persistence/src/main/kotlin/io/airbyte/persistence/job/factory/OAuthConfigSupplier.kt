@@ -67,7 +67,12 @@ class OAuthConfigSupplier(
     sourceConnectorSpec: ConnectorSpecification?,
   ): JsonNode {
     // Account owns this login; platform OAuth injection must not overwrite the references.
-    if (io.airbyte.config.secrets.AccountCredentialReferences.find(sourceConnectorConfig).isNotEmpty()) return sourceConnectorConfig
+    if (io.airbyte.config.secrets.AccountCredentialReferences
+        .find(sourceConnectorConfig)
+        .isNotEmpty()
+    ) {
+      return sourceConnectorConfig
+    }
     try {
       val sourceDefinition = sourceService.getStandardSourceDefinition(sourceDefinitionId)
       oAuthService

@@ -82,37 +82,44 @@ class WorkloadCredentialHydrator(
         credential to partsOf(opened, attempt, secret)
       }
 
-    val values = references.mapValues { (pointer, reference) ->
-      val parts =
-        partsByCredential[Credential(reference.bindingId, reference.profileId)]
-          ?: throw AccountCredentialException("No access was opened to connected account ${reference.bindingId}.")
-      val part = parts(reference.part)
-        ?: throw AccountCredentialException("Connected account ${reference.bindingId} does not provide ${reference.part}.")
-      val attempt = attemptsByCredential.getValue(Credential(reference.bindingId, reference.profileId))
-      if (attempt.mode == WorkloadCredentialMode.MATERIAL) {
-        val type = attempt.materialFieldTypes[pointer.toString()]
-          ?: throw AccountCredentialException("Credential field is not authorized for material delivery.")
-        materialValue(part, type)
-      } else {
-        part
+    val values =
+      references.mapValues { (pointer, reference) ->
+        val parts =
+          partsByCredential[Credential(reference.bindingId, reference.profileId)]
+            ?: throw AccountCredentialException("No access was opened to connected account ${reference.bindingId}.")
+        val part =
+          parts(reference.part)
+            ?: throw AccountCredentialException("Connected account ${reference.bindingId} does not provide ${reference.part}.")
+        val attempt = attemptsByCredential.getValue(Credential(reference.bindingId, reference.profileId))
+        if (attempt.mode == WorkloadCredentialMode.MATERIAL) {
+          val type =
+            attempt.materialFieldTypes[pointer.toString()]
+              ?: throw AccountCredentialException("Credential field is not authorized for material delivery.")
+          materialValue(part, type)
+        } else {
+          part
+        }
       }
-    }
     renewable.singleOrNull()?.let { attempt ->
       writeAttemptFile(opened, attempt, secrets.getValue(Credential(attempt.bindingId, attempt.profileId)))
     }
     return values
   }
 
-  private fun materialValue(value: JsonNode, type: String): JsonNode =
+  private fun materialValue(
+    value: JsonNode,
+    type: String,
+  ): JsonNode =
     when (type) {
       "STRING" -> value.takeIf { it.isTextual && it.asText().isNotBlank() }
       "JSON_STRING" ->
         when {
           value.isObject || value.isArray -> TextNode.valueOf(Jsons.serialize(value))
-          value.isTextual -> value.takeIf {
-            // Never include a malformed secret in the raised error.
-            runCatching { Jsons.deserialize(it.asText()) }.getOrNull()?.let { parsed -> parsed.isObject || parsed.isArray } == true
-          }
+          value.isTextual ->
+            value.takeIf {
+              // Never include a malformed secret in the raised error.
+              runCatching { Jsons.deserialize(it.asText()) }.getOrNull()?.let { parsed -> parsed.isObject || parsed.isArray } == true
+            }
           else -> null
         }
       "OBJECT" -> value.takeIf { it.isObject }

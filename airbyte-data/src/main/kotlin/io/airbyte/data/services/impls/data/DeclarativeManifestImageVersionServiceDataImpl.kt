@@ -39,7 +39,10 @@ class DeclarativeManifestImageVersionServiceDataImpl(
     return persisted
   }
 
-  override fun registerManagedApproval(approvalId: String, fingerprint: String) {
+  override fun registerManagedApproval(
+    approvalId: String,
+    fingerprint: String,
+  ) {
     managedRepository.registerApproval(approvalId, fingerprint)
     check(managedRepository.approvalFingerprint(approvalId) == fingerprint) {
       "Managed approval ID $approvalId cannot be reused for a different release."

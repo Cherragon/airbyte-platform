@@ -93,13 +93,17 @@ class CredentialBindingServiceTest {
   }
 
   @Test
-  fun `an account that renews tokens needs the shared image`() {
+  fun `an account needs an approved release of the connector`() {
     every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
     val gmail = CredentialBindingRequest(BINDING, "gmail.oauth")
 
-    assertThrows<CredentialBindingRejectedException> {
-      service(ENABLED.copy(runtimeImage = "")).applyBindings(WorkspaceId(UUID.randomUUID()), GMAIL, false, null, json("{}"), listOf(gmail))
-    }
+    val nothingApproved = ENABLED.copy(runtimeInventory = """{"releases":[],"connectors":[],"builder":[]}""")
+
+    val refused =
+      assertThrows<CredentialBindingRejectedException> {
+        service(nothingApproved).applyBindings(WorkspaceId(UUID.randomUUID()), GMAIL, false, null, json("{}"), listOf(gmail))
+      }
+    assertEquals("No exact connector release is approved for this connected account.", refused.message)
   }
 
   @Test
@@ -161,8 +165,7 @@ class CredentialBindingServiceTest {
     assertTrue(error.message!!.contains("https://www.googleapis.com/auth/gmail.readonly"))
   }
 
-  private fun service(config: AirbyteCredentialAuthorityConfig) =
-    CredentialBindingService(config, catalogue(config), mappings, authority)
+  private fun service(config: AirbyteCredentialAuthorityConfig) = CredentialBindingService(config, catalogue(config), mappings, authority)
 
   private fun apply(
     incoming: String,

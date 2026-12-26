@@ -33,7 +33,8 @@ interface CredentialAttemptRepository : CrudRepository<CredentialAttempt, UUID> 
   fun findOpenForFinishedWorkloads(limit: Int): List<CredentialAttempt>
 
   /** Reconcile missed terminal callbacks with the actual disposition, in bounded batches. */
-  @Query("""
+  @Query(
+    """
     UPDATE credential_attempt attempt SET status = finished.intent, updated_at = NOW()
     FROM (
       SELECT candidate.id, CASE WHEN workload.status = 'cancelled' OR workload.id IS NULL THEN 'cancel_pending'
@@ -43,7 +44,9 @@ interface CredentialAttemptRepository : CrudRepository<CredentialAttempt, UUID> 
         AND (workload.id IS NULL OR workload.status IN ('success', 'failure', 'cancelled'))
       ORDER BY candidate.updated_at, candidate.id LIMIT :limit
     ) finished WHERE attempt.id = finished.id AND attempt.status = 'open'
-    """, nativeQuery = true)
+    """,
+    nativeQuery = true,
+  )
   fun requestEndForFinishedWorkloads(limit: Int): Long
 
   /** Persist the requested terminal disposition before asking the remote authority. First intent wins. */
@@ -69,6 +72,8 @@ interface CredentialAttemptRepository : CrudRepository<CredentialAttempt, UUID> 
   fun deferRetry(id: UUID): Long
 
   /** The authority refuses an attempt after its expiry, so nothing needs to be sent for these. */
-  @Query("UPDATE credential_attempt SET status = 'expired', updated_at = NOW() WHERE status IN ('open', 'cancel_pending', 'settle_pending') AND expires_at <= NOW()")
+  @Query(
+    "UPDATE credential_attempt SET status = 'expired', updated_at = NOW() WHERE status IN ('open', 'cancel_pending', 'settle_pending') AND expires_at <= NOW()",
+  )
   fun expireOverdue(): Long
 }

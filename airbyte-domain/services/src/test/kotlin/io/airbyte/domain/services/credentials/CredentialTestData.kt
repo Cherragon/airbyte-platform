@@ -9,14 +9,14 @@ import com.fasterxml.jackson.databind.node.IntNode
 import com.fasterxml.jackson.databind.node.TextNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.ActorDefinitionVersion
-import io.airbyte.protocol.models.v0.ConnectorSpecification
-import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
-import io.mockk.every
-import io.mockk.mockk
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.domain.models.credentials.AccountWorkspace
 import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
+import io.airbyte.protocol.models.v0.ConnectorSpecification
+import io.mockk.every
+import io.mockk.mockk
 import java.util.UUID
 
 internal val POSTGRES = UUID.fromString("decd338e-5647-4c0b-adf4-da0e75f5a750")
@@ -27,12 +27,14 @@ internal val RUNTIME_IMAGE = "registry.example/runtime:7.53.0@sha256:${"a".repea
 internal val SPEC_HASH = ManagedRuntimeInventory.digest(Jsons.jsonNode(ConnectorSpecification()))
 internal val SOURCE = UUID(3, 3)
 internal val WORKSPACE = UUID(4, 4)
-internal fun credentialVersion(definition: UUID): ActorDefinitionVersion = ActorDefinitionVersion()
-  .withActorDefinitionId(definition)
-  .withVersionId(if (definition == POSTGRES) UUID(5, 5) else UUID(6, 6))
-  .withDockerRepository(if (definition == POSTGRES) "airbyte/source-postgres" else "airbyte/source-gmail")
-  .withDockerImageTag(if (definition == POSTGRES) "3" else "1")
-  .withSpec(ConnectorSpecification())
+
+internal fun credentialVersion(definition: UUID): ActorDefinitionVersion =
+  ActorDefinitionVersion()
+    .withActorDefinitionId(definition)
+    .withVersionId(if (definition == POSTGRES) UUID(5, 5) else UUID(6, 6))
+    .withDockerRepository(if (definition == POSTGRES) "airbyte/source-postgres" else "airbyte/source-gmail")
+    .withDockerImageTag(if (definition == POSTGRES) "3" else "1")
+    .withSpec(ConnectorSpecification())
 
 internal fun catalogue(config: AirbyteCredentialAuthorityConfig = ENABLED) =
   CredentialProfileCatalogue(
@@ -40,14 +42,17 @@ internal fun catalogue(config: AirbyteCredentialAuthorityConfig = ENABLED) =
     ManagedRuntimeInventory(config, mockk<DeclarativeManifestImageVersionService>(relaxed = true)),
     mockk<io.airbyte.domain.services.secrets.SecretReferenceService> {
       every { getConfigWithSecretReferences(any(), any(), any()) } answers {
-        io.airbyte.config.secrets.ConfigWithSecretReferences(secondArg(), emptyMap())
+        io.airbyte.config.secrets
+          .ConfigWithSecretReferences(secondArg(), emptyMap())
       }
     },
   )
 
-private val profileHashes = CredentialProfileCatalogue.parse(
-  checkNotNull(CredentialProfileCatalogue::class.java.getResource(CredentialProfileCatalogue.BUNDLED_CATALOGUE)).readText(),
-).associate { it.id to ManagedRuntimeInventory.digest(Jsons.jsonNode(it)) }
+private val profileHashes =
+  CredentialProfileCatalogue
+    .parse(
+      checkNotNull(CredentialProfileCatalogue::class.java.getResource(CredentialProfileCatalogue.BUNDLED_CATALOGUE)).readText(),
+    ).associate { it.id to ManagedRuntimeInventory.digest(Jsons.jsonNode(it)) }
 
 internal val ENABLED =
   AirbyteCredentialAuthorityConfig(
@@ -55,13 +60,24 @@ internal val ENABLED =
     controlUrl = "https://authority/control/v1",
     controlToken = "token",
     dataUrl = "https://authority",
-    runtimeInventory = """
-      {"releases":[{"releaseId":"runtime-753","repository":"registry.example/runtime","major":7,"version":"7.53.0","digest":"sha256:${"a".repeat(64)}"}],
+    runtimeInventory =
+      """
+      {"releases":[{"releaseId":"runtime-753","repository":"registry.example/runtime","major":7,"version":"7.53.0","digest":"sha256:${"a".repeat(
+        64,
+      )}"}],
       "connectors":[
-        {"approvalId":"pg-3","definitionId":"$POSTGRES","sourceImage":"airbyte/source-postgres:3","sourceDigest":"sha256:${"b".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"postgres.login","profileSha256":"${profileHashes.getValue("postgres.login")}"},
-        {"approvalId":"gmail-1","definitionId":"$GMAIL","sourceImage":"airbyte/source-gmail:1","sourceDigest":"sha256:${"c".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"gmail.oauth","profileSha256":"${profileHashes.getValue("gmail.oauth")}","runtimeReleaseId":"runtime-753","manifestSha256":"${"d".repeat(64)}","authenticators":{"/streams/0/retriever/requester/authenticator":"OAuthAuthenticator"}}
+        {"approvalId":"pg-3","definitionId":"$POSTGRES","sourceImage":"airbyte/source-postgres:3","sourceDigest":"sha256:${"b".repeat(
+        64,
+      )}","specSha256":"$SPEC_HASH","profileId":"postgres.login","profileSha256":"${profileHashes.getValue("postgres.login")}"},
+        {"approvalId":"gmail-1","definitionId":"$GMAIL","sourceImage":"airbyte/source-gmail:1","sourceDigest":"sha256:${"c".repeat(
+        64,
+      )}","specSha256":"$SPEC_HASH","profileId":"gmail.oauth","profileSha256":"${profileHashes.getValue(
+        "gmail.oauth",
+      )}","runtimeReleaseId":"runtime-753","manifestSha256":"${"d".repeat(
+        64,
+      )}","authenticators":{"/streams/0/retriever/requester/authenticator":"OAuthAuthenticator"}}
       ]}
-    """.trimIndent(),
+      """.trimIndent(),
   )
 
 internal val POSTGRES_ACCOUNT =
