@@ -13,9 +13,11 @@ import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.AccountWorkspace
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
 import io.airbyte.domain.models.credentials.CredentialAuthorityEndpoint
+import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialJob
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialOperation
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
@@ -38,12 +40,11 @@ private val COLLECTION_WINDOW = Duration.ofMinutes(15)
 /** Longer than any check or schema discovery is allowed to run. */
 private val SHORT_JOB_DURATION = Duration.ofHours(2)
 
-/** Longer than a request to open an attempt can still be on its way after it was given up. */
-private val OPEN_REQUEST_WINDOW = Duration.ofMinutes(5)
-
 private const val OPEN = "open"
 private const val SETTLED = "settled"
 private const val CANCELED = "canceled"
+private const val CANCEL_PENDING = "cancel_pending"
+private const val SETTLE_PENDING = "settle_pending"
 private const val RETRY_BATCH_SIZE = 100
 private val SHA_256_HEX = Regex("^[0-9a-f]{64}$")
 
@@ -77,12 +78,29 @@ class CredentialAttemptService(
     val account =
       workspaceMappings.find(WorkspaceId(job.workspaceId))
         ?: throw CredentialBindingRejectedException("This workspace is not linked to the account service.")
+    val requested = requests.map { it.bindingId to it.profileId }
+    val required = AccountCredentialReferences.find(source.configuration).values.map { it.bindingId to it.profileId }.toSet()
+    if (requested.toSet() != required || requested.size != required.size) {
+      throw CredentialBindingRejectedException("The request must contain exactly the credentials referenced by the workload's source.")
+    }
     val approved = requests.map { it to approvedProfile(it, source) }
+    if (approved.count { (_, profile) -> profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
+      throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
+    }
 
     // The init container restarts with new secrets, so whatever it opened before is of no use now.
     val wanted = requests.map { attemptId(job, it) }.toSet()
     val earlier = repository.findByWorkloadIdAndStatus(job.workloadId, OPEN).associateBy { it.id }
     endAll((earlier - wanted).values, canceled = true)
+    // A restarted init must not coexist with an unconfirmed older grant.
+    val pending =
+      repository.findByWorkloadIdAndStatus(job.workloadId, CANCEL_PENDING) +
+        repository.findByWorkloadIdAndStatus(job.workloadId, SETTLE_PENDING)
+    if (pending.isNotEmpty()) {
+      throw CredentialAuthorityUnavailableException(
+        "Previous credential access for this workload is still being closed. Retry initialization.",
+      )
+    }
 
     return approved.map { (request, profile) -> open(job, account, request, profile, earlier[attemptId(job, request)]) }
   }
@@ -108,7 +126,17 @@ class CredentialAttemptService(
         ?: now
           .plus(if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) jobDuration else COLLECTION_WINDOW)
           .truncatedTo(ChronoUnit.SECONDS)
+    if (!expiresAt.isAfter(now)) throw CredentialBindingRejectedException("The credential attempt has expired.")
+    if (earlier != null &&
+      (earlier.workspaceId != job.workspaceId || earlier.accountTenantId != account.tenantId || earlier.accountWorkspaceId != account.workspaceId)
+    ) {
+      throw CredentialBindingRejectedException("The credential attempt belongs to a different credential authority scope.")
+    }
     if (earlier == null) {
+      // A terminal or pending attempt cannot be reopened with the same ID.
+      if (repository.findById(attemptId).isPresent) {
+        throw CredentialBindingRejectedException("The credential attempt already ended or is being closed.")
+      }
       // Recorded first, so an attempt the authority accepted is always known here and can be ended.
       repository.save(
         CredentialAttempt(
@@ -133,7 +161,14 @@ class CredentialAttemptService(
       mode = profile.mode,
       account = account,
       expiresAt = expiresAt,
-      jobEndsBy = now.plus(jobDuration),
+      jobEndsBy =
+        if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) expiresAt else expiresAt.minus(COLLECTION_WINDOW).plus(jobDuration),
+      materialFieldTypes =
+        if (profile.mode == CredentialDeliveryMode.MATERIAL) {
+          profile.secretFields.keys.associateWith { profile.materialFieldTypes[it] ?: CredentialMaterialType.STRING }
+        } else {
+          emptyMap()
+        },
     )
   }
 
@@ -166,21 +201,33 @@ class CredentialAttemptService(
   ) {
     attempts.forEach { attempt ->
       try {
-        val isKnown = authority.end(AccountWorkspace(attempt.accountTenantId, attempt.accountWorkspaceId), attempt.id, canceled)
-        if (isKnown || !mayStillBeOpening(attempt)) {
-          repository.end(attempt.id, if (canceled) CANCELED else SETTLED)
+        val pending = when (attempt.status) {
+          CANCEL_PENDING, SETTLE_PENDING -> attempt.status
+          OPEN -> {
+            val requested = if (canceled) CANCEL_PENDING else SETTLE_PENDING
+            if (repository.requestEnd(attempt.id, requested) == 0L) return@forEach
+            requested
+          }
+          else -> return@forEach
+        }
+        val cancel = pending == CANCEL_PENDING
+        val isKnown = authority.end(AccountWorkspace(attempt.accountTenantId, attempt.accountWorkspaceId), attempt.id, cancel)
+        if (isKnown) {
+          repository.end(attempt.id, if (cancel) CANCELED else SETTLED, pending)
         } else {
+          // Not found is not terminal evidence: the original remote open may still complete.
+          // Retain intent until acknowledged or the authority-enforced absolute expiry.
           repository.deferRetry(attempt.id)
         }
       } catch (e: Exception) {
         logger.warn(e) { "Could not end credential attempt ${attempt.id}. It will be retried." }
-        repository.deferRetry(attempt.id)
+        // A failing retry-bookkeeping write must not prevent settlement of other grants.
+        runCatching { repository.deferRetry(attempt.id) }.onFailure {
+          logger.warn(it) { "Could not update the credential settlement retry time for ${attempt.id}." }
+        }
       }
     }
   }
-
-  private fun mayStillBeOpening(attempt: CredentialAttempt): Boolean =
-    attempt.createdAt?.isAfter(OffsetDateTime.now().minus(OPEN_REQUEST_WINDOW)) ?: false
 
   private fun approvedProfile(
     request: CredentialAttemptRequest,
@@ -189,15 +236,17 @@ class CredentialAttemptService(
     if (!SHA_256_HEX.matches(request.authenticationDigest)) {
       throw CredentialBindingRejectedException("The authentication digest must be a SHA-256 digest in lower-case hexadecimal.")
     }
-    val isReferenced =
-      AccountCredentialReferences.find(source.configuration).values.any {
-        it.bindingId == request.bindingId && it.profileId == request.profileId
-      }
-    if (!isReferenced) throw CredentialBindingRejectedException("This job's source does not use connected account ${request.bindingId}.")
+    val references =
+      AccountCredentialReferences.find(source.configuration)
+        .filterValues { it.bindingId == request.bindingId && it.profileId == request.profileId }
+    if (references.isEmpty()) throw CredentialBindingRejectedException("This job's source does not use connected account ${request.bindingId}.")
     if (source.isCustomConnector) throw CredentialBindingRejectedException("Custom connectors cannot use connected accounts.")
     val profile =
       catalogue.find(request.profileId)?.takeIf { it.sourceDefinitionId == source.definitionId }
         ?: throw CredentialBindingRejectedException("This connector does not support the credential profile ${request.profileId}.")
+    if (references.any { (pointer, reference) -> profile.secretFields[pointer.toString()] != reference.part }) {
+      throw CredentialBindingRejectedException("The job uses connected account ${request.bindingId} outside its approved fields.")
+    }
     if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN && source.runtimeImage == null) {
       throw CredentialBindingRejectedException("This job does not run on an image that can renew tokens.")
     }

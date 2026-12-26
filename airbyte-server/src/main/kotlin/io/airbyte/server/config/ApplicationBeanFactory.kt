@@ -32,6 +32,7 @@ import io.airbyte.data.services.DestinationService
 import io.airbyte.data.services.OperationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.WorkspaceService
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.featureflag.DestinationTimeoutSeconds
 import io.airbyte.featureflag.FailSyncOnInvalidChecksum
 import io.airbyte.featureflag.FeatureFlagClient
@@ -114,6 +115,7 @@ class ApplicationBeanFactory {
     featureFlagClient: FeatureFlagClient,
     streamRefreshesRepository: StreamRefreshesRepository,
     airbyteWorkerConfig: AirbyteWorkerConfig,
+    credentialProfiles: CredentialProfileCatalogue,
   ): DefaultJobCreator =
     DefaultJobCreator(
       jobPersistence,
@@ -121,6 +123,7 @@ class ApplicationBeanFactory {
       featureFlagClient,
       streamRefreshesRepository,
       airbyteWorkerConfig.kubeJobConfigVariantOverride,
+      credentialProfiles,
     )
 
   @Singleton

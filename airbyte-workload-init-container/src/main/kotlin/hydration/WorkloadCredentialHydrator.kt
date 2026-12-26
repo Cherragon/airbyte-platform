@@ -67,6 +67,10 @@ class WorkloadCredentialHydrator(
       open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, digest(secret)) })
     logger.info { "Opened access to ${opened.attempts.size} connected account(s)." }
 
+    val attemptsByCredential = opened.attempts.associateBy { Credential(it.bindingId, it.profileId) }
+    if (attemptsByCredential.size != opened.attempts.size || attemptsByCredential.keys != secrets.keys) {
+      throw AccountCredentialException("The credential authority did not return exactly the requested accounts.")
+    }
     val renewable = opened.attempts.filter { it.mode == WorkloadCredentialMode.RENEWABLE_TOKEN }
     if (renewable.size > 1) {
       throw AccountCredentialException("A source can use only one connected account with renewable tokens.")
@@ -78,16 +82,46 @@ class WorkloadCredentialHydrator(
         credential to partsOf(opened, attempt, secret)
       }
 
-    return references.mapValues { (_, reference) ->
+    val values = references.mapValues { (pointer, reference) ->
       val parts =
         partsByCredential[Credential(reference.bindingId, reference.profileId)]
           ?: throw AccountCredentialException("No access was opened to connected account ${reference.bindingId}.")
-      TextNode.valueOf(
-        parts(reference.part)
-          ?: throw AccountCredentialException("Connected account ${reference.bindingId} does not provide ${reference.part}."),
-      )
+      val part = parts(reference.part)
+        ?: throw AccountCredentialException("Connected account ${reference.bindingId} does not provide ${reference.part}.")
+      val attempt = attemptsByCredential.getValue(Credential(reference.bindingId, reference.profileId))
+      if (attempt.mode == WorkloadCredentialMode.MATERIAL) {
+        val type = attempt.materialFieldTypes[pointer.toString()]
+          ?: throw AccountCredentialException("Credential field is not authorized for material delivery.")
+        materialValue(part, type)
+      } else {
+        part
+      }
     }
+    renewable.singleOrNull()?.let { attempt ->
+      writeAttemptFile(opened, attempt, secrets.getValue(Credential(attempt.bindingId, attempt.profileId)))
+    }
+    return values
   }
+
+  private fun materialValue(value: JsonNode, type: String): JsonNode =
+    when (type) {
+      "STRING" -> value.takeIf { it.isTextual && it.asText().isNotBlank() }
+      "JSON_STRING" ->
+        when {
+          value.isObject || value.isArray -> TextNode.valueOf(Jsons.serialize(value))
+          value.isTextual -> value.takeIf {
+            // Never include a malformed secret in the raised error.
+            runCatching { Jsons.deserialize(it.asText()) }.getOrNull()?.let { parsed -> parsed.isObject || parsed.isArray } == true
+          }
+          else -> null
+        }
+      "OBJECT" -> value.takeIf { it.isObject }
+      "ARRAY" -> value.takeIf { it.isArray }
+      "INTEGER" -> value.takeIf { it.isIntegralNumber }
+      "NUMBER" -> value.takeIf { it.isNumber }
+      "BOOLEAN" -> value.takeIf { it.isBoolean }
+      else -> null
+    } ?: throw AccountCredentialException("Credential material does not match the approved field type.")
 
   private fun open(credentials: List<WorkloadCredentialRequest>): WorkloadCredentialsOpenResponse =
     try {
@@ -101,22 +135,23 @@ class WorkloadCredentialHydrator(
     opened: WorkloadCredentialsOpenResponse,
     attempt: WorkloadCredentialAttempt,
     secret: String,
-  ): (String) -> String? =
+  ): (String) -> JsonNode? =
     when (attempt.mode) {
       WorkloadCredentialMode.MATERIAL -> authorityClient.resolve(opened, attempt, secret)::get
       WorkloadCredentialMode.FIXED_TOKEN -> {
+        val startedAt = OffsetDateTime.now()
         val token = authorityClient.token(opened, attempt, secret)
         val expiresIn = token.expiresIn
-        if (expiresIn != null && OffsetDateTime.now().plus(expiresIn).isBefore(attempt.jobEndsBy)) {
+        val tokenExpiresAt = startedAt.plus(expiresIn)
+        if (!tokenExpiresAt.isAfter(OffsetDateTime.now()) || tokenExpiresAt.isBefore(attempt.jobEndsBy)) {
           throw AccountCredentialException(
             "The access token for connected account ${attempt.bindingId} expires in ${expiresIn.pretty()}, which is before this job could end.",
           )
         }
-        { token.value }
+        { TextNode.valueOf(token.value) }
       }
       WorkloadCredentialMode.RENEWABLE_TOKEN -> {
-        writeAttemptFile(opened, attempt, secret);
-        { MANAGED_CREDENTIAL_PLACEHOLDER }
+        { TextNode.valueOf(MANAGED_CREDENTIAL_PLACEHOLDER) }
       }
     }
 

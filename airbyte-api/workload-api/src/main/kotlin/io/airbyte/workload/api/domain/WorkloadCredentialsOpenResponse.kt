@@ -38,6 +38,8 @@ data class WorkloadCredentialAttempt(
   /** The latest the job can still be running. */
   @Schema(required = true)
   var jobEndsBy: OffsetDateTime = OffsetDateTime.MIN,
+  /** Platform-approved JSON representation by connector configuration pointer. */
+  var materialFieldTypes: Map<String, String> = emptyMap(),
 )
 
 enum class WorkloadCredentialMode {

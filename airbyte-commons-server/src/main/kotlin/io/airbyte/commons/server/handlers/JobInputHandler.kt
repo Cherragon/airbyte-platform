@@ -98,6 +98,7 @@ open class JobInputHandler(
       val config = getJobSyncConfig(jobId, job.config)
 
       var sourceVersion: ActorDefinitionVersion? = null
+      var sourceCredentialRuntime: String? = null
 
       val connectionId = UUID.fromString(job.scope)
       val standardSync = connectionService.getStandardSync(connectionId)
@@ -121,6 +122,12 @@ open class JobInputHandler(
             source.workspaceId,
             source.sourceId,
           )
+        sourceCredentialRuntime = credentialProfiles.jobRuntime(
+          config.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION],
+          source,
+          checkNotNull(sourceVersion),
+          ActorDefinitionVersionHelper.getDockerImageName(checkNotNull(sourceVersion)),
+        )
         val sourceConfiguration = getSourceConfiguration(source)
         val sourceConfigWithInlinedRefs: JsonNode = sourceConfiguration.toInlined().value
         attemptSyncConfig.sourceConfiguration = sourceConfigWithInlinedRefs
@@ -154,6 +161,7 @@ open class JobInputHandler(
           sourceVersion,
           attemptSyncConfig.sourceConfiguration,
           sourceDefinitionName,
+          sourceCredentialRuntime,
         )
 
       val destinationLauncherConfig =
@@ -306,6 +314,11 @@ open class JobInputHandler(
         .withIsDestinationCustomConnector(refreshConfig.isDestinationCustomConnector)
         .withWebhookOperationConfigs(refreshConfig.webhookOperationConfigs)
         .withWorkspaceId(refreshConfig.workspaceId)
+        .also { sync ->
+          refreshConfig.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION]?.let {
+            sync.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
+          }
+        }
     } else {
       throw IllegalStateException(
         String.format(
@@ -341,6 +354,7 @@ open class JobInputHandler(
     @Nullable sourceVersion: ActorDefinitionVersion?,
     sourceConfiguration: JsonNode,
     sourceDefinitionName: String?,
+    sourceCredentialRuntime: String?,
   ): IntegrationLauncherConfig {
     val configReplacer = ConfigReplacer()
 
@@ -351,7 +365,7 @@ open class JobInputHandler(
         .withConnectionId(connectionId)
         .withWorkspaceId(config.workspaceId)
         .withDockerImage(config.sourceDockerImage)
-        .withCredentialRuntimeImage(credentialProfiles.runtimeImageFor(sourceConfiguration))
+        .withCredentialRuntimeImage(sourceCredentialRuntime)
         .withConnectorDefinitionName(sourceDefinitionName)
         .withProtocolVersion(config.sourceProtocolVersion)
         .withIsCustomConnector(config.isSourceCustomConnector)

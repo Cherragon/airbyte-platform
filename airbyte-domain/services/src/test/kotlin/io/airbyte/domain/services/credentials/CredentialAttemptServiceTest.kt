@@ -24,13 +24,18 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.util.Optional
 import java.util.UUID
 
 class CredentialAttemptServiceTest {
   private val mappings: AccountWorkspaceMappingService = mockk { every { find(any()) } returns ACCOUNT }
   private val authority: CredentialAuthority = mockk(relaxed = true) { every { end(any(), any(), any()) } returns true }
   private val repository: CredentialAttemptRepository =
-    mockk(relaxed = true) { every { save(any<CredentialAttempt>()) } answers { firstArg() } }
+    mockk(relaxed = true) {
+      every { save(any<CredentialAttempt>()) } answers { firstArg() }
+      every { findById(any()) } returns Optional.empty()
+      every { requestEnd(any(), any()) } returns 1L
+    }
   private val service = CredentialAttemptService(ENABLED, CredentialProfileCatalogue(ENABLED), mappings, authority, repository)
 
   private val digest = "a".repeat(64)
@@ -74,6 +79,9 @@ class CredentialAttemptServiceTest {
     assertRejected(sync(custom = "null"), loginRequest)
     assertRejected(sync(definition = GMAIL), loginRequest)
     assertRejected(sync(), loginRequest.copy(authenticationDigest = "not a digest"))
+    assertThrows<CredentialBindingRejectedException> { service.open(sync(), emptyList()) }
+    assertThrows<CredentialBindingRejectedException> { service.open(sync(), listOf(loginRequest, loginRequest)) }
+    assertRejected(sync().let { it.copy(inputPayload = it.inputPayload.replace("\"password\": {", "\"unapproved\": {")) }, loginRequest)
     verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
 
@@ -94,7 +102,7 @@ class CredentialAttemptServiceTest {
     service.open(sync(), listOf(loginRequest))
 
     verify { authority.end(ACCOUNT, earlier.id, true) }
-    verify { repository.end(earlier.id, "canceled") }
+    verify { repository.end(earlier.id, "canceled", "cancel_pending") }
   }
 
   @Test
@@ -129,9 +137,21 @@ class CredentialAttemptServiceTest {
 
     service.endForWorkload("workload", canceled = true)
 
-    verify(exactly = 0) { repository.end(opening.id, any()) }
+    verify(exactly = 0) { repository.end(opening.id, any(), any()) }
     verify { repository.deferRetry(opening.id) }
-    verify { repository.end(neverOpened.id, "canceled") }
+    verify(exactly = 0) { repository.end(neverOpened.id, any(), any()) }
+    verify { repository.deferRetry(neverOpened.id) }
+  }
+
+  @Test
+  fun `an unresolved cancellation is retried with its original terminal intent`() {
+    val pending = attempt().apply { status = "cancel_pending" }
+    every { repository.findOpenForFinishedWorkloads(any()) } returns listOf(pending)
+
+    service.endLeftOver()
+
+    verify { authority.end(ACCOUNT, pending.id, true) }
+    verify { repository.end(pending.id, "canceled", "cancel_pending") }
   }
 
   @Test
@@ -147,8 +167,8 @@ class CredentialAttemptServiceTest {
     switchedOff.endForWorkload("workload", canceled = false)
     switchedOff.endLeftOver()
 
-    verify { repository.end(finished.id, "settled") }
-    verify { repository.end(leftOver.id, "settled") }
+    verify { repository.end(finished.id, "settled", "settle_pending") }
+    verify { repository.end(leftOver.id, "settled", "settle_pending") }
   }
 
   @Test
@@ -160,9 +180,9 @@ class CredentialAttemptServiceTest {
 
     service.endForWorkload("workload", canceled = false)
 
-    verify(exactly = 0) { repository.end(stuck.id, any()) }
+    verify(exactly = 0) { repository.end(stuck.id, any(), any()) }
     verify { repository.deferRetry(stuck.id) }
-    verify { repository.end(fine.id, "settled") }
+    verify { repository.end(fine.id, "settled", "settle_pending") }
   }
 
   @Test

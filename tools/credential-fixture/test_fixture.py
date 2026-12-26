@@ -60,6 +60,23 @@ class FixtureTest(unittest.TestCase):
     def resolve(self, attempt):
         return self.call("POST", "/v1/credentials/resolve", json.dumps(attempt), {"Content-Type": "application/json"})
 
+    def test_settlement_before_open_is_terminal_and_scope_bound(self):
+        attempt_id = str(uuid.uuid4())
+        body = {
+            **SCOPE,
+            "binding_id": GMAIL,
+            "attempt_id": attempt_id,
+            "operation_id": str(uuid.uuid4()),
+            "operation": "read",
+            "authentication_digest": hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),
+            "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(),
+        }
+        end = {**SCOPE, "attempt_id": attempt_id, "status": "canceled"}
+        self.assertEqual(self.control("attempts/settle", end)[0], 200)
+        self.assertEqual(self.control("attempts/open", body)[0], 409)
+        self.assertEqual(self.control("attempts/settle", {**end, "status": "settled"})[1]["status"], "canceled")
+        self.assertEqual(self.control("attempts/settle", {**end, "workspace_id": str(uuid.uuid4())})[0], 404)
+
     def test_resolves_each_material_kind(self):
         for index in (0, 2, 3):
             status, body, headers = self.resolve(self.open(BINDINGS[index]["binding_id"]))

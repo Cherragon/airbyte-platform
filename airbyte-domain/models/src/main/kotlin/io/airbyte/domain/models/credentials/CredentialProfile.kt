@@ -38,4 +38,16 @@ data class CredentialProfile(
    * account does not name, such as a tunnel.
    */
   val allowedValues: Map<String, Set<String>> = emptyMap(),
+  /** Expected JSON representation by secret field; omitted fields require nonblank strings. */
+  val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
 )
+
+enum class CredentialMaterialType {
+  STRING,
+  JSON_STRING,
+  OBJECT,
+  ARRAY,
+  INTEGER,
+  NUMBER,
+  BOOLEAN,
+}

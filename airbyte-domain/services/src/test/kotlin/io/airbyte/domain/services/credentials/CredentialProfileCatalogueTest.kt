@@ -5,12 +5,16 @@
 package io.airbyte.domain.services.credentials
 
 import io.airbyte.commons.json.Jsons
+import io.airbyte.config.ActorDefinitionVersion
+import io.airbyte.config.SourceConnection
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.util.UUID
 
 class CredentialProfileCatalogueTest {
   private val catalogue = CredentialProfileCatalogue(ENABLED)
@@ -44,6 +48,46 @@ class CredentialProfileCatalogueTest {
       assertNull(catalogue.runtimeImageFor(it))
     }
     assertNull(CredentialProfileCatalogue(ENABLED.copy(runtimeImage = "")).runtimeImageFor(using("gmail.oauth")))
+  }
+
+  @Test
+  fun `queued managed jobs reject changed connector release runtime or binding`() {
+    val source =
+      SourceConnection()
+        .withSourceId(UUID.randomUUID())
+        .withWorkspaceId(UUID.randomUUID())
+        .withSourceDefinitionId(catalogue.find("gmail.oauth")!!.sourceDefinitionId)
+        .withConfiguration(using("gmail.oauth"))
+    val version = ActorDefinitionVersion().withVersionId(UUID.randomUUID())
+    val image = "airbyte/source-gmail:1"
+    val selection = catalogue.jobSelection(source, version, image)
+    assertEquals(RUNTIME_IMAGE, catalogue.jobRuntime(selection, source, version, image))
+    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(null, source, version, image) }
+    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(selection, source, version, "airbyte/source-gmail:2") }
+    assertThrows<CredentialBindingRejectedException> {
+      catalogue.jobRuntime(selection, source, ActorDefinitionVersion().withVersionId(UUID.randomUUID()), image)
+    }
+    val anotherRuntime = CredentialProfileCatalogue(ENABLED.copy(runtimeImage = RUNTIME_IMAGE.replace("7.53.0", "7.54.0")))
+    assertThrows<CredentialBindingRejectedException> { anotherRuntime.jobRuntime(selection, source, version, image) }
+    source.configuration = Jsons.emptyObject()
+    assertThrows<CredentialBindingRejectedException> { catalogue.jobRuntime(selection, source, version, image) }
+    assertNull(catalogue.jobRuntime(null, source, version, image))
+  }
+
+  @Test
+  fun `material jobs need no shared runtime`() {
+    val source =
+      SourceConnection()
+        .withSourceId(UUID.randomUUID())
+        .withWorkspaceId(UUID.randomUUID())
+        .withSourceDefinitionId(catalogue.find("postgres.login")!!.sourceDefinitionId)
+        .withConfiguration(using("postgres.login"))
+    val version = ActorDefinitionVersion().withVersionId(UUID.randomUUID())
+    val image = "airbyte/source-postgres:1"
+    val withoutRuntime = CredentialProfileCatalogue(ENABLED.copy(runtimeImage = ""))
+    val selection = withoutRuntime.jobSelection(source, version, image)
+    assertEquals(1, selection?.path("version")?.asInt())
+    assertNull(withoutRuntime.jobRuntime(selection, source, version, image))
   }
 
   @Test

@@ -4,6 +4,8 @@
 
 package io.airbyte.initContainer.hydration
 
+import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.TextNode
 import com.sun.net.httpserver.HttpServer
 import io.airbyte.commons.json.Jsons
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
@@ -56,8 +58,8 @@ class CredentialAuthorityDataClientTest {
     replies += Reply(200, """{"kind": "api_key", "value": "key"}""")
 
     val login = resolve()
-    assertEquals(listOf("reader", "p"), listOf(login["username"], login["password"]))
-    assertEquals(mapOf("value" to "key"), resolve())
+    assertEquals(listOf("reader", "p"), listOf(login["username"]?.asText(), login["password"]?.asText()))
+    assertEquals(mapOf("value" to TextNode.valueOf("key")), resolve())
 
     val (path, body) = requests.first()
     assertEquals("/v1/credentials/resolve", path)
@@ -82,7 +84,7 @@ class CredentialAuthorityDataClientTest {
     replies += Reply(429, "", retryAfter = "7")
     replies += Reply(200, """{"value": "key"}""")
 
-    assertEquals(mapOf("value" to "key"), resolve())
+    assertEquals(mapOf("value" to TextNode.valueOf("key")), resolve())
     assertEquals(listOf(1L, 7L), waits)
   }
 
@@ -114,17 +116,44 @@ class CredentialAuthorityDataClientTest {
     replies += Reply(200, """{"value": {"client_email": "a@b", "port": 5432, "key": null, "note": ""}}""")
     val parts = resolve()
 
-    assertEquals("5432", parts["port"])
+    assertEquals(5432, parts["port"]?.intValue())
     assertEquals(setOf("client_email", "port", "value"), parts.keys)
-    // A service account key is one secret: the whole object, as JSON.
+    // A service account key is one secret: the whole object, preserving its JSON type.
     assertEquals(
       Jsons.deserialize("""{"client_email": "a@b", "port": 5432, "key": null, "note": ""}"""),
-      Jsons.deserialize(parts.getValue("value")),
+      parts.getValue("value"),
     )
 
     replies.clear()
     replies += Reply(200, """{"value": null}""")
-    assertEquals(emptyMap<String, String>(), resolve())
+    assertEquals(emptyMap<String, JsonNode>(), resolve())
+  }
+
+  @Test
+  fun `invalid token lifetimes cannot become long lived tokens`() {
+    for (lifetime in listOf("null", "-1", "0", "1.5", "true", "\"3600\"", "999999999999999999999")) {
+      replies.clear()
+      replies += Reply(200, """{"access_token":"secret","token_type":"Bearer","expires_in":$lifetime}""")
+      assertThrows<AccountCredentialException> { client.token(authority(), ATTEMPT, "secret") }
+    }
+    replies.clear()
+    replies += Reply(200, """{"access_token":"secret","token_type":"Bearer"}""")
+    assertThrows<AccountCredentialException> { client.token(authority(), ATTEMPT, "secret") }
+  }
+
+  @Test
+  fun `an expired attempt cannot collect material`() {
+    val expired = ATTEMPT.copy(expiresAt = OffsetDateTime.now().minusSeconds(1))
+    assertThrows<AccountRefusedException> { client.resolve(authority(), expired, "secret") }
+    assertEquals(0, requests.size)
+  }
+
+  @Test
+  fun `malformed success responses do not expose secret material`() {
+    replies += Reply(200, "synthetic-secret-not-json")
+    val error = assertThrows<AccountCredentialException> { resolve() }
+    assertFalse(error.toString().contains("synthetic-secret-not-json"))
+    assertEquals(null, error.cause)
   }
 
   @Test
@@ -148,8 +177,8 @@ class CredentialAuthorityDataClientTest {
         mode = WorkloadCredentialMode.MATERIAL,
         tenantId = UUID.randomUUID(),
         accountWorkspaceId = UUID.randomUUID(),
-        expiresAt = OffsetDateTime.now(),
-        jobEndsBy = OffsetDateTime.now(),
+        expiresAt = OffsetDateTime.now().plusMinutes(15),
+        jobEndsBy = OffsetDateTime.now().plusMinutes(15),
       )
   }
 }

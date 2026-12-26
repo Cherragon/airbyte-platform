@@ -52,16 +52,28 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
 
     assertEquals(listOf(done, gone), attempts.findOpenForFinishedWorkloads(10).map { it.id })
 
+    attempts.requestEnd(done, "settle_pending")
     attempts.deferRetry(done)
     assertEquals(listOf(gone), attempts.findOpenForFinishedWorkloads(1).map { it.id })
+  }
+
+  @Test
+  fun `pending cleanup is recoverable while the workload is still running`() {
+    insertWorkload("running", "running")
+    val id = save("running")
+    assertEquals(1, attempts.requestEnd(id, "cancel_pending"))
+    assertEquals(listOf(id), attempts.findOpenForFinishedWorkloads(10).map { it.id })
+    assertEquals(0, attempts.requestEnd(id, "settle_pending"))
   }
 
   @Test
   fun `only an open attempt can be ended`() {
     val id = save("done")
 
-    assertEquals(1, attempts.end(id, "settled"))
-    assertEquals(0, attempts.end(id, "canceled"))
+    assertEquals(1, attempts.requestEnd(id, "settle_pending"))
+    assertEquals(0, attempts.requestEnd(id, "cancel_pending"))
+    assertEquals(1, attempts.end(id, "settled", "settle_pending"))
+    assertEquals(0, attempts.end(id, "canceled", "cancel_pending"))
     assertEquals("settled", attempts.findById(id).get().status)
     assertEquals(emptyList<CredentialAttempt>(), attempts.findByWorkloadIdAndStatus("done", "open"))
   }

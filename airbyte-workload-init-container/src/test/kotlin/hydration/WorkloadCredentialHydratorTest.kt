@@ -45,7 +45,7 @@ class WorkloadCredentialHydratorTest {
   fun `a login is collected once and split into its parts`() {
     opens(WorkloadCredentialMode.MATERIAL)
     val secret = slot<String>()
-    every { authority.resolve(any(), any(), capture(secret)) } returns mapOf("username" to "reader", "password" to "hunter2")
+    every { authority.resolve(any(), any(), capture(secret)) } returns mapOf("username" to TextNode.valueOf("reader"), "password" to TextNode.valueOf("hunter2"))
 
     val values = hydrator().valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
 
@@ -105,9 +105,28 @@ class WorkloadCredentialHydratorTest {
   }
 
   @Test
+  fun `a structured credential is overlaid in the exact approved format`() {
+    val value = Jsons.deserialize("""{"type":"service_account","project_id":"fixture"}""")
+    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "OBJECT", "/serialized" to "JSON_STRING"))
+    every { authority.resolve(any(), any(), any()) } returns mapOf("value" to value)
+    val result = hydrator().valuesFor(references("fixture.service_account", "/object" to "value", "/serialized" to "value"))
+    assertEquals(value, result.getValue(JsonPointer.compile("/object")))
+    assertEquals(value, Jsons.deserialize(result.getValue(JsonPointer.compile("/serialized")).asText()))
+
+    assertThrows<AccountCredentialException> {
+      hydrator().valuesFor(references("fixture.service_account", "/unauthorized" to "value"))
+    }
+    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "STRING"))
+    assertThrows<AccountCredentialException> {
+      hydrator().valuesFor(references("fixture.service_account", "/object" to "value"))
+    }
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
   fun `a missing part is an error, not an empty field`() {
     opens(WorkloadCredentialMode.MATERIAL)
-    every { authority.resolve(any(), any(), any()) } returns mapOf("password" to "hunter2")
+    every { authority.resolve(any(), any(), any()) } returns mapOf("password" to TextNode.valueOf("hunter2"))
 
     val error =
       assertThrows<AccountCredentialException> { hydrator().valuesFor(references("postgres.login", "/username" to "username")) }
@@ -135,6 +154,7 @@ class WorkloadCredentialHydratorTest {
   private fun opens(
     mode: WorkloadCredentialMode,
     caCertificate: String? = null,
+    materialFieldTypes: Map<String, String> = mapOf("/username" to "STRING", "/password" to "STRING"),
   ): WorkloadCredentialsOpenResponse {
     val attemptId = UUID.randomUUID()
     val now = OffsetDateTime.now()
@@ -155,6 +175,7 @@ class WorkloadCredentialHydratorTest {
               accountWorkspaceId = UUID(2, 2),
               expiresAt = now.plusHours(1),
               jobEndsBy = now.plusHours(1),
+              materialFieldTypes = if (mode == WorkloadCredentialMode.MATERIAL) materialFieldTypes else emptyMap(),
             ),
           ),
       )

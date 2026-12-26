@@ -38,6 +38,7 @@ import io.airbyte.config.persistence.StreamRefreshesRepository
 import io.airbyte.config.persistence.domain.StreamRefresh
 import io.airbyte.config.provider.ResourceRequirementsProvider
 import io.airbyte.db.instance.configs.jooq.generated.enums.RefreshType
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.Context
 import io.airbyte.featureflag.DestResourceOverrides
@@ -69,6 +70,7 @@ class DefaultJobCreator(
   private val featureFlagClient: FeatureFlagClient,
   private val streamRefreshesRepository: StreamRefreshesRepository,
   @param:Nullable private val variantOverride: String?,
+  private val credentialProfiles: CredentialProfileCatalogue? = null,
 ) : JobCreator {
   override fun createSyncJob(
     source: SourceConnection,
@@ -112,6 +114,10 @@ class DefaultJobCreator(
         .withWorkspaceId(workspaceId)
         .withSourceDefinitionVersionId(sourceDefinitionVersion.versionId)
         .withDestinationDefinitionVersionId(destinationDefinitionVersion.versionId)
+
+    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName)?.let {
+      jobSyncConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
+    }
 
     val jobConfig =
       JobConfig()
@@ -176,6 +182,10 @@ class DefaultJobCreator(
                 )
             }.toList(),
         )
+
+    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName)?.let {
+      refreshConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
+    }
 
     streamsToRefresh.forEach(
       Consumer { s: StreamRefresh ->

@@ -69,6 +69,7 @@ class Authority:
         self.lock = threading.RLock()
         self.bindings = {binding["binding_id"]: dict(binding) for binding in bindings}
         self.attempts = {}
+        self.settlements = {}
         self.tokens = {}
         self.current = {}
         self.faults = []
@@ -126,7 +127,7 @@ class Authority:
         if binding["kind"] == "username_password":
             return ["password", "username"]
         if binding["kind"] == "structured":
-            return sorted(binding["value"])
+            return sorted(set(binding["value"]) | {"value"})
         return ["value"]
 
     def open(self, body):
@@ -149,6 +150,8 @@ class Authority:
             binding = self.binding(body)
             if binding.get("status", "active") != "active":
                 raise Refused(403, "access_denied")
+            if body["attempt_id"] in self.settlements:
+                raise Refused(409, "conflict")
             attempt = {
                 "tenant_id": body["tenant_id"],
                 "workspace_id": body["workspace_id"],
@@ -165,15 +168,26 @@ class Authority:
         return {"attempt_id": body["attempt_id"], "status": "active", "expires_at": body["expires_at"]}
 
     def settle(self, body):
-        if body.get("status") not in {"settled", "canceled"}:
+        if body.get("status") not in {"settled", "canceled"} or not all(
+            is_uuid(body.get(key)) for key in ("attempt_id", "tenant_id", "workspace_id")
+        ):
             raise Refused(400, "invalid_request")
         with self.lock:
-            attempt = self.attempts.get(body.get("attempt_id"))
-            if attempt is None or attempt["tenant_id"] != body.get("tenant_id"):
+            attempt_id = body["attempt_id"]
+            scope = (body["tenant_id"], body["workspace_id"])
+            attempt = self.attempts.get(attempt_id)
+            prior = self.settlements.get(attempt_id)
+            if attempt is not None and (attempt["tenant_id"], attempt["workspace_id"]) != scope:
                 raise Refused(404, "not_found")
-            if attempt["status"] == "active":
-                attempt["status"] = body["status"]
-            return {"attempt_id": body["attempt_id"], "status": attempt["status"]}
+            if prior is not None and prior[:2] != scope:
+                raise Refused(404, "not_found")
+            if not any((b["tenant_id"], b["workspace_id"]) == scope for b in self.bindings.values()):
+                raise Refused(404, "not_found")
+            status = prior[2] if prior is not None else body["status"]
+            self.settlements[attempt_id] = (*scope, status)
+            if attempt is not None and attempt["status"] == "active":
+                attempt["status"] = status
+            return {"attempt_id": attempt_id, "status": status}
 
     # Data operations, as in credential-token.v1.yaml.
 

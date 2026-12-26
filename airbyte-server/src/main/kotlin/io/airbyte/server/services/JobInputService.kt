@@ -362,12 +362,24 @@ class JobInputService(
 
     val (currentJob: Job, currentAttempt: Attempt) = getCurrentJobAndAttempt(jobId, attemptNumber)
 
+    val sourceImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)
+    val sourceCredentialRuntime =
+      when (currentJob.config.configType) {
+        JobConfig.ConfigType.SYNC, JobConfig.ConfigType.REFRESH -> {
+          val properties =
+            if (currentJob.config.configType == JobConfig.ConfigType.SYNC) currentJob.config.sync.additionalProperties
+            else currentJob.config.refresh.additionalProperties
+          credentialProfiles.jobRuntime(properties[CredentialProfileCatalogue.JOB_SELECTION], source, sourceDefinitionVersion, sourceImage)
+        }
+        else -> null
+      }
+
     val sourceIntegrationLauncherConfig =
       getIntegrationLauncherConfig(
         jobId = currentJob.id.toString(),
         workspaceId = source.workspaceId,
-        dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion),
-        credentialRuntimeImage = credentialProfiles.runtimeImageFor(source.configuration),
+        dockerImage = sourceImage,
+        credentialRuntimeImage = sourceCredentialRuntime,
         protocolVersion = Version(sourceDefinitionVersion.protocolVersion),
         isCustomConnector = sourceDefinition.custom,
         attemptId = attemptNumber,

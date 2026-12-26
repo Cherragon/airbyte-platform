@@ -17,6 +17,7 @@ import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
+import java.time.OffsetDateTime
 
 private val CONNECT_TIMEOUT = Duration.ofSeconds(5)
 private val REQUEST_TIMEOUT = Duration.ofSeconds(15)
@@ -40,28 +41,24 @@ class AccountRefusedException(
 open class CredentialAuthorityDataClient {
   data class AccessToken(
     val value: String,
-    /** Null when the authority states no expiry. */
-    val expiresIn: Duration?,
+    val expiresIn: Duration,
   )
 
   /**
    * Returns the credential's parts by name. Parts without a value are left out.
    *
-   * The part `value` is the credential as a whole. Connectors take secrets as text, so anything else,
-   * such as a service account key, is returned as JSON.
+   * The reserved part `value` is always the entire response value; retain JSON types here.
+   * Only the approved field mapping decides whether a structured value is serialized.
    */
   open fun resolve(
     authority: WorkloadCredentialsOpenResponse,
     attempt: WorkloadCredentialAttempt,
     secret: String,
-  ): Map<String, String> {
-    val value = send(authority, "/v1/credentials/resolve", "application/json", Jsons.serialize(identity(attempt, secret))).path("value")
+  ): Map<String, JsonNode> {
+    val value = send(authority, attempt, "/v1/credentials/resolve", "application/json", Jsons.serialize(identity(attempt, secret))).path("value")
     val parts = (if (value.isObject) value.fields().asSequence().associate { it.key to it.value } else emptyMap()).toMutableMap()
-    parts.putIfAbsent("value", value)
-    return parts
-      .filterValues { !it.isNull && !it.isMissingNode }
-      .mapValues { (_, part) -> part.textValue() ?: Jsons.serialize(part) }
-      .filterValues { it.isNotBlank() }
+    parts["value"] = value
+    return parts.filterValues { !it.isNull && !it.isMissingNode && (!it.isTextual || it.asText().isNotBlank()) }
   }
 
   open fun token(
@@ -73,11 +70,17 @@ open class CredentialAuthorityDataClient {
       (mapOf("grant_type" to "client_credentials") + identity(attempt, secret))
         .map { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
         .joinToString("&")
-    val body = send(authority, TOKEN_PATH, "application/x-www-form-urlencoded", form)
+    val body = send(authority, attempt, TOKEN_PATH, "application/x-www-form-urlencoded", form)
     val token =
       body.path("access_token").textValue()?.takeIf { it.isNotEmpty() }
         ?: throw AccountCredentialException("The credential authority returned no access token.")
-    return AccessToken(token, body.path("expires_in").takeIf { it.isNumber }?.let { Duration.ofSeconds(it.asLong()) })
+    val lifetime = body.path("expires_in")
+    if (!body.path("token_type").asText().equals("Bearer", ignoreCase = true) ||
+      !lifetime.isIntegralNumber || !lifetime.canConvertToLong() || lifetime.asLong() <= 0
+    ) {
+      throw AccountCredentialException("The credential authority returned an invalid token lifetime or type.")
+    }
+    return AccessToken(token, Duration.ofSeconds(lifetime.asLong().coerceAtMost(Duration.ofDays(365).seconds)))
   }
 
   protected open fun pause(duration: Duration) = Thread.sleep(duration)
@@ -95,6 +98,7 @@ open class CredentialAuthorityDataClient {
 
   private fun send(
     authority: WorkloadCredentialsOpenResponse,
+    credentialAttempt: WorkloadCredentialAttempt,
     path: String,
     contentType: String,
     body: String,
@@ -103,14 +107,6 @@ open class CredentialAuthorityDataClient {
     if (uri.scheme != "https" && !(uri.scheme == "http" && authority.allowHttp)) {
       throw AccountCredentialException("The credential authority must be reached over HTTPS.")
     }
-    val request =
-      HttpRequest
-        .newBuilder(uri)
-        .timeout(REQUEST_TIMEOUT)
-        .header("Content-Type", contentType)
-        .header("Accept", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(body))
-        .build()
     val client =
       HttpClient
         .newBuilder()
@@ -123,10 +119,27 @@ open class CredentialAuthorityDataClient {
     var lastFailure: Throwable? = null
     repeat(MAX_TRIES) { attempt ->
       var retryAfter: Long? = null
+      val remaining = Duration.between(OffsetDateTime.now(), credentialAttempt.expiresAt)
+      if (remaining.isNegative || remaining.isZero) throw AccountRefusedException("The credential attempt has expired.")
+      val request =
+        HttpRequest
+          .newBuilder(uri)
+          .timeout(minOf(remaining, REQUEST_TIMEOUT))
+          .header("Content-Type", contentType)
+          .header("Accept", "application/json")
+          .POST(HttpRequest.BodyPublishers.ofString(body))
+          .build()
       try {
         val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        if (!OffsetDateTime.now().isBefore(credentialAttempt.expiresAt)) {
+          throw AccountRefusedException("The credential attempt has expired.")
+        }
         when (response.statusCode()) {
-          in 200..299 -> return Jsons.deserialize(response.body())
+          in 200..299 -> {
+            // Parser errors may include chunks of the response body, including secret material.
+            return runCatching { Jsons.deserialize(response.body()) }.getOrNull()?.takeIf { it.isObject }
+              ?: throw AccountCredentialException("The credential authority returned an invalid response.")
+          }
           TOO_MANY_REQUESTS, in 500..599 -> {
             lastFailure = null
             retryAfter =
@@ -144,7 +157,11 @@ open class CredentialAuthorityDataClient {
         lastFailure = e
       }
       if (attempt < MAX_TRIES - 1) {
-        pause(Duration.ofSeconds((retryAfter ?: wait).coerceIn(0, MAX_WAIT_SECONDS)))
+        val backoff = Duration.ofSeconds((retryAfter ?: wait).coerceIn(0, MAX_WAIT_SECONDS))
+        if (!OffsetDateTime.now().plus(backoff).isBefore(credentialAttempt.expiresAt)) {
+          throw AccountRefusedException("The credential attempt will expire before the next retry.")
+        }
+        pause(backoff)
         wait *= 2
       }
     }
