@@ -127,10 +127,12 @@ open class JobInputHandler(
           source,
           checkNotNull(sourceVersion),
           ActorDefinitionVersionHelper.getDockerImageName(checkNotNull(sourceVersion)),
+          pinSourceConfiguration = true,
         )
-        val sourceConfiguration = getSourceConfiguration(source)
-        val sourceConfigWithInlinedRefs: JsonNode = sourceConfiguration.toInlined().value
-        attemptSyncConfig.sourceConfiguration = sourceConfigWithInlinedRefs
+        attemptSyncConfig.sourceConfiguration = sourceCredentialSelection?.let { selection ->
+          val inlined = credentialProfiles.inlinedConfiguration(source, selection)
+          credentialProfiles.verifyExecutableConfiguration(selection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
+        } ?: getSourceConfiguration(source).toInlined().value
       } else if (ConfigType.RESET_CONNECTION == jobConfigType) {
         val resetConnection = job.config.resetConnection
         val resetSourceConfiguration = resetConnection.resetSourceConfiguration

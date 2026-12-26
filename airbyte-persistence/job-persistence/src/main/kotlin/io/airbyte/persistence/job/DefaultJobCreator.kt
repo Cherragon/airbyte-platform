@@ -115,7 +115,7 @@ class DefaultJobCreator(
         .withSourceDefinitionVersionId(sourceDefinitionVersion.versionId)
         .withDestinationDefinitionVersionId(destinationDefinitionVersion.versionId)
 
-    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName)?.let {
+    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName, pinSourceConfiguration = true)?.let {
       jobSyncConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
     }
 
@@ -183,7 +183,7 @@ class DefaultJobCreator(
             }.toList(),
         )
 
-    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName)?.let {
+    credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName, pinSourceConfiguration = true)?.let {
       refreshConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
     }
 

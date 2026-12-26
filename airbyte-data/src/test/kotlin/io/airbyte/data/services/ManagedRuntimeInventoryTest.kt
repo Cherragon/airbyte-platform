@@ -33,7 +33,7 @@ class ManagedRuntimeInventoryTest {
   fun `builder publication and base image resolve the same exact release`() {
     val inventory = inventory()
     assertEquals(approval, inventory.approvedBuilder(workspace, project, manifest, spec))
-    assertEquals(runtime, inventory.approvedBaseImage(manifest))
+    assertEquals(runtime, inventory.approvedBuilder(workspace, project, manifest, spec)?.let { inventory.runtime(it.runtimeReleaseId) })
     assertNull(inventory.approvedBuilder(UUID.randomUUID(), project, manifest, spec))
     assertThrows<IllegalStateException> {
       inventory.approvedBuilder(workspace, project, Jsons.emptyObject(), spec)
@@ -44,12 +44,15 @@ class ManagedRuntimeInventoryTest {
   }
 
   @Test
-  fun `base image refuses conflicting approvals without workspace identity`() {
+  fun `identical manifests in separate projects resolve independently`() {
     val other = runtime.copy(releaseId = "cdk-754", version = "7.54.0", digest = "sha256:${"b".repeat(64)}")
+    val otherProject = UUID.randomUUID()
     val inventory = inventory(listOf(runtime, other), listOf(approval, approval.copy(
-      approvalId = "other", projectId = UUID.randomUUID(), runtimeReleaseId = other.releaseId,
+      approvalId = "other", projectId = otherProject, runtimeReleaseId = other.releaseId,
     )))
-    assertThrows<IllegalStateException> { inventory.approvedBaseImage(manifest) }
+    assertEquals(runtime.releaseId, inventory.approvedBuilder(workspace, project, manifest, spec)?.runtimeReleaseId)
+    assertEquals(other.releaseId, inventory.approvedBuilder(workspace, otherProject, manifest, spec)?.runtimeReleaseId)
+    assertNull(inventory.approvedBuilder(workspace, UUID.randomUUID(), manifest, spec))
   }
 
   @Test

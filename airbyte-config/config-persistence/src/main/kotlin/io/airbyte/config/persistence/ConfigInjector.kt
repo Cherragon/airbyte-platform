@@ -37,6 +37,7 @@ class ConfigInjector(
     val injections = connectorBuilderService.getActorDefinitionConfigInjections(actorDefinitionId).toList()
     if (injections.isEmpty()) return configuration
     val managedReferences = AccountCredentialReferences.find(configuration)
+    require(managedReferences.isEmpty()) { "Managed published connector configuration cannot be injected." }
     injections.forEach { injection: ActorDefinitionConfigInjection ->
       (configuration as ObjectNode).set<JsonNode>(injection.injectionPath, injection.jsonToInject)
     }

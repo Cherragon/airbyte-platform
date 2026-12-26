@@ -119,14 +119,6 @@ class DefaultSyncJobFactory(
     val workspace = workspaceService.getStandardWorkspaceNoSecrets(workspaceId, true)
     val sourceConnection = sourceService.getSourceConnection(standardSync.sourceId)
     val destinationConnection = destinationService.getDestinationConnection(standardSync.destinationId)
-    val sourceConfiguration =
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        sourceConnection.sourceDefinitionId,
-        sourceConnection.sourceId,
-        sourceConnection.workspaceId,
-        sourceConnection.configuration,
-      )
-    sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
     val destinationConfiguration =
       oAuthConfigSupplier.injectDestinationOAuthParameters(
         destinationConnection.destinationDefinitionId,
@@ -148,7 +140,21 @@ class DefaultSyncJobFactory(
     val destinationVersion =
       actorDefinitionVersionHelper.getDestinationVersion(destinationDefinition, workspaceId, standardSync.destinationId)
 
-    val sourceImageName = sourceVersion.dockerRepository + ":" + sourceVersion.dockerImageTag
+    // The immutable managed selection is based on the stored source, not on
+    // mutable OAuth/config injections applied while preparing a workload.
+    if (sourceVersion.additionalProperties["managedRuntimePin"] == null &&
+      io.airbyte.config.secrets.AccountCredentialReferences.find(sourceConnection.configuration).isEmpty()
+    ) {
+      val sourceConfiguration = oAuthConfigSupplier.injectSourceOAuthParameters(
+        sourceConnection.sourceDefinitionId,
+        sourceConnection.sourceId,
+        sourceConnection.workspaceId,
+        sourceConnection.configuration,
+      )
+      sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
+    }
+
+    val sourceImageName = ActorDefinitionVersionHelper.getDockerImageName(sourceVersion)
     val destinationImageName = destinationVersion.dockerRepository + ":" + destinationVersion.dockerImageTag
 
     val sourceImageVersionDefault =
@@ -198,6 +204,6 @@ class DefaultSyncJobFactory(
     if (dockerRepository == null || dockerImageTag == null) {
       return true
     }
-    return imageName == "$dockerRepository:$dockerImageTag"
+    return imageName == ActorDefinitionVersionHelper.getDockerImageName(imageVersionDefault)
   }
 }

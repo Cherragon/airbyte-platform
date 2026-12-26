@@ -73,6 +73,69 @@ class CredentialProfileCatalogueTest {
   }
 
   @Test
+  fun `queued read fences every persisted configuration revision even when account references are unchanged`() {
+    val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
+      .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+    val version = credentialVersion(GMAIL)
+    val image = "airbyte/source-gmail:1"
+    assertThrows<CredentialBindingRejectedException> { catalogue.jobSelection(source, version, image, true) }
+    val originalRevision = UUID.randomUUID().toString()
+    source.setAdditionalProperty("configurationRevision", originalRevision)
+    val selection = catalogue.jobSelection(source, version, image, true)
+    assertEquals(originalRevision, selection?.path("configurationRevision")?.textValue())
+    assertEquals(selection, catalogue.verifyJobSelection(selection, source, version, image, true))
+    source.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+    assertThrows<CredentialBindingRejectedException> { catalogue.verifyJobSelection(selection, source, version, image, true) }
+    // Even an ABA change must be refused; a new revision never adopts an old job.
+    source.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+    assertThrows<CredentialBindingRejectedException> { catalogue.verifyJobSelection(selection, source, version, image, true) }
+    source.configuration = Jsons.emptyObject()
+    assertNull(catalogue.jobSelection(source, version, image, true))
+  }
+
+  @Test
+  fun `queued job refuses a changed secret coordinate without an actor write`() {
+    val ref = io.airbyte.config.secrets.SecretReferenceConfig(
+      io.airbyte.config.secrets.SecretCoordinate.ExternalSecretCoordinate("reference-v1"),
+    )
+    val refs = io.mockk.mockk<io.airbyte.domain.services.secrets.SecretReferenceService>()
+    var current = ref
+    io.mockk.every { refs.getConfigWithSecretReferences(any(), any(), any()) } answers {
+      io.airbyte.config.secrets.ConfigWithSecretReferences(secondArg(), mapOf("$.otherSecret" to current))
+    }
+    val withRefs = CredentialProfileCatalogue(ENABLED,
+      io.airbyte.data.services.ManagedRuntimeInventory(ENABLED, io.mockk.mockk(relaxed = true)), refs)
+    val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
+      .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+    source.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+    val version = credentialVersion(GMAIL)
+    val selection = checkNotNull(withRefs.jobSelection(source, version, "airbyte/source-gmail:1", true))
+    current = ref.copy(secretCoordinate = io.airbyte.config.secrets.SecretCoordinate.ExternalSecretCoordinate("reference-v2"))
+    assertThrows<CredentialBindingRejectedException> {
+      withRefs.verifyJobSelection(selection, source, version, "airbyte/source-gmail:1", true)
+    }
+    assertThrows<CredentialBindingRejectedException> { withRefs.inlinedConfiguration(source, selection) }
+  }
+
+  @Test
+  fun `profile mapping cannot be changed under an existing connector approval`() {
+    val original = checkNotNull(CredentialProfileCatalogue::class.java.getResource(CredentialProfileCatalogue.BUNDLED_CATALOGUE)).readText()
+    val changed = java.nio.file.Files.createTempFile("credential-profile", ".yaml")
+    try {
+      java.nio.file.Files.writeString(changed, original.replace("gmail.readonly", "gmail.modify"))
+      val changedCatalogue = catalogue(ENABLED.copy(profilesFile = changed.toString()))
+      assertEquals(false, changedCatalogue.supportsProfile(GMAIL, "gmail.oauth"))
+      val source = SourceConnection().withSourceId(UUID.randomUUID()).withWorkspaceId(UUID.randomUUID())
+        .withSourceDefinitionId(GMAIL).withConfiguration(using("gmail.oauth"))
+      assertThrows<CredentialBindingRejectedException> {
+        changedCatalogue.jobSelection(source, credentialVersion(GMAIL), "airbyte/source-gmail:1")
+      }
+    } finally {
+      java.nio.file.Files.deleteIfExists(changed)
+    }
+  }
+
+  @Test
   fun `material jobs need no shared runtime`() {
     val source =
       SourceConnection()
@@ -84,7 +147,7 @@ class CredentialProfileCatalogueTest {
     val image = "airbyte/source-postgres:3"
     val withoutRuntime = catalogue
     val selection = withoutRuntime.jobSelection(source, version, image)
-    assertEquals(2, selection?.path("version")?.asInt())
+    assertEquals(3, selection?.path("version")?.asInt())
     assertNull(withoutRuntime.verifyJobSelection(selection, source, version, image)?.path("runtimeImage")?.textValue())
   }
 

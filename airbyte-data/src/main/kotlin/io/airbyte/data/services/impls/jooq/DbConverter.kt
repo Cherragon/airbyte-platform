@@ -295,7 +295,14 @@ object DbConverter {
             ScopedResourceRequirements::class.java,
           )
         },
-      )
+      ).also { source ->
+        // A DB-generated value, never an API-supplied or secret-derived revision.
+        record.field("configuration_revision")?.let {
+          record.get("configuration_revision", UUID::class.java)?.let { revision ->
+            source.setAdditionalProperty("configurationRevision", revision.toString())
+          }
+        }
+      }
 
   /**
    * Build destination from db record.

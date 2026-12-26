@@ -14942,6 +14942,15 @@ components:
       properties:
         manifest:
           $ref: "#/components/schemas/DeclarativeManifest"
+        workspaceId:
+          $ref: "#/components/schemas/WorkspaceId"
+        builderProjectId:
+          type: string
+          format: uuid
+        spec:
+          $ref: "#/components/schemas/SourceDefinitionSpecification"
+        componentsFileContent:
+          type: string
     ConnectorBuilderProjectDetails:
       type: object
       required:

@@ -17,6 +17,7 @@ import io.airbyte.api.server.generated.models.ConnectorBuilderProjectStreamReadR
 import io.airbyte.api.server.generated.models.ConnectorBuilderProjectTestingValuesUpdate
 import io.airbyte.api.server.generated.models.ConnectorBuilderProjectWithWorkspaceId
 import io.airbyte.api.server.generated.models.ConnectorBuilderPublishRequestBody
+import io.airbyte.api.server.generated.models.DeclarativeManifestRequestBody
 import io.airbyte.api.server.generated.models.ExistingConnectorBuilderProjectWithWorkspaceId
 import io.airbyte.api.server.generated.models.WorkspaceIdRequestBody
 import io.airbyte.commons.auth.route.OperationInput
@@ -229,6 +230,30 @@ class BuilderPublishRule(
     caller: Authentication,
     input: OperationInput,
   ) {
+    val request = input as BuilderSavedInput
+    owner(caller, request.workspace, true)
+    projects.saved(request.project, request.workspace)
+  }
+}
+
+@Singleton
+class BuilderBaseImageRule(
+  data: AuthorizationDataService,
+  projects: BuilderAuthorizationDataService,
+  permissions: OperationPermissions,
+  private val metadata: AuthenticatedMetadataRule,
+) : BuilderOperationRule(data, projects, permissions) {
+  override fun readInput(args: Array<out Any?>): OperationInput {
+    val body = args.singleOrNull() as? DeclarativeManifestRequestBody ?: throw BadRequestProblem()
+    val workspace = body.workspaceId
+    val project = body.builderProjectId
+    if (workspace == null && project == null && body.spec == null && body.componentsFileContent == null) return MetadataOperationInput
+    if (workspace == null || project == null || body.spec == null) throw BadRequestProblem()
+    return BuilderSavedInput(workspace, project)
+  }
+
+  override fun authorize(caller: Authentication, input: OperationInput) {
+    if (input == MetadataOperationInput) return metadata.authorize(caller, input)
     val request = input as BuilderSavedInput
     owner(caller, request.workspace, true)
     projects.saved(request.project, request.workspace)

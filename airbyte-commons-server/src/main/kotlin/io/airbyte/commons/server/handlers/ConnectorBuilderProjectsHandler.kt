@@ -422,13 +422,7 @@ open class ConnectorBuilderProjectsHandler
       projectId: UUID,
     ): UUID {
       val connectorSpecification = manifestInjector.createDeclarativeManifestConnectorSpecification(spec)
-      val approval = managedRuntimeInventory?.approvedBuilder(workspaceId, projectId, manifest, Jsons.jsonNode(connectorSpecification))
-      val runtime = approval?.let { checkNotNull(managedRuntimeInventory?.runtime(it.runtimeReleaseId)) }
-      if (runtime != null) {
-        require(componentFileContent.isNullOrBlank()) { "Custom code is not approved for managed builder execution." }
-        require(manifestInjector.getCdkVersion(manifest).getMajorVersion()!!.toInt() == runtime.major &&
-          manifestInjector.getCdkVersion(manifest).lessThanOrEqualTo(Version(runtime.version))) { "Builder runtime version is incompatible." }
-      }
+      val (approval, runtime) = resolveManagedBuilder(workspaceId, projectId, manifest, Jsons.jsonNode(connectorSpecification), componentFileContent)
       val actorDefinitionId = uuidSupplier.get()
       val source =
         StandardSourceDefinition()
@@ -673,10 +667,19 @@ open class ConnectorBuilderProjectsHandler
 
     fun getDeclarativeManifestBaseImage(declarativeManifestRequestBody: DeclarativeManifestRequestBody): DeclarativeManifestBaseImageRead {
       val declarativeManifest = declarativeManifestRequestBody.manifest
-      managedRuntimeInventory?.approvedBaseImage(declarativeManifest)?.let {
-        require(manifestInjector.getCdkVersion(declarativeManifest).getMajorVersion()!!.toInt() == it.major &&
-          manifestInjector.getCdkVersion(declarativeManifest).lessThanOrEqualTo(Version(it.version)))
-        return DeclarativeManifestBaseImageRead(baseImage = it.image())
+      val workspace = declarativeManifestRequestBody.workspaceId
+      val project = declarativeManifestRequestBody.builderProjectId
+      val spec = declarativeManifestRequestBody.spec
+      val components = declarativeManifestRequestBody.componentsFileContent
+      require((workspace == null && project == null && spec == null && components == null) ||
+        (workspace != null && project != null && spec != null)) { "Managed base image lookup requires workspace, project and specification." }
+      if (workspace != null && project != null && spec != null) {
+        validateProjectUnderRightWorkspace(project, workspace)
+        val preparedSpec = spec.deepCopy<JsonNode>()
+        manifestInjector.addInjectedDeclarativeManifest(preparedSpec)
+        val (_, runtime) = resolveManagedBuilder(workspace, project, declarativeManifest,
+          Jsons.jsonNode(manifestInjector.createDeclarativeManifestConnectorSpecification(preparedSpec)), components)
+        if (runtime != null) return DeclarativeManifestBaseImageRead(baseImage = runtime.image())
       }
       val declarativeManifestImageVersion = getImageVersionForManifest(declarativeManifest)
       val baseImage =
@@ -687,6 +690,24 @@ open class ConnectorBuilderProjectsHandler
           declarativeManifestImageVersion.imageSha,
         )
       return DeclarativeManifestBaseImageRead(baseImage = baseImage)
+    }
+
+    private fun resolveManagedBuilder(
+      workspaceId: UUID,
+      projectId: UUID,
+      manifest: JsonNode,
+      preparedSpecification: JsonNode,
+      components: String?,
+    ): Pair<io.airbyte.data.services.ManagedBuilderRelease?, io.airbyte.data.repositories.entities.ManagedRuntimeRelease?> {
+      val approval = managedRuntimeInventory?.approvedBuilder(workspaceId, projectId, manifest, preparedSpecification)
+      val runtime = approval?.let { checkNotNull(managedRuntimeInventory?.runtime(it.runtimeReleaseId)) }
+      if (runtime != null) {
+        require(components.isNullOrEmpty()) { "Custom code is not approved for managed builder execution." }
+        val version = manifestInjector.getCdkVersion(manifest)
+        require(version.getMajorVersion()!!.toInt() == runtime.major &&
+          version.lessThanOrEqualTo(Version(runtime.version))) { "Builder runtime version is incompatible." }
+      }
+      return approval to runtime
     }
 
     private fun getImageVersionForManifest(declarativeManifest: JsonNode): DeclarativeManifestImageVersion {

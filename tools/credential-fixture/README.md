@@ -39,7 +39,7 @@ Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. 
   (explicit registry), `digest` (OCI manifest digest).
 * `connectors`: `approvalId`, `definitionId`, `sourceImage` (upstream repo:tag),
   `sourceDigest`, `specSha256` (canonical JSON of persisted ConnectorSpecification),
-  `profileId`. For a renewable profile also provide `runtimeReleaseId`,
+  `profileId`, `profileSha256` (canonical JSON of the typed CredentialProfile, including defaults, as computed by ManagedRuntimeInventory.digest). For a renewable profile also provide `runtimeReleaseId`,
   `manifestSha256` (SHA-256 of the actual published manifest bytes), and
   `authenticators` (a mapping from resolved JSON Pointer to the authenticator type).
   Material and fixed-token profiles must not select a shared runtime.
@@ -49,7 +49,7 @@ Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. 
   and connected-account use are refused until a separately qualified Manifest Server
   and explicit admission exist.
 
-IDs cannot be reused for altered artifacts. Remove/change approvals to refuse old queued
+IDs cannot be reused for altered artifacts or changed credential profiles. Managed queued READ/REFRESH selections also pin the database-owned source configuration revision and resolved secret coordinates; changing either requires a new sync. The unscoped Builder base-image endpoint only returns the ordinary upstream base. To request an approved managed base, supply workspaceId, builderProjectId and the same pre-injection spec used for publication. Remove/change approvals to refuse old queued
 work, then enqueue new work explicitly. The upstream default-by-major records are not
 modified by this inventory. Standard connectors continue to use the existing path.
 When using the isolated proof, first prepare the images and supply an exact fixture

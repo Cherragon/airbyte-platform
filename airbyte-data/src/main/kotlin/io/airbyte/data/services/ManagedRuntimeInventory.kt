@@ -32,6 +32,7 @@ data class ManagedConnectorRelease(
   val manifestSha256: String? = null,
   val runtimeReleaseId: String? = null,
   val profileId: String,
+  val profileSha256: String,
   val authenticators: Map<String, String> = emptyMap(),
 ) {
   fun pinnedSource(): String = "${ManagedRuntimeInventory.qualified(sourceImage)}@$sourceDigest"
@@ -81,9 +82,9 @@ class ManagedRuntimeInventory(
     return connectorApprovals[Triple(definitionId, sourceImage, profileId)]
   }
 
-  fun hasProfile(definitionId: UUID, profileId: String): Boolean {
+  fun hasProfile(definitionId: UUID, profileId: String, profileSha256: String): Boolean {
     register()
-    return document.connectors.any { it.definitionId == definitionId && it.profileId == profileId }
+    return document.connectors.any { it.definitionId == definitionId && it.profileId == profileId && it.profileSha256 == profileSha256 }
   }
 
   fun approvedBuilder(workspaceId: UUID, projectId: UUID, manifest: JsonNode, spec: JsonNode): ManagedBuilderRelease? {
@@ -92,15 +93,6 @@ class ManagedRuntimeInventory(
     if (approvals.isEmpty()) return null
     return approvals.singleOrNull { it.manifestSha256 == digest(manifest) && it.specSha256 == digest(spec) }
       ?: error("The builder project does not have an approved managed manifest/spec release.")
-  }
-
-  /** Base-image lookup has no project identity in its API. Refuse conflicting approvals. */
-  fun approvedBaseImage(manifest: JsonNode): ManagedRuntimeRelease? {
-    register()
-    val hash = digest(manifest)
-    val ids = document.builder.filter { it.manifestSha256 == hash }.map { it.runtimeReleaseId }.distinct()
-    check(ids.size <= 1) { "The manifest has conflicting approved runtime releases." }
-    return ids.singleOrNull()?.let(releases::get)
   }
 
   companion object {
@@ -128,7 +120,7 @@ class ManagedRuntimeInventory(
       val versions = doc.releases.associateBy { it.releaseId }
       require(doc.connectors.map { Triple(it.definitionId, it.sourceImage, it.profileId) }.distinct().size == doc.connectors.size) { "Ambiguous connector approvals." }
       doc.connectors.forEach {
-        require(idPattern.matches(it.profileId) && digestPattern.matches(it.sourceDigest) && hex.matches(it.specSha256))
+        require(idPattern.matches(it.profileId) && digestPattern.matches(it.sourceDigest) && hex.matches(it.specSha256) && hex.matches(it.profileSha256))
         if (it.runtimeReleaseId != null) {
           require(versions[it.runtimeReleaseId]?.major == 7 && it.manifestSha256 != null && hex.matches(it.manifestSha256)) {
             "Managed token connectors require an approved major-7 runtime and manifest digest."

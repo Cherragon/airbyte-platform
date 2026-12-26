@@ -9,6 +9,7 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.services.ActorDefinitionService
+import io.airbyte.data.services.SourceService
 import io.airbyte.data.repositories.CredentialAttemptRepository
 import io.airbyte.data.repositories.entities.CredentialAttempt
 import io.airbyte.domain.models.WorkspaceId
@@ -60,6 +61,7 @@ class CredentialAttemptService(
   private val authority: CredentialAuthority,
   private val repository: CredentialAttemptRepository,
   private val actorDefinitions: ActorDefinitionService,
+  private val sources: SourceService,
 ) {
   private val caCertificate: String? by lazy { config.caFile.takeIf { it.isNotBlank() }?.let { Files.readString(Path.of(it)) } }
 
@@ -347,12 +349,28 @@ class CredentialAttemptService(
       ?: throw CredentialBindingRejectedException("Missing managed source release.")
     val version = actorDefinitions.getActorDefinitionVersion(versionId)
     val sourceImage = "${version.dockerRepository}:${version.dockerImageTag}"
+    val isRead = job.operation == CredentialOperation.READ
+    val currentSource = if (isRead) {
+      val persisted = try {
+        sources.getSourceConnection(checkNotNull(source.sourceId))
+      } catch (_: io.airbyte.data.ConfigNotFoundException) {
+        throw CredentialBindingRejectedException("The managed source no longer exists.")
+      }
+      if (persisted.tombstone == true || persisted.sourceId != source.sourceId ||
+        persisted.workspaceId != job.workspaceId || persisted.sourceDefinitionId != source.definitionId ||
+        catalogue.inlinedConfiguration(persisted, stored) != source.configuration
+      ) throw CredentialBindingRejectedException("The managed source configuration changed. Start a new sync.")
+      persisted
+    } else {
+      SourceConnection().withSourceId(source.sourceId).withWorkspaceId(job.workspaceId)
+        .withSourceDefinitionId(source.definitionId).withConfiguration(source.configuration)
+    }
     val selection = catalogue.verifyJobSelection(
       stored,
-      SourceConnection().withSourceId(source.sourceId).withWorkspaceId(job.workspaceId)
-        .withSourceDefinitionId(source.definitionId).withConfiguration(source.configuration),
+      currentSource,
       version,
       sourceImage,
+      pinSourceConfiguration = isRead,
     ) ?: throw CredentialBindingRejectedException("No managed selection is approved.")
     if (selection.path("pinnedSourceImage").textValue() != source.launcher.path("dockerImage").textValue() ||
       selection.path("runtimeImage").textValue() != source.runtimeImage

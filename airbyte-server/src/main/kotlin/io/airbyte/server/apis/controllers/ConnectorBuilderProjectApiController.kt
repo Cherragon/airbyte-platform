@@ -42,6 +42,7 @@ import io.airbyte.commons.server.handlers.ConnectorContributionHandler
 import io.airbyte.commons.server.scheduling.AirbyteTaskExecutors
 import io.airbyte.server.apis.execute
 import io.airbyte.server.auth.AuthenticatedMetadataRule
+import io.airbyte.server.auth.BuilderBaseImageRule
 import io.airbyte.server.auth.BuilderCapabilitiesRule
 import io.airbyte.server.auth.BuilderCreateRule
 import io.airbyte.server.auth.BuilderDefinitionProjectRule
@@ -163,7 +164,7 @@ class ConnectorBuilderProjectApiController(
   @Status(HttpStatus.OK)
   @AuthorizeOperation(
     access = RouteAccessPolicy.PROTECTED,
-    rule = AuthenticatedMetadataRule::class,
+    rule = BuilderBaseImageRule::class,
   )
   override fun getDeclarativeManifestBaseImage(
     @Body requestBody: DeclarativeManifestRequestBody,

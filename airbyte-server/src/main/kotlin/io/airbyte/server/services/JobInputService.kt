@@ -377,7 +377,7 @@ class JobInputService(
           val properties =
             if (currentJob.config.configType == JobConfig.ConfigType.SYNC) currentJob.config.sync.additionalProperties
             else currentJob.config.refresh.additionalProperties
-          credentialProfiles.verifyJobSelection(properties[CredentialProfileCatalogue.JOB_SELECTION], source, sourceDefinitionVersion, sourceImage)
+          credentialProfiles.verifyJobSelection(properties[CredentialProfileCatalogue.JOB_SELECTION], source, sourceDefinitionVersion, sourceImage, pinSourceConfiguration = true)
         }
         else -> null
       }
@@ -429,8 +429,8 @@ class JobInputService(
       } else if (sourceCredentialSelection == null) {
         source.configuration
       } else {
-        val injected = configInjector.injectConfig(source.configuration.deepCopy<JsonNode>(), source.sourceDefinitionId)
-        secretReferenceService.getConfigWithSecretReferences(ActorId(source.sourceId), injected, WorkspaceId(source.workspaceId)).toInlined().value
+        val inlined = credentialProfiles.inlinedConfiguration(source, sourceCredentialSelection)
+        credentialProfiles.verifyExecutableConfiguration(sourceCredentialSelection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
       },
       destinationConfiguration = destination.configuration,
       jobRunConfig =
@@ -693,6 +693,7 @@ class JobInputService(
     credentialSelection: JsonNode? = null,
   ): CheckConnectionInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
+    credentialSelection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val inlinedConfigWithSecrets: InlinedConfigWithSecretRefs =
       if (actorId == null) {
@@ -783,6 +784,7 @@ class JobInputService(
     credentialSelection: JsonNode? = null,
   ): DiscoverCommandInput.DiscoverCatalogInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
+    credentialSelection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val inlinedConfigWithSecrets: InlinedConfigWithSecretRefs =
       if (actorId == null) {

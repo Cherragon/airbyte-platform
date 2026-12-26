@@ -16,6 +16,11 @@ import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.config.secrets.ConfigWithSecretReferences
+import io.airbyte.config.secrets.toInlined
+import io.airbyte.domain.models.ActorId
+import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
@@ -31,6 +36,7 @@ import java.util.UUID
 class CredentialProfileCatalogue(
   config: AirbyteCredentialAuthorityConfig,
   private val inventory: ManagedRuntimeInventory? = null,
+  private val secretReferences: SecretReferenceService? = null,
 ) {
   private val profiles: Map<String, CredentialProfile> =
     if (!config.enabled) {
@@ -48,7 +54,61 @@ class CredentialProfileCatalogue(
   fun find(profileId: String): CredentialProfile? = profiles[profileId]
 
   fun supportsProfile(definitionId: UUID, profileId: String): Boolean =
-    inventory?.hasProfile(definitionId, profileId) == true
+    find(profileId)?.let { it.sourceDefinitionId == definitionId &&
+      inventory?.hasProfile(definitionId, profileId, profileDigest(it)) == true } == true
+
+  private fun profileDigest(profile: CredentialProfile): String = ManagedRuntimeInventory.digest(Jsons.jsonNode(profile))
+
+  private fun persistedConfiguration(source: SourceConnection): ConfigWithSecretReferences =
+    (secretReferences ?: rejected("Source secret reference resolution is unavailable.")).getConfigWithSecretReferences(
+      ActorId(source.sourceId), source.configuration.deepCopy<JsonNode>(), WorkspaceId(source.workspaceId),
+    )
+
+  /** Resolve and check the exact coordinates used by the payload, from one reference read. */
+  fun inlinedConfiguration(source: SourceConnection, selection: JsonNode): JsonNode {
+    val resolved = persistedConfiguration(source)
+    if (Jsons.jsonNode(secretCoordinates(resolved)) != selection.path("secretCoordinates")) {
+      rejected("The source secret references changed. Start a new sync.")
+    }
+    val inlined = resolved.toInlined().value
+    fun unresolved(node: JsonNode): Boolean =
+      (node.isObject && node.has("_secret_reference_id") && !node.has("_secret")) ||
+        ((node.isObject || node.isArray) && node.any(::unresolved))
+    if (unresolved(inlined)) rejected("A source secret reference could not be resolved.")
+    return inlined
+  }
+
+  fun verifyExecutableConfiguration(selection: JsonNode, configuration: JsonNode): JsonNode {
+    val builderPin = selection.path("builderPin")
+    if (builderPin.isObject &&
+      (!configuration.path("__injected_declarative_manifest").isObject ||
+        ManagedRuntimeInventory.digest(configuration.path("__injected_declarative_manifest")) != builderPin.path("manifestSha256").textValue() ||
+        listOf("__injected_components_py", "__injected_components_py_checksums").any(configuration::has))
+    ) rejected("The builder manifest does not match the approved executable.")
+    return configuration
+  }
+
+  private fun secretCoordinates(resolved: ConfigWithSecretReferences) =
+    resolved.referencedSecrets.mapValues { (_, reference) ->
+      mapOf(
+        "coordinate" to reference.secretCoordinate.fullCoordinate,
+        "storageId" to reference.secretStorageId?.toString(),
+        "referenceId" to reference.secretReferenceId?.toString(),
+      )
+    }
+
+  private fun configurationIdentity(source: SourceConnection, pin: Boolean): Map<String, Any> {
+    if (!pin) return emptyMap()
+    if (source.sourceId == null || source.workspaceId == null || source.tombstone == true) rejected("Missing active source identity.")
+    val revision = source.additionalProperties["configurationRevision"] as? String
+      ?: rejected("Missing persisted source configuration revision. Start a new sync.")
+    try {
+      UUID.fromString(revision)
+    } catch (_: IllegalArgumentException) {
+      rejected("Invalid persisted source configuration revision.")
+    }
+    return mapOf("configurationRevision" to revision, "secretCoordinates" to secretCoordinates(persistedConfiguration(source)))
+  }
 
   /**
    * Capture release and reference identity without hashing or storing raw configuration.
@@ -58,6 +118,7 @@ class CredentialProfileCatalogue(
     source: SourceConnection,
     version: ActorDefinitionVersion,
     sourceImage: String,
+    pinSourceConfiguration: Boolean = false,
   ): JsonNode? {
     val references = AccountCredentialReferences.find(source.configuration)
     val builderPin = version.additionalProperties["managedRuntimePin"]?.let { Jsons.jsonNode(it) }
@@ -72,18 +133,20 @@ class CredentialProfileCatalogue(
       } ?: rejected("The builder release is not approved for this workspace.")
       val runtime = inventory?.runtime(approval.runtimeReleaseId) ?: rejected("The builder runtime is no longer approved.")
       if (runtime.image() != sourceImage || sourceImage != builderPin.path("image").textValue() ||
+        approval.runtimeReleaseId != builderPin.path("runtimeReleaseId").textValue() ||
         approval.manifestSha256 != builderPin.path("manifestSha256").textValue() ||
+        approval.specSha256 != builderPin.path("specSha256").textValue() ||
         approval.specSha256 != ManagedRuntimeInventory.digest(Jsons.jsonNode(version.spec))
       ) rejected("The managed builder release does not match its approval.")
       return Jsons.jsonNode(mapOf(
-        "version" to 2,
+        "version" to 3,
         "sourceId" to source.sourceId?.toString(),
         "workspaceId" to source.workspaceId.toString(),
         "definitionId" to source.sourceDefinitionId.toString(),
         "definitionVersionId" to version.versionId.toString(),
         "pinnedSourceImage" to sourceImage,
         "builderPin" to builderPin,
-      ))
+      ) + configurationIdentity(source, pinSourceConfiguration))
     }
     if (references.isEmpty()) return null
     val definitionId = source.sourceDefinitionId ?: rejected("Missing source definition identity.")
@@ -107,6 +170,7 @@ class CredentialProfileCatalogue(
     val approvals = profiles.associate { profile ->
       val approval = inventory?.connector(definitionId, sourceImage, profile.id)
         ?: rejected("No exact connector release is approved for this connected account.")
+      if (approval.profileSha256 != profileDigest(profile)) rejected("Credential profile changed from the approved release.")
       if (approval.specSha256 != specHash) rejected("Connector specification changed from the approved release.")
       if ((profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) != (approval.runtimeReleaseId != null)) {
         rejected("The credential mode does not match the approved executable release.")
@@ -124,7 +188,7 @@ class CredentialProfileCatalogue(
     }
     return Jsons.jsonNode(
       mapOf(
-        "version" to 2,
+        "version" to 3,
         "sourceId" to source.sourceId?.toString(),
         "workspaceId" to source.workspaceId.toString(),
         "definitionId" to definitionId.toString(),
@@ -139,8 +203,8 @@ class CredentialProfileCatalogue(
         "authenticators" to tokenApproval?.authenticators,
         "references" to references.mapKeys { it.key.toString() }.mapValues { it.value.coordinate },
         "approvals" to approvals.mapValues { it.value.approvalId },
-        "profileRevisions" to profiles.associate { it.id to ManagedRuntimeInventory.digest(Jsons.jsonNode(it)) },
-      ),
+        "profileRevisions" to profiles.associate { it.id to profileDigest(it) },
+      ) + configurationIdentity(source, pinSourceConfiguration),
     )
   }
 
@@ -150,8 +214,9 @@ class CredentialProfileCatalogue(
     source: SourceConnection,
     version: ActorDefinitionVersion,
     sourceImage: String,
+    pinSourceConfiguration: Boolean = false,
   ): JsonNode? {
-    val current = jobSelection(source, version, sourceImage)
+    val current = jobSelection(source, version, sourceImage, pinSourceConfiguration)
     val previous = stored?.let { Jsons.jsonNode(it) }
     if (current != previous) rejected("The connected account or runtime selection changed. Start a new sync.")
     return previous

@@ -45,7 +45,8 @@ class CredentialAttemptServiceTest {
     every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
     every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
   }
-  private val service = CredentialAttemptService(ENABLED, catalogue, mappings, authority, repository, definitions)
+  private val sources = mockk<io.airbyte.data.services.SourceService>()
+  private val service = CredentialAttemptService(ENABLED, catalogue, mappings, authority, repository, definitions, sources)
 
   private val digest = "a".repeat(64)
   private val loginRequest = CredentialAttemptRequest(BINDING, "postgres.login", digest)
@@ -91,6 +92,21 @@ class CredentialAttemptServiceTest {
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), emptyList()) }
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), listOf(loginRequest, loginRequest)) }
     assertRejected(sync().let { it.copy(inputPayload = it.inputPayload.replace("\"password\":{", "\"unapproved\":{")) }, loginRequest)
+    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+  }
+
+  @Test
+  fun `changed persisted configuration or revision refuses grant even with the same reference`() {
+    val job = sync()
+    val original = sources.getSourceConnection(SOURCE)
+    original.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+    assertRejected(job, loginRequest)
+    val fresh = sync()
+    val persisted = sources.getSourceConnection(SOURCE)
+    (persisted.configuration as com.fasterxml.jackson.databind.node.ObjectNode).put("database", "changed")
+    assertRejected(fresh, loginRequest)
+    every { sources.getSourceConnection(SOURCE) } throws io.airbyte.data.ConfigNotFoundException(io.airbyte.config.ConfigNotFoundType.SOURCE_CONNECTION, SOURCE)
+    assertRejected(fresh, loginRequest)
     verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
   }
 
@@ -183,7 +199,7 @@ class CredentialAttemptServiceTest {
   @Test
   fun `turning the feature off stops new access and still ends what is open`() {
     val config = ENABLED.copy(enabled = false)
-    val switchedOff = CredentialAttemptService(config, catalogue(config), mappings, authority, repository, definitions)
+    val switchedOff = CredentialAttemptService(config, catalogue(config), mappings, authority, repository, definitions, sources)
     val finished = attempt()
     val leftOver = attempt()
     every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(finished)
@@ -243,7 +259,7 @@ class CredentialAttemptServiceTest {
   private fun gmail(operation: CredentialOperation, runtimeImage: String? = RUNTIME_IMAGE): CredentialJob {
     val config = json("""{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_secret":{"_secret":"account:$BINDING/gmail.oauth#value"},"client_refresh_token":{"_secret":"account:$BINDING/gmail.oauth#value"}}}""")
     every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
-    val launcher = launcher(config, GMAIL, runtimeImage, "false")
+    val launcher = launcher(config, GMAIL, runtimeImage, "false", operation)
     val context = """{"actorDefinitionId":"$GMAIL","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
     return job(operation, when (operation) {
       CredentialOperation.READ -> """{"sourceConfiguration":$config,"connectionContext":{"sourceDefinitionId":"$GMAIL","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}"""
@@ -252,10 +268,15 @@ class CredentialAttemptServiceTest {
     })
   }
 
-  private fun launcher(configuration: com.fasterxml.jackson.databind.JsonNode, definition: UUID, runtimeImage: String?, custom: String): String {
+  private fun launcher(configuration: com.fasterxml.jackson.databind.JsonNode, definition: UUID, runtimeImage: String?, custom: String, operation: CredentialOperation = CredentialOperation.READ): String {
     val version = credentialVersion(definition)
-    val selection = catalogue.jobSelection(SourceConnection().withSourceId(SOURCE).withWorkspaceId(WORKSPACE)
-      .withSourceDefinitionId(definition).withConfiguration(configuration), version, "${version.dockerRepository}:${version.dockerImageTag}")!!
+    val source = SourceConnection().withSourceId(SOURCE).withWorkspaceId(WORKSPACE)
+      .withSourceDefinitionId(definition).withConfiguration(configuration).also {
+        it.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
+      }
+    every { sources.getSourceConnection(SOURCE) } returns source
+    val selection = catalogue.jobSelection(source, version, "${version.dockerRepository}:${version.dockerImageTag}",
+      pinSourceConfiguration = operation == CredentialOperation.READ)!!
     return Jsons.serialize(mapOf("dockerImage" to selection.path("pinnedSourceImage").textValue(),
       "isCustomConnector" to json(custom), "workspaceId" to WORKSPACE,
       "credentialRuntimeImage" to runtimeImage, CredentialProfileCatalogue.JOB_SELECTION to selection))

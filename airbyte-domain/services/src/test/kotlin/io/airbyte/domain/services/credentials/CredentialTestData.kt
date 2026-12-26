@@ -12,6 +12,7 @@ import io.airbyte.config.ActorDefinitionVersion
 import io.airbyte.protocol.models.v0.ConnectorSpecification
 import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import io.mockk.every
 import io.mockk.mockk
 import io.airbyte.domain.models.credentials.AccountWorkspace
 import io.airbyte.domain.models.credentials.CredentialBindingDescription
@@ -34,7 +35,19 @@ internal fun credentialVersion(definition: UUID): ActorDefinitionVersion = Actor
   .withSpec(ConnectorSpecification())
 
 internal fun catalogue(config: AirbyteCredentialAuthorityConfig = ENABLED) =
-  CredentialProfileCatalogue(config, ManagedRuntimeInventory(config, mockk<DeclarativeManifestImageVersionService>(relaxed = true)))
+  CredentialProfileCatalogue(
+    config,
+    ManagedRuntimeInventory(config, mockk<DeclarativeManifestImageVersionService>(relaxed = true)),
+    mockk<io.airbyte.domain.services.secrets.SecretReferenceService> {
+      every { getConfigWithSecretReferences(any(), any(), any()) } answers {
+        io.airbyte.config.secrets.ConfigWithSecretReferences(secondArg(), emptyMap())
+      }
+    },
+  )
+
+private val profileHashes = CredentialProfileCatalogue.parse(
+  checkNotNull(CredentialProfileCatalogue::class.java.getResource(CredentialProfileCatalogue.BUNDLED_CATALOGUE)).readText(),
+).associate { it.id to ManagedRuntimeInventory.digest(Jsons.jsonNode(it)) }
 
 internal val ENABLED =
   AirbyteCredentialAuthorityConfig(
@@ -45,8 +58,8 @@ internal val ENABLED =
     runtimeInventory = """
       {"releases":[{"releaseId":"runtime-753","repository":"registry.example/runtime","major":7,"version":"7.53.0","digest":"sha256:${"a".repeat(64)}"}],
       "connectors":[
-        {"approvalId":"pg-3","definitionId":"$POSTGRES","sourceImage":"airbyte/source-postgres:3","sourceDigest":"sha256:${"b".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"postgres.login"},
-        {"approvalId":"gmail-1","definitionId":"$GMAIL","sourceImage":"airbyte/source-gmail:1","sourceDigest":"sha256:${"c".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"gmail.oauth","runtimeReleaseId":"runtime-753","manifestSha256":"${"d".repeat(64)}","authenticators":{"/streams/0/retriever/requester/authenticator":"OAuthAuthenticator"}}
+        {"approvalId":"pg-3","definitionId":"$POSTGRES","sourceImage":"airbyte/source-postgres:3","sourceDigest":"sha256:${"b".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"postgres.login","profileSha256":"${profileHashes.getValue("postgres.login")}"},
+        {"approvalId":"gmail-1","definitionId":"$GMAIL","sourceImage":"airbyte/source-gmail:1","sourceDigest":"sha256:${"c".repeat(64)}","specSha256":"$SPEC_HASH","profileId":"gmail.oauth","profileSha256":"${profileHashes.getValue("gmail.oauth")}","runtimeReleaseId":"runtime-753","manifestSha256":"${"d".repeat(64)}","authenticators":{"/streams/0/retriever/requester/authenticator":"OAuthAuthenticator"}}
       ]}
     """.trimIndent(),
   )
