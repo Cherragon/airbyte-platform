@@ -19,7 +19,7 @@ individual attempts. The fixture-only control endpoints must never be deployed.
    (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
    `docker build -f airbyte-<service>/Dockerfile airbyte-<service>/build/airbyte/docker`).
 2. Build the shared runtime from the Python CDK's `Dockerfile` and tag it
-   `cherragon/source-declarative-manifest:managed-local-4`, or name another tag in `RUNTIME_IMAGE`.
+   `cherragon/source-declarative-manifest:7.53.100`, or name another tag in `RUNTIME_IMAGE`.
    Connectors keep their published images. A source that renews tokens runs its own manifest on this one.
 3. Start it. The first install approves only the runtime, because Airbyte has no specifications to measure yet:
 
@@ -59,7 +59,7 @@ Gmail runs as release 0.0.52 with the `gmail.token.top-level` profile. Later rel
 
 ## Exact runtime approval (descriptor v2)
 
-Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. Set
+Set
 `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` to a JSON document with three lists:
 
 * `releases`: `releaseId`, `major`, `version` (plain CDK semver), `repository`
@@ -69,7 +69,7 @@ Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. 
   `profileId`, `profileSha256` (canonical JSON of the typed CredentialProfile, including defaults, as computed by ManagedRuntimeInventory.digest). For a renewable profile also provide `runtimeReleaseId`,
   `manifestSha256` (SHA-256 of the actual published manifest bytes), and
   `authenticators` (a mapping from resolved JSON Pointer to the authenticator type).
-  Material and fixed-token profiles must not select a shared runtime.
+  Material profiles must not select a shared runtime.
 * `builder`: `approvalId`, `workspaceId`, `projectId`, `manifestSha256` (canonical
   manifest JSON), `specSha256`, `runtimeReleaseId`. An approved Builder definition is
   immutable; publish a new approved definition for rotation. Managed Builder test-read
@@ -82,7 +82,7 @@ modified by this inventory. Standard connectors continue to use the existing pat
 The isolated proof installs `<work-dir>/inventory.json`, which `e2e/inventory.py` measures.
 Name another file in `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` to use that instead.
 The installer checks its loaded runtime's digest against that inventory; source and
-runtime manifest digests must be measured rather than invented. Previous standalone fixture proofs are not evidence for the delegated contract; rerun the adapted proof.
+runtime manifest digests must be measured rather than invented.
 
 The platform and CDK agree on a private JSON attempt file, version 2, for token jobs.
 `scope` holds operation (CHECK/DISCOVER/READ), workload_id, airbyte_workspace_id,

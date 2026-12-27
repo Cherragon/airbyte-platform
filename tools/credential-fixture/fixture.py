@@ -245,13 +245,23 @@ class Authority:
             return response
 
     def resolve(self, fields):
-        if set(fields) != RESOLVE_FIELDS:
+        value_format = fields.get("value_format", "native")
+        if set(fields) - {"value_format"} != RESOLVE_FIELDS or value_format not in ("native", "json_object"):
             raise Refused(400, "invalid_request")
         with self.lock:
             _, binding = self.authenticate(fields)
             if "value" not in binding:
                 raise Refused(403, "access_denied")
-            return {"kind": binding["kind"], "value": binding["value"]}
+            value = binding["value"]
+            if value_format == "json_object":
+                # Account stores a service-account key as text, and turns only such a document into an object.
+                try:
+                    value = json.loads(value) if binding["kind"] == "api_key" else None
+                except ValueError:
+                    value = None
+                if not isinstance(value, dict):
+                    raise Refused(403, "access_denied")
+            return {"kind": binding["kind"], "value": value}
 
     def valid_provider_token(self, header):
         token = (header or "").removeprefix("Bearer ")

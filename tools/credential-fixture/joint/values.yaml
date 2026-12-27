@@ -1,0 +1,34 @@
+# Airbyte for the joint proof with a real Contexts and Account. up.sh adds the image tag, the addresses and the inventory.
+global:
+  auth:
+    enabled: true
+    security:
+      cookieSecureSetting: false
+  jobs:
+    resources:
+      requests: { cpu: 50m, memory: 256Mi }
+      limits: { memory: 2Gi }
+  env_vars:
+    CREDENTIAL_AUTHORITY_ENABLED: "true"
+    CREDENTIAL_AUTHORITY_CONTROL_CA_FILE: /etc/credential-authority/control-ca.pem
+    CREDENTIAL_AUTHORITY_CA_FILE: /etc/credential-authority/data-ca.pem
+    CREDENTIAL_AUTHORITY_PROFILES_FILE: /etc/credential-authority/profiles.yaml
+server: &trust
+  livenessProbe: { initialDelaySeconds: 180 }
+  extraEnv:
+    - name: CREDENTIAL_AUTHORITY_CONTROL_TOKEN
+      valueFrom: { secretKeyRef: { name: credential-authority-token, key: token } }
+  extraVolumes:
+    - name: credential-authority
+      configMap: { name: credential-authority }
+  extraVolumeMounts:
+    - name: credential-authority
+      mountPath: /etc/credential-authority
+      readOnly: true
+workloadApiServer: *trust
+cron:
+  livenessProbe: { initialDelaySeconds: 180 }
+workloadLauncher:
+  livenessProbe: { initialDelaySeconds: 180, timeoutSeconds: 10 }
+manifestServer:
+  enabled: false

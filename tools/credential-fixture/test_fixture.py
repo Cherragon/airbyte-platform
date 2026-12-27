@@ -143,6 +143,21 @@ class FixtureTest(unittest.TestCase):
             self.assertEqual((status, body), (200, {"kind": BINDINGS[index]["kind"], "value": BINDINGS[index]["value"]}))
             self.assertEqual(headers["Cache-Control"], "no-store")
 
+    def test_a_json_key_is_given_as_text_or_as_an_object(self):
+        document = '{ "type": "service_account", "project_id": "fixture" }'
+        self.authority.bindings[API_KEY]["value"] = document
+        attempt = self.open(API_KEY)
+        for extra, value in (({}, document), ({"value_format": "native"}, document), ({"value_format": "json_object"}, json.loads(document))):
+            self.assertEqual(self.resolve(attempt | extra)[:2], (200, {"kind": "api_key", "value": value}))
+        self.assertEqual(self.resolve(attempt | {"value_format": "yaml"})[0], 400)
+
+    def test_only_a_json_object_key_is_given_as_an_object(self):
+        for value in ("fixture-api-key", "[1]", '"text"'):
+            self.authority.bindings[API_KEY]["value"] = value
+            self.assertEqual(self.resolve(self.open(API_KEY) | {"value_format": "json_object"})[0], 403)
+        for binding in (POSTGRES, STRUCTURED, GMAIL):
+            self.assertEqual(self.resolve(self.open(binding) | {"value_format": "json_object"})[0], 403)
+
     def test_tokens_expire_and_renew(self):
         self.authority.bindings[GMAIL]["token_ttl_seconds"] = 1
         attempt = self.open(GMAIL)

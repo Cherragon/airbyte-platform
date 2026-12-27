@@ -28,7 +28,8 @@ server: &trust
       mountPath: /etc/credential-authority
       readOnly: true
 workloadApiServer: *trust
-cron: *trust
+cron:
+  livenessProbe: { initialDelaySeconds: 180 }
 workloadLauncher:
   livenessProbe: { initialDelaySeconds: 180, timeoutSeconds: 10 }
 manifestServer:

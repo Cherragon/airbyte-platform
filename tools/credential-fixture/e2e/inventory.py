@@ -7,11 +7,14 @@ Reads the runtime from up.sh, the specifications from the running Airbyte, and e
 published images. Writes <work-dir>/inventory.json for the next `up.sh <work-dir> install`.
 The first install has no specifications to read yet, so --runtime-only approves just the runtime.
 
+PROFILES_FILE names another profiles file than the bundled one, and RUNTIME_IMAGE another local tag of the runtime.
+
 Needs docker, kubectl and PyYAML.
 """
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -20,9 +23,17 @@ from pathlib import Path
 import yaml
 
 WORK = Path(sys.argv[1]).resolve()
-PROFILES = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
+BUNDLED = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
+PROFILES = Path(os.environ.get("PROFILES_FILE") or BUNDLED)
+RUNTIME = os.environ.get("RUNTIME_IMAGE") or "cherragon/source-declarative-manifest:e2e-trust"
 # Each profile that the proof uses, with the release that it is approved for.
-CONNECTORS = {"postgres.login": "airbyte/source-postgres:3.8.11", "gmail.token.top-level": "airbyte/source-gmail:0.0.52"}
+CONNECTORS = {
+    "postgres.login": "airbyte/source-postgres:3.8.11",
+    "gmail.token.top-level": "airbyte/source-gmail:0.0.52",
+    # Only in the profiles of the joint proof.
+    "bigquery.service-account": "airbyte/source-bigquery:1.0.6",
+    "okta.private-key": "airbyte/source-okta:0.4.3",
+}
 MANIFEST = "/airbyte/integration_code/source_declarative_manifest/manifest.yaml"
 # The defaults of the server's CredentialProfile, because the digest covers every field.
 PROFILE_DEFAULTS = {
@@ -103,7 +114,7 @@ def main():
     inventory = {"releases": [release], "connectors": [], "builder": []}
     if "--runtime-only" not in sys.argv:
         profiles = [p for p in yaml.safe_load(PROFILES.read_text()) if p["id"] in CONNECTORS]
-        inventory["connectors"] = [connector(p, release["releaseId"], "cherragon/source-declarative-manifest:e2e-trust") for p in profiles]
+        inventory["connectors"] = [connector(p, release["releaseId"], RUNTIME) for p in profiles]
     (WORK / "inventory.json").write_text(json.dumps(inventory, indent=2))
     print(json.dumps(inventory, indent=2))
 

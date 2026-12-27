@@ -1,6 +1,6 @@
 # Managed connector credentials and runtime
 
-Status: connection-owner admission supersedes the standalone workspace authorization design.
+Status: implemented; the joint proof with Contexts and Account is still open.
 See [delegated credential admission](delegated-credential-admission.md) for the normative
 source, workload, control and data-plane contracts.
 
@@ -20,7 +20,7 @@ source, workload, control and data-plane contracts.
 - Connector profiles map credential parts to connector fields, pin allowed values and required public
   fields, and are tied to exact release approvals. Profiles are compatibility metadata, not access grants.
   Only one renewable credential is supported per source. Unsupported custom authentication, unqualified
-  releases, fixed-token delivery and managed Builder reads fail closed until separately supported.
+  releases and managed Builder reads fail closed until separately supported.
 
 ## Native JSON material
 

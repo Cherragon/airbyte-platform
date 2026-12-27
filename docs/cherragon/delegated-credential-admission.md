@@ -1,13 +1,13 @@
-# Delegated credential admission (stacked correction)
+# Delegated credential admission
 
 The source owner, not Airbyte, authorizes use of externally held credentials.
 The platform uses the existing source-create `credentialBindings` (bindingId,
 profile) and original published definition. No source manifest is modified.
-The credential authority issues data-plane access for the exact workload. Airbyte
-does not list accounts, authorize a workspace, open individual grants, or settle
-delegated attempts. The owner observes actual workload outcomes and settles.
-The independent authority, workspace mapping API and settlement tables have been removed.
-The test fixture implements this same owner admission contract.
+The connection owner is Contexts. Account holds the credential material and issues
+tokens for the admitted attempt. Airbyte does not list accounts, authorize a
+workspace, open individual grants, or settle attempts: the owner observes the
+actual workload outcomes and settles. The test fixture implements the same owner
+admission contract.
 
 ## Source creation
 
@@ -61,8 +61,9 @@ Set `CREDENTIAL_AUTHORITY_ENABLED=true`,
 `CREDENTIAL_AUTHORITY_CONTROL_URL` to the complete owner admission URL and
 `CREDENTIAL_AUTHORITY_CONTROL_TOKEN` to its existing machine token.
 Configure existing control CA file, data URL and CA file, and exact runtime
-inventory. Do not configure workspace mappings or independent installation
-and lease parameters. There is no alternate authorization mode. Ordinary unmanaged connectors remain unchanged.
+inventory. There is no other authorization mode. Ordinary unmanaged connectors
+remain unchanged. The server and the workload API server read these settings, the
+bootloader reads only the runtime inventory, and no other service needs them.
 
 The trusted init produces per-group 32-byte random secrets and sends hexadecimal
 SHA-256 of raw bytes to the existing workload API; the server verifies actual stored job
@@ -72,7 +73,7 @@ configuration revision, and sends a **single** POST to the configured owner:
 ```text
 workload_ref, operation (check/discover/read), connection_id, definition_id,
 groups: {group: [32 unsigned SHA-256 bytes]},
-runtime_evidence: {
+runtime_evidence: {   # always all twelve fields
   version: 1, source_id, definition_version_id, source_image,
   runtime_image, runtime_release_id, runtime_version, spec_sha256,
   manifest_sha256, profile_revisions, approvals, authenticators
@@ -81,7 +82,8 @@ runtime_evidence: {
 
 The copied manifest is hashed as original raw bytes in the trusted init
 (read-only code volume); the platform compares that hash before admission.
-For stock sources runtime/manifest fields are absent/null. The owner must
+For original images `runtime_image`, `runtime_release_id`, `runtime_version`,
+`manifest_sha256` and `authenticators` are sent as null. The owner must
 check this new evidence against its own approved release and actual workload;
 a supplied correlation or digest does not confer permission. This versioned
 evidence is not the old adapted manifest's canonical JSON hash.
@@ -89,31 +91,32 @@ evidence is not the old adapted manifest's canonical JSON hash.
 Response: `operation_id` (the actual workload auto ID), `expires_at`
 (authoritative offset timestamp), and `groups` — the exact requested groups,
 each with `attempt_id`, `tenant_id`, `workspace_id`. Refuse mismatched,
-duplicate, incomplete, expired or wrong-scope receipts. HTTP 4xx denials are
-terminal; uncertain/5xx responses retried by the existing workload client
-with the exact same request. Init process restart loses its secret and
+duplicate, incomplete, expired or wrong-scope receipts. Every answer other than
+200 and 5xx is final: 403 and 404 are a denial, 409 a changed connection, and the
+rest (401, 429 and redirects included) an invalid request. A 5xx or an unreachable
+owner is an outage, which the initializer retries up to five times with the exact
+same request. Init process restart loses its secret and
 cannot change a prior admission's digest; the owner must fail closed and
 relaunch a new authorized workload. No durable launch secrets.
 
-No data credential traverses the control endpoint. The existing resolve/token
-data endpoints remain unchanged and use the admitted attempt UUID and encoded
+No data credential traverses the control endpoint. The resolve/token
+data endpoints use the admitted attempt UUID and encoded
 secret. The token runtime descriptor is v2 with `mode: delegated_token` and
 an `admission` object containing operation_id, connection_id, attempt_id,
 tenant_id and workspace_id in scope. The CDK checks it against the OAuth
-identity before acquisition. Legacy token descriptors without this receipt are rejected. No provider-refresh fallback. The admitted expiry, not an
-Airbyte-chosen lease, bounds acquisition and renewal. No delegated attempt
-is stored or independently ended by Airbyte.
+identity before acquisition and rejects a descriptor without this receipt. There is
+no provider-refresh fallback. The admitted expiry bounds acquisition and renewal.
+Airbyte neither stores nor ends an attempt.
 
 ## Integration boundary and acceptance
 
-The owner adapter must project existing credential groups into the reserved
-metadata, recognize original-release evidence at the existing admission endpoint
-and verify the actual configuration (including public fields against its approved
-connection and derived material checks). The existing authority and settlement
-contract do not change. Until that compatibility is implemented, an unchanged
-owner endpoint that rejects unknown evidence fields will deny managed workloads;
-do not bypass it or mark integration verified. The new profile fields change
-profile fingerprints: regenerate the exact inventory before local proof.
+The owner projects its credential groups into the reserved metadata, checks the
+original-release evidence at its admission endpoint and verifies the actual
+configuration, including public fields and the derived material checks. An owner
+release that does not know the evidence fields denies managed workloads. A changed
+profile has a new fingerprint: measure the inventory again and approve it again on
+both sides. [joint-proof.md](joint-proof.md) describes the isolated deployment that
+exercises this against a real Contexts and Account.
 
 Tests here exercise the delegated batch, scope and groups, observed manifest,
 reference-only creation and data-plane descriptor. Real integration must
