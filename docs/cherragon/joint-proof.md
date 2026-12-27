@@ -119,8 +119,10 @@ Every command is `tools/credential-fixture/joint/up.sh <work-dir> <part>` with t
 5. Measure the approvals:
 
    ```bash
-   PROFILES_FILE=tools/credential-fixture/joint/profiles.yaml python3 tools/credential-fixture/e2e/inventory.py <work-dir>
+   RUNTIME_IMAGE=cherragon/source-declarative-manifest:7.53.100 PROFILES_FILE=tools/credential-fixture/joint/profiles.yaml python3 tools/credential-fixture/e2e/inventory.py <work-dir>
    ```
+
+   It stops when the digest of `RUNTIME_IMAGE` is not the one that `measure` pinned.
 
 6. Review `<work-dir>/inventory.json`, then `install` and `versions` again.
 7. `proxy` and `settings`. Give Contexts its settings and the same releases, review its candidates, approve and restart it.

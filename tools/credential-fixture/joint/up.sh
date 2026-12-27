@@ -189,14 +189,19 @@ start_proxy() {
 settings() {
   local db=(kubectl -n airbyte exec airbyte-db-0 -- psql -U airbyte -d db-airbyte -Atc)
   secret() { kubectl -n airbyte get secret airbyte-auth-secrets -o "jsonpath={.data.$1}" | base64 -d; }
-  local client
+  # Looked up before anything is printed, so that a missing one stops here and is never printed as empty.
+  local client workspace dataplane
   client=$(secret dataplane-client-id)
+  workspace=$("${db[@]}" "SELECT id FROM workspace WHERE NOT tombstone ORDER BY created_at LIMIT 1")
+  # The launcher signs in as the service account of its data plane, whose ID is the client ID.
+  dataplane=$("${db[@]}" "SELECT id FROM dataplane WHERE NOT tombstone AND service_account_id::text = '${client:?The secret has no data plane client ID.}'")
+  : "${workspace:?This Airbyte has no workspace.}" "${dataplane:?No data plane belongs to the client ID in the secret.}"
   cat <<TEXT
 CONTEXT__CONNECTORS__AIRBYTE_API_BASE_URL=https://$api_host/api/public
-CONTEXT__CONNECTORS__AIRBYTE_WORKSPACE_ID=$("${db[@]}" "SELECT id FROM workspace WHERE NOT tombstone ORDER BY created_at LIMIT 1")
+CONTEXT__CONNECTORS__AIRBYTE_WORKSPACE_ID=$workspace
 CONTEXT__CONNECTORS__AIRBYTE_CLIENT_ID=$(secret instance-admin-client-id)
 CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__WORKLOAD_API_ORIGIN=https://$workload_host
-CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__DATAPLANE_ID=$("${db[@]}" "SELECT dataplane_id FROM dataplane_client_credentials WHERE client_id = '$client'")
+CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__DATAPLANE_ID=$dataplane
 CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__PLATFORM_TOKEN_SHA256=$(openssl dgst -sha256 -r "$work/admission-token" | cut -d' ' -f1)
 # CONTEXT__CONNECTORS__AIRBYTE_CLIENT_SECRET: key instance-admin-client-secret of secret airbyte/airbyte-auth-secrets
 TEXT

@@ -7,7 +7,8 @@ Reads the runtime from up.sh, the specifications from the running Airbyte, and e
 published images. Writes <work-dir>/inventory.json for the next `up.sh <work-dir> install`.
 The first install has no specifications to read yet, so --runtime-only approves just the runtime.
 
-PROFILES_FILE names another profiles file than the bundled one, and RUNTIME_IMAGE another local tag of the runtime.
+PROFILES_FILE names another profiles file than the bundled one. RUNTIME_IMAGE is the local tag of the runtime, unless it
+is the one that e2e/up.sh builds. Either is used only if its digest is the one that up.sh pinned.
 
 Needs docker, kubectl and PyYAML.
 """
@@ -18,6 +19,7 @@ import os
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -25,7 +27,7 @@ import yaml
 WORK = Path(sys.argv[1]).resolve()
 BUNDLED = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
 PROFILES = Path(os.environ.get("PROFILES_FILE") or BUNDLED)
-RUNTIME = os.environ.get("RUNTIME_IMAGE") or "cherragon/source-declarative-manifest:e2e-trust"
+RUNTIMES = [os.environ.get("RUNTIME_IMAGE"), "cherragon/source-declarative-manifest:e2e-trust"]
 # Each profile that the proof uses, with the release that it is approved for.
 CONNECTORS = {
     "postgres.login": "airbyte/source-postgres:3.8.11",
@@ -73,6 +75,26 @@ def digest(value):
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def manifest_digest(image):
+    """The digest that containerd gives the image, or None if there is no such image. It is not the image ID."""
+    found = None
+    with subprocess.Popen(["docker", "save", image], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as saved:
+        try:
+            for member in (archive := tarfile.open(fileobj=saved.stdout, mode="r|")):
+                if member.name == "index.json":
+                    found = json.load(archive.extractfile(member))["manifests"][0]["digest"]
+        except tarfile.ReadError:
+            return None
+    return found
+
+
+def local_runtime(sha):
+    for image in filter(None, RUNTIMES):
+        if manifest_digest(image) == sha:
+            return image
+    raise SystemExit(f"No local image is the pinned runtime {sha}. Set RUNTIME_IMAGE to its tag.")
+
+
 def spec_of(image):
     repository, tag = image.split(":")
     query = f"SELECT spec FROM actor_definition_version WHERE docker_repository = '{repository}' AND docker_image_tag = '{tag}'"
@@ -114,7 +136,8 @@ def main():
     inventory = {"releases": [release], "connectors": [], "builder": []}
     if "--runtime-only" not in sys.argv:
         profiles = [p for p in yaml.safe_load(PROFILES.read_text()) if p["id"] in CONNECTORS]
-        inventory["connectors"] = [connector(p, release["releaseId"], RUNTIME) for p in profiles]
+        runtime = local_runtime(sha)
+        inventory["connectors"] = [connector(p, release["releaseId"], runtime) for p in profiles]
     (WORK / "inventory.json").write_text(json.dumps(inventory, indent=2))
     print(json.dumps(inventory, indent=2))
 
