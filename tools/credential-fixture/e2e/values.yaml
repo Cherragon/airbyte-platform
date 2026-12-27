@@ -12,10 +12,7 @@ global:
       limits: { memory: 1Gi }
   env_vars:
     CREDENTIAL_AUTHORITY_ENABLED: "true"
-    CREDENTIAL_AUTHORITY_ADAPTER: fixture
-    CREDENTIAL_AUTHORITY_INSTALLATION_ID: 5e0a4f0c-6a0e-4d0f-9d53-1c8c0b7f2a01
-    CREDENTIAL_AUTHORITY_DEPLOYMENT_EPOCH: 5e0a4f0c-6a0e-4d0f-9d53-1c8c0b7f2a02
-    CREDENTIAL_AUTHORITY_CONTROL_URL: https://credential-fixture.fixture.svc.cluster.local/control/v1
+    CREDENTIAL_AUTHORITY_CONTROL_URL: https://credential-fixture.fixture.svc.cluster.local/control/admit
     CREDENTIAL_AUTHORITY_CONTROL_TOKEN: fixture-control
     CREDENTIAL_AUTHORITY_DATA_URL: https://credential-fixture.fixture.svc.cluster.local
     CREDENTIAL_AUTHORITY_CONTROL_CA_FILE: /etc/credential-authority/ca.pem

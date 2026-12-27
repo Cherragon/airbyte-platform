@@ -52,9 +52,8 @@ class WorkloadCredentialService(
       } catch (e: CredentialAuthorityUnavailableException) {
         throw ServiceUnavailableProblem(e.message, null)
       }
-    // It may have been canceled in the meantime, before there was anything to end.
+    // The owner settles terminal workloads; do not return a receipt for one that finished during admission.
     if (workloadHandler.getWorkload(workload.id).status in FINISHED) {
-      credentialAttemptService.endForWorkload(workload.id, canceled = true)
       throw StateConflictProblem(ProblemMessageData().message("Workload ${workload.id} has already finished."))
     }
     val endpoint = credentialAttemptService.endpoint()

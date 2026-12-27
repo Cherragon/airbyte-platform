@@ -239,7 +239,6 @@ class JobInputService(
           it
         } else {
           sourceCredentialBindings.apply(
-            workspaceId = actorInfo.workspaceId,
             sourceDefinitionId = actorInfo.actorDefinitionId,
             persisted = actorInfo.storedConfiguration,
             incoming = it,

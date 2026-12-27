@@ -111,7 +111,6 @@ tags:
     description: Entitlement management endpoints
   - name: domain_verifications
     description: Organization domain verification endpoints.
-  - name: account_workspace_mappings
   - name: airbyte_releases
     description: Catalog of published Airbyte releases.
 
@@ -12661,34 +12660,6 @@ paths:
       tags:
         - domain_verifications
       operationId: resetDomainVerification
-  /v1/account_workspace_mappings/set:
-    post:
-      tags:
-        - account_workspace_mappings
-      summary: Link a workspace to a tenant and workspace at the credential authority
-      description: >-
-        Instance admin endpoint. A link is permanent. Setting the same link again succeeds, and setting a
-        different one is a conflict.
-      operationId: setAccountWorkspaceMapping
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/AccountWorkspaceMapping"
-      responses:
-        "200":
-          description: The stored link.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AccountWorkspaceMapping"
-        "403":
-          $ref: "#/components/responses/ForbiddenResponse"
-        "404":
-          $ref: "#/components/responses/NotFoundResponse"
-        "409":
-          description: The workspace is already linked to another tenant or workspace
   /v1/airbyte_releases/create:
     post:
       tags:
@@ -15990,21 +15961,6 @@ components:
         profile:
           description: How the connector uses the account, such as gmail.oauth.
           type: string
-    AccountWorkspaceMapping:
-      type: object
-      required:
-        - workspaceId
-        - accountTenantId
-        - accountWorkspaceId
-      properties:
-        workspaceId:
-          $ref: "#/components/schemas/WorkspaceId"
-        accountTenantId:
-          type: string
-          format: uuid
-        accountWorkspaceId:
-          type: string
-          format: uuid
     SourceCoreConfig:
       type: object
       required:

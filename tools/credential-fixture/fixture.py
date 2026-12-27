@@ -2,8 +2,7 @@
 """Fake account service and fake provider, for tests only.
 
 Implements the wire contract in Account's `credential-token.v1.yaml` for
-`/v1/credentials/token` and `/v1/credentials/resolve`, plus a plain HTTP version of the control
-operations Airbyte needs (describe, open, settle). It holds fake data only. Never deploy it.
+`/v1/credentials/token` and `/v1/credentials/resolve`, plus the connection owner’s delegated batch admission endpoint. It holds fake data only. Never deploy it.
 
 A binding with a `value` is stored material, and one without is a login that gives out tokens.
 
@@ -29,14 +28,12 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 PROVIDER_TOKEN_PATHS = {"/token", "/o/oauth2/token"}  # at oauth2.googleapis.com and accounts.google.com
 FIRST_MESSAGE = 1735689600  # 2025-01-01, in seconds
-MAX_BODY = 4096
+MAX_BODY = 128 * 1024
 # 32 bytes in base64url without padding. The last character holds two unused bits, which must be zero.
 SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 TOKEN_FIELDS = {"tenant_id", "workspace_id", "grant_type", "client_id", "client_secret"}
 RESOLVE_FIELDS = {"tenant_id", "workspace_id", "client_id", "client_secret"}
 OPERATIONS = {"check", "discover", "read"}
-# Everything that identifies an attempt. Settling it needs all of these, as they were when it was opened.
-IDENTITY_UUIDS = ("tenant_id", "workspace_id", "resource_id", "installation_id", "deployment_epoch", "attempt_id", "operation_id")
 
 
 class Refused(Exception):
@@ -78,6 +75,9 @@ class Authority:
         self.lock = threading.RLock()
         self.bindings = {binding["binding_id"]: dict(binding) for binding in bindings}
         self.attempts = {}
+        self.connections = {}
+        self.workloads = {}
+        self.admissions = {}
         self.tokens = {}
         self.current = {}
         self.faults = []
@@ -104,114 +104,101 @@ class Authority:
                     return dict(fault)
         return {}
 
-    # Control operations.
-
-    def binding(self, body):
-        binding = self.bindings.get(body.get("binding_id"))
-        if (
-            binding is None
-            or binding["tenant_id"] != body.get("tenant_id")
-            or binding["workspace_id"] != body.get("workspace_id")
-        ):
-            raise Refused(404, "not_found")
-        return binding
-
-    @staticmethod
-    def version(binding):
-        """Changes with every change to the binding. Says nothing about its secret."""
-        return hashlib.sha256(f"{binding['binding_id']}/{binding.get('revision', 0)}".encode()).hexdigest()
+    # These methods represent the test owner, not Airbyte-facing authorization APIs.
 
     def change(self, changes):
         with self.lock:
-            binding = self.bindings.setdefault(changes["binding_id"], {})
+            binding = self.bindings[changes["binding_id"]]
             binding.update(changes)
             binding["revision"] = binding.get("revision", 0) + 1
 
-    def describe(self, body):
+    def register_connection(self, connection):
         with self.lock:
-            binding = self.binding(body)
-            return {
-                "binding_id": binding["binding_id"],
-                "name": binding.get("name", binding["provider"]),
-                "provider": binding["provider"],
-                "kind": binding["kind"],
-                "status": binding.get("status", "active"),
-                "issues_tokens": "value" not in binding,
-                "scopes": binding.get("scopes", []),
-                "details": binding.get("details", {}),
-                "parts": self.parts(binding),
-                "authority_version": self.version(binding),
-            }
+            key = connection["connection_id"]
+            if key in self.connections and self.connections[key] != connection:
+                raise Refused(409, "conflict")
+            self.connections[key] = connection
 
-    @staticmethod
-    def parts(binding):
-        if binding["kind"] == "username_password":
-            return ["password", "username"]
-        if binding["kind"] == "structured":
-            return sorted(set(binding["value"]) | {"value"})
-        return ["value"]
-
-    @staticmethod
-    def identity(body):
-        if body.get("operation") not in OPERATIONS or not all(is_uuid(body.get(name)) for name in IDENTITY_UUIDS):
-            raise Refused(400, "invalid_request")
-        return {name: body[name] for name in (*IDENTITY_UUIDS, "operation")}
+    def observe_workloads(self, workloads):
+        # Independent test observer reads actual workload identity and launcher data, not the
+        # admission request. Terminal observation is the owner's settlement boundary.
+        with self.lock:
+            for workload in workloads:
+                key = workload["workload_ref"]
+                previous = self.workloads.get(key)
+                if previous and previous.get("terminal"):
+                    continue
+                self.workloads[key] = workload
+                if workload.get("terminal"):
+                    for attempt in self.attempts.values():
+                        if attempt["identity"]["workload_ref"] == key:
+                            attempt["status"] = "settled"
 
     @staticmethod
     def receipt(attempt):
-        """What the authority has recorded, which is not always what was asked for."""
         if attempt["status"] == "admitted" and attempt["expires_at"] <= time.time():
             attempt["status"] = "expired"
-        expiry = {"expires_at": attempt["request"]["expires_at"]} if attempt["request"] else {}
-        return {"attempt_id": attempt["identity"]["attempt_id"], "status": attempt["status"], "generation": attempt["generation"], **expiry}
+        return attempt
 
-    def open(self, body):
-        identity = self.identity(body)
-        digest = body.get("authentication_digest")
-        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+    def admit(self, body):
+        required = {"workload_ref", "operation", "connection_id", "definition_id", "groups", "runtime_evidence"}
+        if set(body) != required or body["operation"] not in OPERATIONS:
             raise Refused(400, "invalid_request")
-        try:
-            expires_at = parse_time(body["expires_at"])
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise Refused(400, "invalid_request") from None
-        request = {name: body.get(name) for name in ("binding_id", "authentication_digest", "expected_authority_version", "expires_at")}
+        groups = body["groups"]
+        if not isinstance(groups, dict) or not groups or any(
+            not isinstance(digest, list) or len(digest) != 32 or
+            any(type(byte) is not int or not 0 <= byte <= 255 for byte in digest)
+            for digest in groups.values()
+        ):
+            raise Refused(400, "invalid_request")
         with self.lock:
-            existing = self.attempts.get(identity["attempt_id"])
-            if existing is not None:
-                # A settlement that came first has no request. The attempt stays ended.
-                if existing["identity"] != identity or existing["request"] not in (None, request):
-                    raise Refused(409, "conflict")
-                return self.receipt(existing)
-            binding = self.binding(body)
-            if expires_at <= time.time():
-                raise Refused(400, "invalid_request")
-            if binding.get("status", "active") != "active":
+            connection = self.connections.get(body["connection_id"])
+            workload = self.workloads.get(body["workload_ref"])
+            if connection is None:
                 raise Refused(403, "access_denied")
-            if request["expected_authority_version"] != self.version(binding):
-                raise Refused(409, "authority_changed")
-            attempt = {"identity": identity, "request": request, "expires_at": expires_at, "status": "admitted", "generation": 1}
-            self.attempts[identity["attempt_id"]] = attempt
-            return self.receipt(attempt)
-
-    def settle(self, body):
-        identity = self.identity(body)
-        if body.get("status") not in {"settled", "canceled"}:
-            raise Refused(400, "invalid_request")
-        with self.lock:
-            attempt = self.attempts.get(identity["attempt_id"])
-            if attempt is None:
-                # Recorded even though it was never opened, so that a late request cannot open it.
-                scope = (identity["tenant_id"], identity["workspace_id"])
-                if not any((b["tenant_id"], b["workspace_id"]) == scope for b in self.bindings.values()):
-                    raise Refused(404, "not_found")
-                attempt = {"identity": identity, "request": None, "expires_at": 0, "status": body["status"], "generation": 1}
-                self.attempts[identity["attempt_id"]] = attempt
-            elif attempt["identity"] != identity:
-                raise Refused(404, "not_found")
-            elif self.receipt(attempt)["status"] == "admitted":
-                attempt["status"] = body["status"]
-                attempt["generation"] += 1
-            return self.receipt(attempt)
+            if workload is None:
+                # The independent observer may not have seen the workload yet.
+                raise Refused(503, "temporarily_unavailable")
+            if workload.get("terminal") or any(
+                workload.get(key) != body[key] for key in ("connection_id", "definition_id", "operation", "runtime_evidence")
+            ) or connection["definition_id"] != body["definition_id"] or (
+                connection["source_id"] != body["runtime_evidence"].get("source_id")
+            ) or connection["groups"].keys() != groups.keys():
+                raise Refused(403, "access_denied")
+            existing = self.admissions.get(body["workload_ref"])
+            if existing:
+                if existing["request"] != body:
+                    raise Refused(409, "conflict")
+                if any(self.receipt(self.attempts[r["attempt_id"]])["status"] != "admitted"
+                       for r in existing["response"]["groups"].values()):
+                    raise Refused(403, "access_denied")
+                if any(self.bindings[self.attempts[r["attempt_id"]]["request"]["binding_id"]].get("status", "active") != "active"
+                       for r in existing["response"]["groups"].values()):
+                    raise Refused(403, "access_denied")
+                return existing["response"]
+            bindings = {}
+            for group, binding_id in connection["groups"].items():
+                binding = self.bindings.get(binding_id)
+                if not binding or any(binding[n] != connection[n] for n in ("tenant_id", "workspace_id")) or binding.get("status", "active") != "active":
+                    raise Refused(403, "access_denied")
+                if binding.get("revision", 0) != connection.get("revisions", {}).get(group, 0):
+                    raise Refused(409, "conflict")
+                bindings[group] = binding
+            expiry = time.time() + workload.get("duration", 3600)
+            response = {"operation_id": workload["operation_id"],
+                        "expires_at": datetime.fromtimestamp(expiry, timezone.utc).isoformat(), "groups": {}}
+            for group, binding in bindings.items():
+                attempt_id = str(uuid.uuid4())
+                scope = {n: binding[n] for n in ("tenant_id", "workspace_id")}
+                identity = scope | {"attempt_id": attempt_id, "operation_id": workload["operation_id"],
+                                    "operation": body["operation"], "workload_ref": body["workload_ref"]}
+                self.attempts[attempt_id] = {
+                    "identity": identity, "request": {"binding_id": binding["binding_id"], "authentication_digest": bytes(groups[group]).hex()},
+                    "expires_at": expiry, "status": "admitted",
+                }
+                response["groups"][group] = scope | {"attempt_id": attempt_id}
+            self.admissions[body["workload_ref"]] = {"request": body, "response": response}
+            return response
 
     # Data operations, as in credential-token.v1.yaml.
 
@@ -413,12 +400,14 @@ def handler(authority, gmail, control_token):
                     return self.data("token", self.form_body, authority.token)
                 if path == "/v1/credentials/resolve":
                     return self.data("resolve", self.json_body, authority.resolve)
-                if path == "/control/v1/bindings/describe":
-                    return self.control(authority.describe)
-                if path == "/control/v1/attempts/open":
-                    return self.control(authority.open)
-                if path == "/control/v1/attempts/settle":
-                    return self.control(authority.settle)
+                if path == "/control/admit":
+                    return self.control(authority.admit)
+                if path == "/test/connections":
+                    authority.register_connection(self.json_body())
+                    return {"ok": True}
+                if path == "/test/workloads":
+                    authority.observe_workloads(self.json_body()["workloads"])
+                    return {"ok": True}
                 if path in PROVIDER_TOKEN_PATHS:
                     # Stands in for the provider's own token URLs. A managed connector must never call them.
                     self.body()
@@ -432,12 +421,14 @@ def handler(authority, gmail, control_token):
             if method == "GET":
                 if path == "/health":
                     return {"ok": True}
+                if path == "/test/binding-revisions":
+                    return {"revisions": {key: binding.get("revision", 0) for key, binding in authority.bindings.items()}}
                 if path == "/test/journal":
                     return {"events": authority.journal}
                 if path == "/test/attempts":
                     return {
                         "attempts": {
-                            key: attempt["identity"] | authority.receipt(attempt) | {"binding_id": (attempt["request"] or {}).get("binding_id")}
+                            key: attempt["identity"] | {"status": authority.receipt(attempt)["status"], "binding_id": attempt["request"]["binding_id"]}
                             for key, attempt in authority.attempts.items()
                         }
                     }

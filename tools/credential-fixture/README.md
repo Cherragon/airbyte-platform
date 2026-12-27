@@ -1,6 +1,6 @@
 # Credential fixture
 
-`fixture.py` is a stand-in for the account service, and for the parts of Gmail that the Gmail
+`fixture.py` is a stand-in for the connection owner’s batch admission, the account data endpoints, and the parts of Gmail that the Gmail
 connector uses. It holds made-up accounts (`bindings.example.json`), hands out short-lived access and
 records each call, so tests can check what Airbyte did. It is for local use only.
 
@@ -10,7 +10,10 @@ python3 tools/credential-fixture/test_fixture.py
 
 ## Proving it through Airbyte
 
-`e2e/` runs a separate Airbyte in its own kind cluster, with the fixture as its account service.
+`e2e/` runs a separate Airbyte in its own kind cluster, with the fixture emulating the owner and Account. The proof registers each authorized
+connection with its persisted source, independently observes actual workload identity and pinned
+release evidence from the test database, and settles on terminal status. Airbyte cannot open or end
+individual attempts. The fixture-only control endpoints must never be deployed.
 
 1. Build the service images and tag each one `airbyte/<service>:credentials-e2e`
    (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
@@ -73,19 +76,18 @@ Managed connectors no longer use a global `CREDENTIAL_AUTHORITY_RUNTIME_IMAGE`. 
   and connected-account use are refused until a separately qualified Manifest Server
   and explicit admission exist.
 
-IDs cannot be reused for altered artifacts or changed credential profiles. Managed queued READ/REFRESH selections also pin the database-owned source configuration revision and resolved secret coordinates; changing either requires a new sync. The unscoped Builder base-image endpoint only returns the ordinary upstream base. To request an approved managed base, supply workspaceId, builderProjectId and the same pre-injection spec used for publication. Remove/change approvals to refuse old queued
+IDs cannot be reused for altered artifacts or changed credential profiles. All managed workload selections also pin the database-owned source configuration revision and resolved secret coordinates; a changed configuration requires a new owner-provisioned source. The unscoped Builder base-image endpoint only returns the ordinary upstream base. To request an approved managed base, supply workspaceId, builderProjectId and the same pre-injection spec used for publication. Remove/change approvals to refuse old queued
 work, then enqueue new work explicitly. The upstream default-by-major records are not
 modified by this inventory. Standard connectors continue to use the existing path.
 The isolated proof installs `<work-dir>/inventory.json`, which `e2e/inventory.py` measures.
 Name another file in `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` to use that instead.
 The installer checks its loaded runtime's digest against that inventory; source and
-runtime manifest digests must be measured rather than invented. The local fixture's
-older proof is not evidence for this new release contract.
+runtime manifest digests must be measured rather than invented. Previous standalone fixture proofs are not evidence for the delegated contract; rerun the adapted proof.
 
 The platform and CDK agree on a private JSON attempt file, version 2, for token jobs.
 `scope` holds operation (CHECK/DISCOVER/READ), workload_id, airbyte_workspace_id,
-source_id (nullable only for a new CHECK), definition_id, definition_version_id,
-runtime_release_id, runtime_version, manifest_sha256, credential_ref, authenticators, mode ("token").
+source_id (required for every operation), definition_id, definition_version_id,
+runtime_release_id, runtime_version, manifest_sha256, credential_ref, authenticators, mode ("delegated_token"), and admission (operation_id, connection_id, attempt_id, tenant_id, workspace_id).
 `oauth` holds the single-attempt data endpoint, tenant/workspace/attempt IDs,
 short-lived capability, expiry and optional CA path. No capability appears in the
 queued selection. The CDK will not infer permission from a config placeholder.

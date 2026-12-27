@@ -7,13 +7,13 @@ package io.airbyte.domain.services.credentials
 import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReferences
-import io.airbyte.domain.models.credentials.AccountWorkspace
+import io.airbyte.domain.models.credentials.CredentialScope
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import java.util.UUID
 
 /** Correlation supplied by the owner of the connection. It is never an authorization grant. */
 internal data class CredentialAdmissionContext(
-  val account: AccountWorkspace,
+  val account: CredentialScope,
   val connectionId: UUID,
   val definitionId: UUID,
   val groups: Map<String, UUID>,
@@ -62,7 +62,7 @@ internal data class CredentialAdmissionContext(
           profile to parts.fields().asSequence().associate { (part, value) -> part to value }
         }
       return CredentialAdmissionContext(
-        AccountWorkspace(uuid(node.path("tenant_id")), uuid(node.path("workspace_id"))),
+        CredentialScope(uuid(node.path("tenant_id")), uuid(node.path("workspace_id"))),
         uuid(node.path("connection_id")),
         uuid(node.path("definition_id")),
         parsed,

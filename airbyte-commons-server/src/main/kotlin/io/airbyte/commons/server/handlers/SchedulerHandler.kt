@@ -212,7 +212,6 @@ open class SchedulerHandler
 
     private fun withCredentialBindings(sourceConfig: SourceCoreConfig): JsonNode =
       sourceCredentialBindings.apply(
-        workspaceId = sourceConfig.workspaceId,
         sourceDefinitionId = sourceConfig.sourceDefinitionId,
         // The ID may be of a source that has not been saved yet, or that belongs to someone else.
         persisted =
@@ -234,7 +233,6 @@ open class SchedulerHandler
 
       val updatedConfiguration =
         sourceCredentialBindings.apply(
-          workspaceId = updatedSource.workspaceId,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration,
           incoming = updatedSource.configuration,

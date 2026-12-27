@@ -239,7 +239,14 @@ class WorkloadCredentialHydratorTest {
                       "manifest_sha256" to "a".repeat(64),
                       "credential_ref" to bindingId.toString(),
                       "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
-                      "mode" to "token",
+                      "mode" to "delegated_token",
+                      "admission" to mapOf(
+                        "operation_id" to UUID(7, 7).toString(),
+                        "connection_id" to UUID(8, 8).toString(),
+                        "attempt_id" to attemptId.toString(),
+                        "tenant_id" to UUID(1, 1).toString(),
+                        "workspace_id" to UUID(2, 2).toString(),
+                      ),
                     ),
                   )
                 } else {

@@ -92,7 +92,7 @@ class JobInputServiceTest {
   private lateinit var jobInputService: JobInputService
   private val credentialProfiles = spyk(CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()))
   private val sourceCredentialBindings: SourceCredentialBindings =
-    mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
+    mockk { every { apply(any(), any(), any(), any()) } answers { arg(2) } }
 
   private val workspaceId = UUID.randomUUID()
   private val sourceDefinitionId = UUID.randomUUID()

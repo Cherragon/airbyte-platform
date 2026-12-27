@@ -9,10 +9,6 @@ class CredentialBindingRejectedException(
   message: String,
 ) : RuntimeException(message)
 
-/** The workspace is already linked to another workspace of the credential authority, which is permanent. */
-class AccountWorkspaceMappingConflictException :
-  RuntimeException("This workspace is already linked to another workspace of the account service. A link cannot be changed.")
-
 /** Why the credential authority refused a request. The messages are safe to show. */
 enum class CredentialRefusal(
   val message: String,

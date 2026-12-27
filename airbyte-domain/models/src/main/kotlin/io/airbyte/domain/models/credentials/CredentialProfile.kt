@@ -30,8 +30,7 @@ data class CredentialProfile(
   /** Fields that receive the credential, mapped to the part each one takes. */
   val secretFields: Map<String, String>,
   /**
-   * Fields filled from the account's non-secret details, mapped to the name of the detail. They stay
-   * as the account has them for as long as the source uses it.
+   * Public connector fields supplied by the connection owner, mapped to their validation type.
    */
   val detailFields: Map<String, String> = emptyMap(),
   /**
@@ -44,10 +43,6 @@ data class CredentialProfile(
   /** Public configuration values to compare against resolved material before starting a delegated job. */
   val expectedMaterialFields: Map<String, String> = emptyMap(),
 ) {
-  /** Whether an account is of the provider and kind that this describes, and is delivered in this way. */
-  fun matches(account: CredentialBindingDescription): Boolean =
-    account.provider == provider && account.kind == kind && account.issuesTokens == (mode != CredentialDeliveryMode.MATERIAL)
-
   /** Returns a field that has a value outside [allowedValues], or null. A field that is not set is fine. */
   fun disallowedField(configuration: JsonNode): String? =
     allowedValues.entries

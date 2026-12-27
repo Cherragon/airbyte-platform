@@ -12,8 +12,6 @@ import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialOperation
-import io.mockk.mockk
-import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -29,7 +27,7 @@ class DelegatedCredentialAdmissionTest {
   private val operation = UUID(10, 10)
   private val attempt = UUID(11, 11)
   private val context = CredentialAdmissionContext(ACCOUNT, connection, POSTGRES, mapOf("login" to BINDING), emptyMap())
-  private val settings = ENABLED.copy(adapter = "delegated", installationId = "", deploymentEpoch = "")
+  private val settings = ENABLED
   private val job = CredentialJob("actual-workload", operation, WORKSPACE, CredentialOperation.READ, "{}")
   private val expiry = OffsetDateTime.now().plusMinutes(10)
 
@@ -83,9 +81,7 @@ class DelegatedCredentialAdmissionTest {
 
   @Test
   fun `a source stores only references and delegated correlation without workspace lookup`() {
-    val mappings = mockk<AccountWorkspaceMappingService>()
-    val authority = mockk<CredentialAuthority>()
-    val service = CredentialBindingService(settings, catalogue(settings), mappings, authority)
+    val service = CredentialBindingService(settings, catalogue(settings))
     val incoming =
       Jsons.jsonNode(
         mapOf(
@@ -96,26 +92,22 @@ class DelegatedCredentialAdmissionTest {
         ),
       )
     val bindings = listOf(CredentialBindingRequest(BINDING, "postgres.login"))
-    val stored = service.applyBindings(io.airbyte.domain.models.WorkspaceId(WORKSPACE), POSTGRES, false, null, incoming, bindings)
+    val stored = service.applyBindings(POSTGRES, false, null, incoming, bindings)
     assertEquals(BINDING, AccountCredentialReferences.find(stored).values.first().bindingId)
     assertEquals("reader", CredentialAdmissionContext.read(stored).expectedMaterial.getValue("postgres.login").getValue("username").asText())
     assertFalse(AccountCredentialReferences.mask(stored).has(AccountCredentialReferences.ADMISSION_CONTEXT))
     assertTrue(stored.has(AccountCredentialReferences.ADMISSION_CONTEXT))
     assertThrows<CredentialBindingRejectedException> {
-      service.applyBindings(io.airbyte.domain.models.WorkspaceId(WORKSPACE), POSTGRES, false, stored, incoming, bindings)
-    }
-    verify {
-      authority wasNot Called
-      mappings wasNot Called
+      service.applyBindings(POSTGRES, false, stored, incoming, bindings)
     }
   }
 
   @Test
-  fun `the fixture and delegated modes cannot be mixed`() {
-    val service = CredentialBindingService(ENABLED, catalogue(), mockk(), mockk())
+  fun `a correlation without explicit bindings is refused`() {
+    val service = CredentialBindingService(ENABLED, catalogue())
     val incoming = Jsons.jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to context.toNode()))
     assertThrows<CredentialBindingRejectedException> {
-      service.applyBindings(io.airbyte.domain.models.WorkspaceId(WORKSPACE), POSTGRES, false, null, incoming, emptyList())
+      service.applyBindings(POSTGRES, false, null, incoming, emptyList())
     }
   }
 }

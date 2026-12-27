@@ -15,6 +15,8 @@ import json
 import subprocess
 import sys
 import time
+import threading
+import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -84,14 +86,32 @@ class Airbyte:
         return response
 
     def source(self, name, definition, config, binding=None, profile=None):
+        connection_id = str(uuid.uuid4())
+        if binding:
+            config = config | {"__credential_admission": {
+                "tenant_id": TENANT, "workspace_id": WORKSPACE, "connection_id": connection_id,
+                "definition_id": definition, "groups": {"login": binding},
+            }}
         body = {
             "workspaceId": self.workspace,
             "sourceDefinitionId": definition,
             "connectionConfiguration": config,
         } | ({"credentialBindings": [{"bindingId": binding, "profile": profile}]} if binding else {})
-        result = self("scheduler/sources/check_connection", body)
-        check(result["status"] == "succeeded", "CHECK works before the source is saved", json.dumps(result)[:1500])
-        return self("sources/create", body | {"name": name})
+        if not binding:
+            result = self("scheduler/sources/check_connection", body)
+            check(result["status"] == "succeeded", "ordinary CHECK works before saving", result)
+            return self("sources/create", body | {"name": name})
+        source = self("sources/create", body | {"name": name})
+        source_id = source["sourceId"]
+        # The test owner independently binds the authorized connection to the persisted source.
+        fixture("/test/connections", {
+            "connection_id": connection_id, "source_id": source_id, "definition_id": definition,
+            "tenant_id": TENANT, "workspace_id": WORKSPACE, "groups": {"login": binding},
+            "revisions": {"login": fixture("/test/binding-revisions")["revisions"][binding]},
+        })
+        result = self("sources/check_connection", {"sourceId": source_id})
+        check(result["status"] == "succeeded", "managed CHECK uses the persisted source", result)
+        return source
 
     def discover(self, source_id):
         result = self("sources/discover_schema", {"sourceId": source_id, "disable_cache": True})
@@ -182,6 +202,52 @@ def saved_config(source_id):
     return json.loads(sql(f"SELECT configuration FROM actor WHERE id = '{source_id}'", "airbyte", "airbyte-db-0", "airbyte", "db-airbyte"))
 
 
+def observe_owner(stop, started_at):
+    """Simulate Contexts' independent workload lookup and terminal settlement in the local proof."""
+    query = (
+        "SELECT coalesce(json_agg(json_build_object('workload_ref',id,'operation_id',auto_id,"
+        "'type',type,'status',status,'payload',input_payload)), '[]'::json) FROM workload "
+        f"WHERE updated_at >= to_timestamp({started_at}) AND type IN ('check','discover','sync')"
+    )
+    while not stop.is_set():
+        rows = json.loads(sql(query, "airbyte", "airbyte-db-0", "airbyte", "db-airbyte"))
+        observed = []
+        for row in rows:
+            payload, kind = json.loads(row["payload"]), row["type"]
+            if kind == "sync":
+                config, actor, launcher = (payload.get(k, {}) for k in (
+                    "sourceConfiguration", "connectionContext", "sourceLauncherConfig"))
+                operation, source_id, definition_id = "read", actor.get("sourceId"), actor.get("sourceDefinitionId")
+            else:
+                info = payload.get("checkConnectionInput" if kind == "check" else "discoverCatalogInput", {})
+                if kind == "check" and info.get("actorType") != "source":
+                    continue
+                config, actor, launcher = info.get("connectionConfiguration", {}), info.get("actorContext", {}), payload.get("launcherConfig", {})
+                operation, source_id, definition_id = kind, actor.get("actorId"), actor.get("actorDefinitionId")
+            correlation = config.get("__credential_admission")
+            selection = launcher.get("managedCredentialSelection")
+            if not correlation or not selection:
+                continue
+            evidence = {"version": 1, "source_id": source_id}
+            for target, key in {
+                "definition_version_id": "definitionVersionId", "source_image": "pinnedSourceImage",
+                "runtime_image": "runtimeImage", "runtime_release_id": "runtimeReleaseId",
+                "runtime_version": "runtimeVersion", "spec_sha256": "specSha256",
+                "manifest_sha256": "manifestSha256", "profile_revisions": "profileRevisions",
+                "approvals": "approvals", "authenticators": "authenticators",
+            }.items():
+                evidence[target] = selection.get(key)
+            observed.append({
+                "workload_ref": row["workload_ref"], "operation_id": row["operation_id"],
+                "operation": operation, "connection_id": correlation["connection_id"],
+                "definition_id": definition_id, "runtime_evidence": evidence,
+                "terminal": row["status"] in ("success", "failure", "cancelled"),
+            })
+        if observed:
+            fixture("/test/workloads", {"workloads": observed})
+        stop.wait(1)
+
+
 def all_attempts_end(account):
     deadline = time.time() + 150
     while time.time() < deadline:
@@ -201,7 +267,7 @@ def versions(airbyte):
 
 def postgres_config():
     return {
-        "database": "example", "schemas": ["shop"], "username": "", "ssl_mode": {"mode": "disable"},
+        "database": "example", "schemas": ["shop"], "username": "fixture_reader", "host": DB, "port": 5432, "ssl_mode": {"mode": "disable"},
         "replication_method": {"method": "Standard"}, "tunnel_method": {"tunnel_method": "NO_TUNNEL"},
     }
 
@@ -258,41 +324,21 @@ def fencing(airbyte):
     source = postgres_source(airbyte, "pg fencing")
     connection = airbyte.connection("fencing_out", source["sourceId"], ["orders"])
 
-    def change_source(schemas):
-        shown = source["connectionConfiguration"] | {"schemas": schemas}
-        airbyte("sources/update", {"sourceId": source["sourceId"], "name": "pg fencing", "connectionConfiguration": shown})
-
-    def refused(job_id, before):
-        job = airbyte.wait(job_id)
-        check((job["job"]["status"], len(job["attempts"])) == ("failed", 1), "the waiting job stops without trying again", failures(job))
-        check("Start a new sync" in (failures(job) or [{}])[0].get("externalMessage", ""), "it says to start a new sync", failures(job))
-        reads = [a for key, a in fixture("/test/attempts")["attempts"].items() if key not in before and a["operation"] == "read"]
-        check(not reads, "its sync never gets access to the account", reads)
-
-    print("  -- while the job waits to check its connections")
     before = set(fixture("/test/attempts")["attempts"])
     pause_launcher()
     try:
         job_id = airbyte.start(connection)
-        wait_for_workloads(job_id, lambda found: found == [("check", "pending")], "the check waits")
-        change_source(["shop", "public"])
+        wait_for_workloads(job_id, lambda found: bool(found) and found[0][1] == "pending", "workload waits")
+        status, _ = airbyte.raw("sources/update", {
+            "sourceId": source["sourceId"], "name": "pg fencing",
+            "connectionConfiguration": source["connectionConfiguration"] | {"schemas": ["shop", "public"]},
+        })
+        check(status == 422, "changing an authorized source while queued is refused", status)
+        check(set(fixture("/test/attempts")["attempts"]) == before, "queued workload acquired nothing")
     finally:
         kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=1")
-    refused(job_id, before)
-    airbyte.sync(connection)
-    check(sql("SELECT count(*) FROM fencing_out.orders") == "1000", "a new sync runs with the changed source")
-
-    print("  -- while the sync itself waits")
-    before = set(fixture("/test/attempts")["attempts"])
-    pause_launcher()
-    try:
-        job_id = airbyte.start(connection)
-        # Airbyte checks the connections again only after a failure. The last sync succeeded, so the sync is the only step.
-        wait_for_workloads(job_id, lambda found: found == [("sync", "pending")], "the sync waits")
-        change_source(["shop"])
-    finally:
-        kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=1")
-    refused(job_id, before)
+    job = airbyte.wait(job_id)
+    check(job["job"]["status"] == "succeeded", "original authorized workload succeeds", failures(job))
     all_attempts_end(POSTGRES_ACCOUNT)
 
 
@@ -472,10 +518,24 @@ def main():
     ):
         EARLIER = set(fixture("/test/attempts")["attempts"])  # not opened by this run
         airbyte = Airbyte()
-        airbyte("account_workspace_mappings/set", {"workspaceId": airbyte.workspace, "accountTenantId": TENANT, "accountWorkspaceId": WORKSPACE})
-        for name in SCENARIOS:
-            print(name, flush=True)
-            globals()[name](airbyte)
+        stop = threading.Event()
+        failures_seen = []
+        def observing():
+            try:
+                observe_owner(stop, time.time() - 1)
+            except BaseException as exc:
+                failures_seen.append(exc)
+        observer = threading.Thread(target=observing, daemon=True)
+        observer.start()
+        try:
+            for name in SCENARIOS:
+                print(name, flush=True)
+                globals()[name](airbyte)
+        finally:
+            stop.set()
+            observer.join()
+        if failures_seen:
+            raise RuntimeError("Test owner observer failed") from failures_seen[0]
     print("All passed.")
 
 

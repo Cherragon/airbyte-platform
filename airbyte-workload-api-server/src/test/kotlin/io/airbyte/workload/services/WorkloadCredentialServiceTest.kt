@@ -58,12 +58,12 @@ class WorkloadCredentialServiceTest {
   }
 
   @Test
-  fun `a workload canceled while its access was opening does not keep it`() {
+  fun `a workload canceled during owner admission gets no receipt`() {
     every { handler.getWorkload("id") } returnsMany listOf(workload(WorkloadStatus.LAUNCHED), workload(WorkloadStatus.CANCELLED))
 
     assertThrows<StateConflictProblem> { service.open(request) }
 
-    verify { attempts.endForWorkload("id", canceled = true) }
+    verify(exactly = 1) { attempts.open(any(), any()) }
   }
 
   @Test

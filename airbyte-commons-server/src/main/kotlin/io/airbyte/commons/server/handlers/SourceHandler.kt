@@ -215,7 +215,6 @@ class SourceHandler
       val spec = sourceVersion.spec
       val configuration =
         sourceCredentialBindings.apply(
-          workspaceId = sourceCreate.workspaceId,
           sourceDefinitionId = sourceCreate.sourceDefinitionId,
           persisted = null,
           incoming = sourceCreate.connectionConfiguration,
@@ -349,7 +348,6 @@ class SourceHandler
       }
       updatedSource.configuration =
         sourceCredentialBindings.apply(
-          workspaceId = updatedSource.workspaceId,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           persisted = persisted,
           incoming = incoming,

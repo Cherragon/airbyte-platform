@@ -6,8 +6,8 @@ profile) and original published definition. No source manifest is modified.
 The credential authority issues data-plane access for the exact workload. Airbyte
 does not list accounts, authorize a workspace, open individual grants, or settle
 delegated attempts. The owner observes actual workload outcomes and settles.
-The existing independent authority, workspace mapping and settlement tables
-are retained strictly for the explicitly selected **fixture** test mode.
+The independent authority, workspace mapping API and settlement tables have been removed.
+The test fixture implements this same owner admission contract.
 
 ## Source creation
 
@@ -57,13 +57,12 @@ its existing dispatch and settlement lifecycle.
 
 ## Control and data endpoints
 
-Set `CREDENTIAL_AUTHORITY_ENABLED=true`, `CREDENTIAL_AUTHORITY_ADAPTER=delegated`,
+Set `CREDENTIAL_AUTHORITY_ENABLED=true`,
 `CREDENTIAL_AUTHORITY_CONTROL_URL` to the complete owner admission URL and
 `CREDENTIAL_AUTHORITY_CONTROL_TOKEN` to its existing machine token.
 Configure existing control CA file, data URL and CA file, and exact runtime
 inventory. Do not configure workspace mappings or independent installation
-and lease parameters in this mode. Explicit fixture mode retains the prior
-test contract. Ordinary unmanaged connectors remain unchanged.
+and lease parameters. There is no alternate authorization mode. Ordinary unmanaged connectors remain unchanged.
 
 The trusted init produces per-group 32-byte random secrets and sends hexadecimal
 SHA-256 of raw bytes to the existing workload API; the server verifies actual stored job
@@ -101,8 +100,7 @@ data endpoints remain unchanged and use the admitted attempt UUID and encoded
 secret. The token runtime descriptor is v2 with `mode: delegated_token` and
 an `admission` object containing operation_id, connection_id, attempt_id,
 tenant_id and workspace_id in scope. The CDK checks it against the OAuth
-identity before acquisition. The previous `token` fixture descriptor is
-supported. No provider-refresh fallback. The admitted expiry, not an
+identity before acquisition. Legacy token descriptors without this receipt are rejected. No provider-refresh fallback. The admitted expiry, not an
 Airbyte-chosen lease, bounds acquisition and renewal. No delegated attempt
 is stored or independently ended by Airbyte.
 

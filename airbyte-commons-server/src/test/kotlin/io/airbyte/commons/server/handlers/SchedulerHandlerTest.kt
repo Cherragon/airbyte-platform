@@ -886,8 +886,8 @@ internal class SchedulerHandlerTest {
     // Behaves as the real rules do: a reference that is not saved yet is refused.
     val rules =
       mockk<SourceCredentialBindings> {
-        every { apply(any(), any(), any(), any(), any()) } answers {
-          if (arg<JsonNode>(3) != before) throw UnprocessableEntityProblem()
+        every { apply(any(), any(), any(), any()) } answers {
+          if (arg<JsonNode>(2) != before) throw UnprocessableEntityProblem()
           after
         }
       }

@@ -55,7 +55,7 @@ class DelegatedCredentialAdmission(
     digests: Map<String, String>,
     runtimeEvidence: JsonNode,
   ): Receipt {
-    check(config.delegated)
+    check(config.enabled)
     val endpoint = URI.create(config.controlUrl)
     require(endpoint.host != null && endpoint.userInfo == null && endpoint.fragment == null && endpoint.query == null &&
       (endpoint.scheme == "https" || (config.allowHttp && endpoint.scheme == "http")))
