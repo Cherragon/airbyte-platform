@@ -36,6 +36,7 @@ import io.airbyte.workers.commands.DiscoverCommandV2
 import io.airbyte.workers.commands.ReplicationCommand
 import io.airbyte.workers.commands.SpecCommand
 import io.airbyte.workers.commands.SpecCommandV2
+import io.airbyte.workers.hydration.refusedAccountMessage
 import io.airbyte.workers.models.CheckConnectionApiInput
 import io.airbyte.workers.models.CheckConnectionInput
 import io.airbyte.workers.models.DiscoverCatalogInput
@@ -46,7 +47,6 @@ import io.airbyte.workers.models.SpecInput
 import io.airbyte.workers.temporal.sync.SyncOutputProvider
 import io.airbyte.workers.workload.WorkspaceNotFoundException
 import io.github.oshai.kotlinlogging.KotlinLogging
-import io.micronaut.http.HttpStatus
 import io.opentelemetry.instrumentation.annotations.WithSpan
 import io.temporal.activity.Activity
 import io.temporal.activity.ActivityExecutionContext
@@ -57,7 +57,6 @@ import io.temporal.failure.ApplicationFailure
 import io.temporal.failure.CanceledFailure
 import io.temporal.workflow.Workflow
 import jakarta.inject.Singleton
-import org.openapitools.client.infrastructure.ClientError
 import org.openapitools.client.infrastructure.ClientException
 import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -178,12 +177,8 @@ class ConnectorCommandActivityImpl(
     }
 
   /** The server refuses to run a job with an account that changed since it was queued. Trying again cannot help, so this is final. */
-  private fun refusedAccount(e: ClientException): ApplicationFailure? {
-    if (e.statusCode != HttpStatus.UNPROCESSABLE_ENTITY.code) return null
-    val problem = ((e.response as? ClientError<*>)?.body as? String)?.let { Jsons.tryDeserialize(it).orElse(null) }
-    val message = problem?.path("data")?.path("message")?.textValue() ?: return null
-    return ApplicationFailure.newNonRetryableFailure(message, ACCOUNT_REFUSED_FAILURE_TYPE)
-  }
+  private fun refusedAccount(e: ClientException): ApplicationFailure? =
+    e.refusedAccountMessage()?.let { ApplicationFailure.newNonRetryableFailure(it, ACCOUNT_REFUSED_FAILURE_TYPE) }
 
   @WithSpan
   override fun isCommandTerminal(activityInput: ConnectorCommandActivityInput): Boolean =

@@ -6,12 +6,12 @@ package io.airbyte.initContainer
 
 import io.airbyte.config.FailureReason.FailureOrigin
 import io.airbyte.config.secrets.ACCOUNT_REFUSED_PREFIX
-import io.airbyte.initContainer.hydration.AccountRefusedException
 import io.airbyte.initContainer.input.InputHydrationProcessor
 import io.airbyte.initContainer.system.SystemClient
 import io.airbyte.metrics.MetricClient
 import io.airbyte.metrics.OssMetricsRegistry
 import io.airbyte.micronaut.runtime.AirbyteContextConfig
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.models.InitContainerConstants
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadFailureRequest

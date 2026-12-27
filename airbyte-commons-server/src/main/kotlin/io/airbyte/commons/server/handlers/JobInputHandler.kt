@@ -45,6 +45,7 @@ import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.shared.NetworkSecurityTokenKey
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.Connection
@@ -214,6 +215,9 @@ open class JobInputHandler(
 
       saveAttemptSyncConfig(jobId, attempt, connectionId, attemptSyncConfig)
       return JobInput(jobRunConfig, sourceLauncherConfig, destinationLauncherConfig, syncInput)
+    } catch (e: CredentialBindingRejectedException) {
+      // Trying again cannot help, so callers need to see the refusal itself.
+      throw e
     } catch (e: Exception) {
       throw RetryableException(e)
     }

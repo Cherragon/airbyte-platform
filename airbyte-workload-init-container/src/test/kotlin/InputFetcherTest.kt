@@ -7,11 +7,11 @@ package io.airbyte.initContainer
 import io.airbyte.config.WorkloadType
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.WORKLOAD_ID
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.workload
-import io.airbyte.initContainer.hydration.AccountRefusedException
 import io.airbyte.initContainer.input.InputHydrationProcessor
 import io.airbyte.initContainer.system.SystemClient
 import io.airbyte.metrics.MetricClient
 import io.airbyte.micronaut.runtime.AirbyteContextConfig
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.models.InitContainerConstants
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.LogDeliveryMode

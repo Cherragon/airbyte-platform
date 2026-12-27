@@ -45,14 +45,17 @@ import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.workers.helper.BackfillHelper
 import io.airbyte.workers.helper.MapperSecretHydrationHelper
 import io.airbyte.workers.helper.ResumableFullRefreshStatsHelper
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.hydration.ConnectorSecretsHydrator
 import io.airbyte.workers.hydration.SecretHydrationContext
+import io.airbyte.workers.hydration.refusedAccountMessage
 import io.airbyte.workers.input.ReplicationInputMapper
 import io.airbyte.workers.models.DeclaredStreamFields
 import io.airbyte.workers.models.JobInput
 import io.airbyte.workers.models.RefreshSchemaActivityOutput
 import io.airbyte.workers.models.ReplicationActivityInput
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.openapitools.client.infrastructure.ClientException
 import secrets.persistence.SecretCoordinateException
 import java.time.Duration
 import java.util.UUID
@@ -80,14 +83,18 @@ class ReplicationInputHydrator(
 
   private fun refreshSecretsReferences(parsed: ReplicationActivityInput) {
     val jobInput =
-      retry {
-        // TODO is this still relevant? Most input computation should be tied to the commands. We should look into how to delete this endpoint.
-        airbyteApiClient.jobsApi.getJobInput(
-          SyncInput(
-            parsed.jobRunConfig!!.jobId.toLong(),
-            parsed.jobRunConfig!!.attemptId.toInt(),
-          ),
-        )
+      try {
+        retry {
+          // TODO is this still relevant? Most input computation should be tied to the commands. We should look into how to delete this endpoint.
+          airbyteApiClient.jobsApi.getJobInput(
+            SyncInput(
+              parsed.jobRunConfig!!.jobId.toLong(),
+              parsed.jobRunConfig!!.attemptId.toInt(),
+            ),
+          )
+        }
+      } catch (e: ClientException) {
+        throw e.refusedAccountMessage()?.let { AccountRefusedException(it, e) } ?: e
       }
 
     if (jobInput != null) {

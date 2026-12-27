@@ -66,6 +66,7 @@ import io.airbyte.workers.helper.BackfillHelper
 import io.airbyte.workers.helper.CatalogDiffConverter.toDomain
 import io.airbyte.workers.helper.MapperSecretHydrationHelper
 import io.airbyte.workers.helper.ResumableFullRefreshStatsHelper
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.hydration.ConnectorSecretsHydrator
 import io.airbyte.workers.input.ReplicationInputMapper
 import io.airbyte.workers.models.JobInput
@@ -83,8 +84,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.openapitools.client.infrastructure.ClientError
+import org.openapitools.client.infrastructure.ClientException
 import java.util.Optional
 import java.util.UUID
 
@@ -1022,6 +1026,35 @@ internal class ReplicationInputHydratorTest {
       .assertThatCollection(captor.captured.streamMetadata)
       .containsExactlyInAnyOrderElementsOf(expectedRequest.streamMetadata)
   }
+
+  @Test
+  fun `a sync whose account changed while it was queued is refused with the server's explanation`() {
+    every { jobsApi.getJobInput(any()) } throws unprocessable("""{"status":422,"data":{"message":"Start a new sync."}}""")
+
+    val refusal =
+      assertThrows<AccountRefusedException> {
+        replicationInputHydrator.getHydratedReplicationInput(getDefaultReplicationActivityInputForTest(supportsRefresh = false))
+      }
+
+    assertEquals("Start a new sync.", refusal.message)
+    verify(exactly = 0) { connectorSecretsHydrator.hydrateConfig(any(), any()) }
+  }
+
+  @Test
+  fun `other client errors are not reported as a refused account`() {
+    // An invalid request is also a 422, but it carries no explanation for the user.
+    for (error in listOf(ClientException("", 404), unprocessable("""{"message":"bad"}"""))) {
+      every { jobsApi.getJobInput(any()) } throws error
+
+      val thrown =
+        assertThrows<ClientException> {
+          replicationInputHydrator.getHydratedReplicationInput(getDefaultReplicationActivityInputForTest(supportsRefresh = false))
+        }
+      assertEquals(error, thrown)
+    }
+  }
+
+  private fun unprocessable(body: String) = ClientException("Client error : 422", 422, ClientError<Any>(body = body, statusCode = 422))
 
   private fun mockJobInputForSecretRefresh(currentSourceConfiguration: JsonNode = emptyObject()) {
     every { jobsApi.getJobInput(any()) } returns
