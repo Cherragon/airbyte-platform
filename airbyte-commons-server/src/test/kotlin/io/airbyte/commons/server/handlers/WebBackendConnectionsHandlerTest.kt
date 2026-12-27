@@ -314,8 +314,7 @@ internal class WebBackendConnectionsHandlerTest {
         .withName("marketo")
         .withIconUrl(ICON_URL)
     val source = generateSource(sourceDefinition.sourceDefinitionId)
-    // the web backend still returns the Java models
-    sourceRead = Jsons.convertValue(SourceHelpers.getSourceRead(source, sourceDefinition), SourceRead::class.java)
+    sourceRead = SourceHelpers.getSourceRead(source, sourceDefinition)
 
     val destinationDefinition =
       StandardDestinationDefinition()

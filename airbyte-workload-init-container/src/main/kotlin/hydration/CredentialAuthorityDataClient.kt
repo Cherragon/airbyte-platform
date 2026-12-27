@@ -149,8 +149,7 @@ open class CredentialAuthorityDataClient {
     throw AccountCredentialException("The credential authority is not available.", lastFailure)
   }
 
-  private fun errorCode(answer: String): String? =
-    runCatching { Jsons.deserialize(answer).path("error").textValue() }.getOrNull()
+  private fun errorCode(answer: String): String? = runCatching { Jsons.deserialize(answer).path("error").textValue() }.getOrNull()
 
   /** In seconds. The header holds either a number of them or a date. */
   private fun retryAfter(response: HttpResponse<*>): Long? {

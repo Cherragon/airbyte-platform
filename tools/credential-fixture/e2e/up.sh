@@ -18,7 +18,7 @@ arch=$(docker version --format "{{.Server.Arch}}")
 cluster=cherragon-credentials-e2e
 node_image=kindest/node:v1.32.2@sha256:f226345927d7e348497136874b6d207e0b32cc52154ad8323129352923a3142f
 google_names=(gmail.googleapis.com oauth2.googleapis.com accounts.google.com)
-runtime_base=${RUNTIME_IMAGE:-cherragon/source-declarative-manifest:7.53.100} # built from the Python CDK
+runtime_base=${RUNTIME_IMAGE:-cherragon/source-declarative-manifest:7.53.100-r3} # built from the Python CDK
 runtime_file=$work/runtime-image # the pinned name of the runtime inside the cluster
 export KUBECONFIG=$work/kubeconfig
 

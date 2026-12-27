@@ -99,6 +99,8 @@ object SourceHelpers {
       isDraft = source.isDraft == true,
       resourceAllocation = resourceAllocation,
       createdAt = source.createdAt,
+      // the generated model defaults to an empty list; a source without a connected account returns none
+      credentialBindings = null,
     )
 
   const val CREATED_AT = 1L

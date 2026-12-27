@@ -19,7 +19,7 @@ individual attempts. The fixture-only control endpoints must never be deployed.
    (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
    `docker build -f airbyte-<service>/Dockerfile airbyte-<service>/build/airbyte/docker`).
 2. Build the shared runtime from the Python CDK's `Dockerfile` and tag it
-   `cherragon/source-declarative-manifest:7.53.100`, or name another tag in `RUNTIME_IMAGE`.
+   `cherragon/source-declarative-manifest:7.53.100-r3`, or name another tag in `RUNTIME_IMAGE`.
    Connectors keep their published images. A source that renews tokens runs its own manifest on this one.
 3. Start it. The first install approves only the runtime, because Airbyte has no specifications to measure yet:
 

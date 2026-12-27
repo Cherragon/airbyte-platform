@@ -24,12 +24,13 @@ Do not run a Gradle build and this cluster at the same time on a computer with 3
 ### Shared runtime
 
 ```text
-RUNTIME_IMAGE=cherragon/source-declarative-manifest:7.53.100
+RUNTIME_IMAGE=cherragon/source-declarative-manifest:7.53.100-r3
 RUNTIME_VERSION=7.53.100
-RUNTIME_DIGEST=sha256:5d61b81ac8e044aa97cdc62925d55526a81a7b4becf20241ae713808b95e8233
+RUNTIME_DIGEST=sha256:5d24ec08e3c4e21edde97c18ffbe412979fa16086b04b06ec6d7fdac788e4d1e
 ```
 
-Built locally for arm64 from Cherragon/airbyte-python-cdk#3 at `46f3c390`. **Replace these three values together when
+Built locally for arm64 from Cherragon/airbyte-python-cdk#3 at `96548f0a`. `-r3` is only in the local
+tag; Airbyte and Contexts name the runtime by its version and digest. **Replace these three values together when
 the runtime is built again.** The runtime runs unmodified here, unlike in the fixture proof, which adds a test CA to it.
 
 The digest is the one that containerd gives the loaded image, which is the manifest digest inside `docker save`.
@@ -119,7 +120,7 @@ Every command is `tools/credential-fixture/joint/up.sh <work-dir> <part>` with t
 5. Measure the approvals:
 
    ```bash
-   RUNTIME_IMAGE=cherragon/source-declarative-manifest:7.53.100 PROFILES_FILE=tools/credential-fixture/joint/profiles.yaml python3 tools/credential-fixture/e2e/inventory.py <work-dir>
+   RUNTIME_IMAGE=cherragon/source-declarative-manifest:7.53.100-r3 PROFILES_FILE=tools/credential-fixture/joint/profiles.yaml python3 tools/credential-fixture/e2e/inventory.py <work-dir>
    ```
 
    It stops when the digest of `RUNTIME_IMAGE` is not the one that `measure` pinned.
