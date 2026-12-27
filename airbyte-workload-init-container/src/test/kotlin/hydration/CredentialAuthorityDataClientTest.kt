@@ -8,6 +8,8 @@ import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.TextNode
 import com.sun.net.httpserver.HttpServer
 import io.airbyte.commons.json.Jsons
+import io.airbyte.workers.hydration.AccountCredentialException
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse

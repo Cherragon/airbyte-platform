@@ -547,9 +547,10 @@ internal class JobInputHandlerTest {
     every { credentialProfiles.verifyJobSelection(SELECTION, source, any(), any(), true) } throws
       CredentialBindingRejectedException("Start a new sync.")
 
-    // The handler wraps every failure, so look for the cause.
-    val failure = assertThrows<Exception> { jobInputHandler.getJobInput(SyncInput(jobId = JOB_ID, attemptNumber = ATTEMPT_NUMBER)) }
-    Assertions.assertTrue(generateSequence<Throwable>(failure) { it.cause }.any { it is CredentialBindingRejectedException })
+    // Other failures are wrapped as retryable. This one must stay recognizable, because trying again cannot help.
+    val failure =
+      assertThrows<CredentialBindingRejectedException> { jobInputHandler.getJobInput(SyncInput(jobId = JOB_ID, attemptNumber = ATTEMPT_NUMBER)) }
+    Assertions.assertEquals("Start a new sync.", failure.message)
     verify(exactly = 0) { attemptHandler.saveSyncConfig(any()) }
   }
 

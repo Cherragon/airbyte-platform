@@ -284,12 +284,11 @@ def fencing(airbyte):
 
     print("  -- while the sync itself waits")
     before = set(fixture("/test/attempts")["attempts"])
-    job_id = airbyte.start(connection)
-    # The launcher stops once it has started both checks. They finish on their own, and the sync then waits.
-    wait_for_workloads(job_id, lambda found: len(found) == 2 and found[1][1] not in ("pending", "claimed"), "both checks start")
     pause_launcher()
     try:
-        wait_for_workloads(job_id, lambda found: found[-1] == ("sync", "pending"), "the sync waits")
+        job_id = airbyte.start(connection)
+        # Airbyte checks the connections again only after a failure. The last sync succeeded, so the sync is the only step.
+        wait_for_workloads(job_id, lambda found: found == [("sync", "pending")], "the sync waits")
         change_source(["shop"])
     finally:
         kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=1")

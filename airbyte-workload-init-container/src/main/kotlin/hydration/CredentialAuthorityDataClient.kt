@@ -7,6 +7,8 @@ package io.airbyte.initContainer.hydration
 import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.TrustedCertificates
+import io.airbyte.workers.hydration.AccountCredentialException
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import jakarta.inject.Singleton
@@ -26,18 +28,6 @@ private const val MAX_TRIES = 6
 
 /** The authority may ask for a longer wait than the client would choose by itself. */
 private const val MAX_WAIT_SECONDS = 120L
-
-/** A connected account could not be used. Messages never contain a secret. */
-open class AccountCredentialException(
-  message: String,
-  cause: Throwable? = null,
-) : RuntimeException(message, cause)
-
-/** The account was refused, so its owner has to act. The message is shown to them. */
-class AccountRefusedException(
-  message: String,
-  cause: Throwable? = null,
-) : AccountCredentialException(message, cause)
 
 /** Collects secrets and tokens from the credential authority for a job that has been given access. */
 @Singleton

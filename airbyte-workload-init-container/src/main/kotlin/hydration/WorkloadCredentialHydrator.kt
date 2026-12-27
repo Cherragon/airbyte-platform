@@ -12,7 +12,9 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.initContainer.system.FileClient
 import io.airbyte.micronaut.runtime.AirbyteContextConfig
+import io.airbyte.workers.hydration.AccountCredentialException
 import io.airbyte.workers.hydration.AccountCredentialHydrator
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.pod.FileConstants
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
