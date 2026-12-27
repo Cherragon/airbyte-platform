@@ -44,8 +44,8 @@ tools/credential-fixture/e2e/up.sh <work-dir> install
 python3 tools/credential-fixture/e2e/prove.py <work-dir>
 ```
 
-The proof uses its own `e2e/profiles.yaml`. The bundled `gmail.oauth` profile is for Gmail releases that
-choose their login with a `SelectiveAuthenticator`, and the shared runtime does not accept those.
+Gmail runs as release 0.0.52 with the `gmail.token.top-level` profile. Later releases choose their login with a
+`SelectiveAuthenticator`, and the shared runtime does not accept those.
 
 `up.sh` describes how to remove everything again.
 

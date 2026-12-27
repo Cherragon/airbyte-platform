@@ -5,6 +5,8 @@ Implements the wire contract in Account's `credential-token.v1.yaml` for
 `/v1/credentials/token` and `/v1/credentials/resolve`, plus a plain HTTP version of the control
 operations Airbyte needs (describe, open, settle). It holds fake data only. Never deploy it.
 
+A binding with a `value` is stored material, and one without is a login that gives out tokens.
+
 Standard library only, so any repository or container with Python 3.11+ can run it:
 
     python3 fixture.py --bindings bindings.example.json --port 8600
@@ -20,7 +22,7 @@ import ssl
 import threading
 import time
 import uuid
-from base64 import urlsafe_b64encode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, parse_qsl, urlsplit
@@ -28,11 +30,13 @@ from urllib.parse import parse_qs, parse_qsl, urlsplit
 PROVIDER_TOKEN_PATHS = {"/token", "/o/oauth2/token"}  # at oauth2.googleapis.com and accounts.google.com
 FIRST_MESSAGE = 1735689600  # 2025-01-01, in seconds
 MAX_BODY = 4096
-SECRET_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+# 32 bytes in base64url without padding. The last character holds two unused bits, which must be zero.
+SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 TOKEN_FIELDS = {"tenant_id", "workspace_id", "grant_type", "client_id", "client_secret"}
 RESOLVE_FIELDS = {"tenant_id", "workspace_id", "client_id", "client_secret"}
-MATERIAL_KINDS = {"api_key", "bearer_token", "username_password", "structured"}
 OPERATIONS = {"check", "discover", "read"}
+# Everything that identifies an attempt. Settling it needs all of these, as they were when it was opened.
+IDENTITY_UUIDS = ("tenant_id", "workspace_id", "resource_id", "installation_id", "deployment_epoch", "attempt_id", "operation_id")
 
 
 class Refused(Exception):
@@ -62,6 +66,11 @@ def unique_object(pairs):
     return result
 
 
+def digest_of(secret):
+    """The digest of a launch secret is over the bytes that it encodes, not over its text."""
+    return hashlib.sha256(urlsafe_b64decode(secret + "=")).hexdigest()
+
+
 class Authority:
     """Bindings, attempts and issued provider tokens. All state is in memory."""
 
@@ -69,7 +78,6 @@ class Authority:
         self.lock = threading.RLock()
         self.bindings = {binding["binding_id"]: dict(binding) for binding in bindings}
         self.attempts = {}
-        self.settlements = {}
         self.tokens = {}
         self.current = {}
         self.faults = []
@@ -108,6 +116,17 @@ class Authority:
             raise Refused(404, "not_found")
         return binding
 
+    @staticmethod
+    def version(binding):
+        """Changes with every change to the binding. Says nothing about its secret."""
+        return hashlib.sha256(f"{binding['binding_id']}/{binding.get('revision', 0)}".encode()).hexdigest()
+
+    def change(self, changes):
+        with self.lock:
+            binding = self.bindings.setdefault(changes["binding_id"], {})
+            binding.update(changes)
+            binding["revision"] = binding.get("revision", 0) + 1
+
     def describe(self, body):
         with self.lock:
             binding = self.binding(body)
@@ -117,9 +136,11 @@ class Authority:
                 "provider": binding["provider"],
                 "kind": binding["kind"],
                 "status": binding.get("status", "active"),
+                "issues_tokens": "value" not in binding,
                 "scopes": binding.get("scopes", []),
                 "details": binding.get("details", {}),
                 "parts": self.parts(binding),
+                "authority_version": self.version(binding),
             }
 
     @staticmethod
@@ -130,64 +151,67 @@ class Authority:
             return sorted(set(binding["value"]) | {"value"})
         return ["value"]
 
+    @staticmethod
+    def identity(body):
+        if body.get("operation") not in OPERATIONS or not all(is_uuid(body.get(name)) for name in IDENTITY_UUIDS):
+            raise Refused(400, "invalid_request")
+        return {name: body[name] for name in (*IDENTITY_UUIDS, "operation")}
+
+    @staticmethod
+    def receipt(attempt):
+        """What the authority has recorded, which is not always what was asked for."""
+        if attempt["status"] == "admitted" and attempt["expires_at"] <= time.time():
+            attempt["status"] = "expired"
+        expiry = {"expires_at": attempt["request"]["expires_at"]} if attempt["request"] else {}
+        return {"attempt_id": attempt["identity"]["attempt_id"], "status": attempt["status"], "generation": attempt["generation"], **expiry}
+
     def open(self, body):
-        digest = body.get("authentication_digest", "")
-        if (
-            not is_uuid(body.get("attempt_id"))
-            or not is_uuid(body.get("operation_id"))
-            or body.get("operation") not in OPERATIONS
-            or not isinstance(digest, str)
-            or not re.fullmatch(r"[0-9a-f]{64}", digest)
-        ):
+        identity = self.identity(body)
+        digest = body.get("authentication_digest")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise Refused(400, "invalid_request")
         try:
             expires_at = parse_time(body["expires_at"])
         except (KeyError, TypeError, ValueError, AttributeError):
             raise Refused(400, "invalid_request") from None
-        if expires_at <= time.time():
-            raise Refused(400, "invalid_request")
+        request = {name: body.get(name) for name in ("binding_id", "authentication_digest", "expected_authority_version", "expires_at")}
         with self.lock:
+            existing = self.attempts.get(identity["attempt_id"])
+            if existing is not None:
+                # A settlement that came first has no request. The attempt stays ended.
+                if existing["identity"] != identity or existing["request"] not in (None, request):
+                    raise Refused(409, "conflict")
+                return self.receipt(existing)
             binding = self.binding(body)
+            if expires_at <= time.time():
+                raise Refused(400, "invalid_request")
             if binding.get("status", "active") != "active":
                 raise Refused(403, "access_denied")
-            if body["attempt_id"] in self.settlements:
-                raise Refused(409, "conflict")
-            attempt = {
-                "tenant_id": body["tenant_id"],
-                "workspace_id": body["workspace_id"],
-                "binding_id": body["binding_id"],
-                "operation": body["operation"],
-                "operation_id": body["operation_id"],
-                "digest": digest,
-                "expires_at": expires_at,
-                "status": "active",
-            }
-            existing = self.attempts.setdefault(body["attempt_id"], attempt)
-            if existing != attempt:
-                raise Refused(409, "conflict")
-        return {"attempt_id": body["attempt_id"], "status": "active", "expires_at": body["expires_at"]}
+            if request["expected_authority_version"] != self.version(binding):
+                raise Refused(409, "authority_changed")
+            attempt = {"identity": identity, "request": request, "expires_at": expires_at, "status": "admitted", "generation": 1}
+            self.attempts[identity["attempt_id"]] = attempt
+            return self.receipt(attempt)
 
     def settle(self, body):
-        if body.get("status") not in {"settled", "canceled"} or not all(
-            is_uuid(body.get(key)) for key in ("attempt_id", "tenant_id", "workspace_id")
-        ):
+        identity = self.identity(body)
+        if body.get("status") not in {"settled", "canceled"}:
             raise Refused(400, "invalid_request")
         with self.lock:
-            attempt_id = body["attempt_id"]
-            scope = (body["tenant_id"], body["workspace_id"])
-            attempt = self.attempts.get(attempt_id)
-            prior = self.settlements.get(attempt_id)
-            if attempt is not None and (attempt["tenant_id"], attempt["workspace_id"]) != scope:
+            attempt = self.attempts.get(identity["attempt_id"])
+            if attempt is None:
+                # Recorded even though it was never opened, so that a late request cannot open it.
+                scope = (identity["tenant_id"], identity["workspace_id"])
+                if not any((b["tenant_id"], b["workspace_id"]) == scope for b in self.bindings.values()):
+                    raise Refused(404, "not_found")
+                attempt = {"identity": identity, "request": None, "expires_at": 0, "status": body["status"], "generation": 1}
+                self.attempts[identity["attempt_id"]] = attempt
+            elif attempt["identity"] != identity:
                 raise Refused(404, "not_found")
-            if prior is not None and prior[:2] != scope:
-                raise Refused(404, "not_found")
-            if not any((b["tenant_id"], b["workspace_id"]) == scope for b in self.bindings.values()):
-                raise Refused(404, "not_found")
-            status = prior[2] if prior is not None else body["status"]
-            self.settlements[attempt_id] = (*scope, status)
-            if attempt is not None and attempt["status"] == "active":
-                attempt["status"] = status
-            return {"attempt_id": attempt_id, "status": status}
+            elif self.receipt(attempt)["status"] == "admitted":
+                attempt["status"] = body["status"]
+                attempt["generation"] += 1
+            return self.receipt(attempt)
 
     # Data operations, as in credential-token.v1.yaml.
 
@@ -198,17 +222,15 @@ class Authority:
         if not isinstance(secret, str) or not SECRET_PATTERN.fullmatch(secret):
             raise Refused(400, "invalid_request")
         attempt = self.attempts.get(fields["client_id"])
-        digest = hashlib.sha256(secret.encode()).hexdigest()
         if (
             attempt is None
-            or not hmac.compare_digest(attempt["digest"], digest)
-            or attempt["tenant_id"] != fields["tenant_id"]
-            or attempt["workspace_id"] != fields["workspace_id"]
-            or attempt["status"] != "active"
-            or attempt["expires_at"] <= time.time()
+            or attempt["request"] is None
+            or not hmac.compare_digest(attempt["request"]["authentication_digest"], digest_of(secret))
+            or any(attempt["identity"][name] != fields[name] for name in ("tenant_id", "workspace_id"))
+            or self.receipt(attempt)["status"] != "admitted"
         ):
             raise Refused(401, "invalid_client")
-        binding = self.bindings[attempt["binding_id"]]
+        binding = self.bindings[attempt["request"]["binding_id"]]
         if binding.get("status", "active") != "active":
             raise Refused(403, "access_denied")
         return attempt, binding
@@ -218,7 +240,7 @@ class Authority:
             raise Refused(400, "invalid_request")
         with self.lock:
             attempt, binding = self.authenticate(fields)
-            if binding["kind"] != "oauth":
+            if "value" in binding:
                 raise Refused(403, "access_denied")
             now = time.time()
             ttl = binding.get("token_ttl_seconds", 3600)
@@ -240,7 +262,7 @@ class Authority:
             raise Refused(400, "invalid_request")
         with self.lock:
             _, binding = self.authenticate(fields)
-            if binding["kind"] not in MATERIAL_KINDS:
+            if "value" not in binding:
                 raise Refused(403, "access_denied")
             return {"kind": binding["kind"], "value": binding["value"]}
 
@@ -405,9 +427,7 @@ def handler(authority, gmail, control_token):
                     authority.add_fault(self.json_body())
                     return {"ok": True}
                 if path == "/test/bindings":
-                    changes = self.json_body()
-                    with authority.lock:
-                        authority.bindings.setdefault(changes["binding_id"], {}).update(changes)
+                    authority.change(self.json_body())
                     return {"ok": True}
             if method == "GET":
                 if path == "/health":
@@ -415,7 +435,12 @@ def handler(authority, gmail, control_token):
                 if path == "/test/journal":
                     return {"events": authority.journal}
                 if path == "/test/attempts":
-                    return {"attempts": {k: {n: v for n, v in a.items() if n != "digest"} for k, a in authority.attempts.items()}}
+                    return {
+                        "attempts": {
+                            key: attempt["identity"] | authority.receipt(attempt) | {"binding_id": (attempt["request"] or {}).get("binding_id")}
+                            for key, attempt in authority.attempts.items()
+                        }
+                    }
                 if path.startswith("/gmail/v1/users/"):
                     if not authority.valid_provider_token(self.headers.get("Authorization")):
                         raise Refused(401, "UNAUTHENTICATED")

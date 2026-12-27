@@ -12,11 +12,12 @@ from http.client import HTTPConnection
 from pathlib import Path
 from urllib.parse import urlencode
 
-from fixture import serve
+from fixture import digest_of, serve
 
 BINDINGS = json.loads((Path(__file__).parent / "bindings.example.json").read_text())
 POSTGRES, GMAIL, API_KEY, STRUCTURED = (binding["binding_id"] for binding in BINDINGS)
 SCOPE = {name: BINDINGS[0][name] for name in ("tenant_id", "workspace_id")}
+INSTALLATION = {"installation_id": str(uuid.uuid4()), "deployment_epoch": str(uuid.uuid4())}
 
 
 class FixtureTest(unittest.TestCase):
@@ -37,21 +38,33 @@ class FixtureTest(unittest.TestCase):
     def control(self, operation, body, token="fixture-control"):
         return self.call("POST", f"/control/v1/{operation}", json.dumps(body), {"Authorization": f"Bearer {token}"})
 
-    def open(self, binding, seconds=60, **changes):
-        secret = secrets.token_urlsafe(32)
-        body = {
+    def request(self, binding, seconds=60, secret=None, **changes):
+        described = self.control("bindings/describe", {**SCOPE, "binding_id": binding})[1]
+        return {
             **SCOPE,
+            **INSTALLATION,
+            "resource_id": SCOPE["workspace_id"],
             "binding_id": binding,
             "attempt_id": str(uuid.uuid4()),
             "operation_id": str(uuid.uuid4()),
             "operation": "read",
-            "authentication_digest": hashlib.sha256(secret.encode()).hexdigest(),
+            "authentication_digest": digest_of(secret or secrets.token_urlsafe(32)),
+            "expected_authority_version": described["authority_version"],
             "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(),
             **changes,
         }
-        status, _, _ = self.control("attempts/open", body)
-        self.assertEqual(status, 200)
+
+    def open(self, binding, seconds=60, **changes):
+        secret = secrets.token_urlsafe(32)
+        body = self.request(binding, seconds, secret, **changes)
+        status, receipt, _ = self.control("attempts/open", body)
+        self.assertEqual((status, receipt["status"], receipt["expires_at"]), (200, "admitted", body["expires_at"]))
+        self.opened = body
         return {**SCOPE, "client_id": body["attempt_id"], "client_secret": secret}
+
+    def settle(self, body, status):
+        keys = (*SCOPE, *INSTALLATION, "resource_id", "attempt_id", "operation_id", "operation")
+        return self.control("attempts/settle", {key: body[key] for key in keys} | {"status": status})
 
     def token(self, attempt, **extra):
         form = urlencode({**attempt, "grant_type": "client_credentials", **extra})
@@ -60,22 +73,46 @@ class FixtureTest(unittest.TestCase):
     def resolve(self, attempt):
         return self.call("POST", "/v1/credentials/resolve", json.dumps(attempt), {"Content-Type": "application/json"})
 
-    def test_settlement_before_open_is_terminal_and_scope_bound(self):
-        attempt_id = str(uuid.uuid4())
-        body = {
-            **SCOPE,
-            "binding_id": GMAIL,
-            "attempt_id": attempt_id,
-            "operation_id": str(uuid.uuid4()),
-            "operation": "read",
-            "authentication_digest": hashlib.sha256(secrets.token_urlsafe(32).encode()).hexdigest(),
-            "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=60)).isoformat(),
-        }
-        end = {**SCOPE, "attempt_id": attempt_id, "status": "canceled"}
-        self.assertEqual(self.control("attempts/settle", end)[0], 200)
+    def test_the_digest_is_of_the_bytes_of_the_secret(self):
+        # The same values are in the init container's WorkloadCredentialHydratorTest.
+        secret = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        right = "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+        of_the_text = "ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0"
+        self.assertEqual(digest_of(secret), right)
+        self.assertEqual(hashlib.sha256(secret.encode()).hexdigest(), of_the_text)
+        for binding, collect in ((POSTGRES, self.resolve), (GMAIL, self.token)):
+            for digest, status in ((right, 200), (of_the_text, 401)):
+                body = self.request(binding, authentication_digest=digest)
+                self.assertEqual(self.control("attempts/open", body)[0], 200)
+                attempt = {**SCOPE, "client_id": body["attempt_id"], "client_secret": secret}
+                self.assertEqual(collect(attempt)[0], status)
+                # Padding, another alphabet, spare bits that are not zero, and other lengths.
+                for bad in (secret + "=", secret[:-1] + "+", secret[:-1] + "9", secret[:-1], secret + "A"):
+                    self.assertEqual(collect({**attempt, "client_secret": bad})[0], 400)
+
+    def test_settlement_before_open_is_terminal_and_identity_bound(self):
+        body = self.request(GMAIL)
+        self.assertEqual(self.settle(body, "canceled")[1]["status"], "canceled")
+        self.assertEqual(self.control("attempts/open", body)[1]["status"], "canceled")
+        self.assertEqual(self.settle(body, "settled")[1]["status"], "canceled")
+        for key in ("workspace_id", "resource_id", "installation_id", "deployment_epoch", "operation_id"):
+            self.assertEqual(self.settle({**body, key: str(uuid.uuid4())}, "settled")[0], 404)
+
+    def test_the_same_request_opens_once_and_another_one_conflicts(self):
+        body = self.request(GMAIL)
+        first = self.control("attempts/open", body)[1]
+        self.assertEqual(self.control("attempts/open", body)[1], first)
+        for change in ({"authentication_digest": "a" * 64}, {"operation_id": str(uuid.uuid4())}, {"expires_at": "2999-01-01T00:00:00Z"}):
+            self.assertEqual(self.control("attempts/open", {**body, **change})[0], 409)
+        settled = self.settle(body, "settled")[1]
+        self.assertEqual((settled["status"], settled["generation"]), ("settled", first["generation"] + 1))
+        self.assertEqual(self.control("attempts/open", body)[1], settled)
+
+    def test_a_binding_that_changed_since_it_was_described_is_refused(self):
+        body = self.request(POSTGRES)
+        self.call("POST", "/test/bindings", json.dumps({"binding_id": POSTGRES, "details": {"host": "elsewhere", "port": 1}}))
         self.assertEqual(self.control("attempts/open", body)[0], 409)
-        self.assertEqual(self.control("attempts/settle", {**end, "status": "settled"})[1]["status"], "canceled")
-        self.assertEqual(self.control("attempts/settle", {**end, "workspace_id": str(uuid.uuid4())})[0], 404)
+        self.assertEqual(self.control("attempts/open", self.request(POSTGRES))[0], 200)
 
     def test_resolves_each_material_kind(self):
         for index in (0, 2, 3):
@@ -114,7 +151,7 @@ class FixtureTest(unittest.TestCase):
         attempt = self.open(POSTGRES)
         self.assertEqual(self.resolve({**attempt, "client_secret": secrets.token_urlsafe(32)})[0], 401)
         self.assertEqual(self.resolve({**attempt, "workspace_id": str(uuid.uuid4())})[0], 401)
-        self.control("attempts/settle", {**SCOPE, "attempt_id": attempt["client_id"], "status": "settled"})
+        self.settle(self.opened, "settled")
         self.assertEqual(self.resolve(attempt)[0], 401)
         short = self.open(POSTGRES, seconds=0.3)
         time.sleep(0.4)
@@ -134,7 +171,8 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(self.control("bindings/describe", body, token="wrong")[0], 401)
         self.assertEqual(self.control("bindings/describe", {**body, "workspace_id": str(uuid.uuid4())})[0], 404)
         status, described, _ = self.control("bindings/describe", body)
-        self.assertEqual((status, described["provider"], described["kind"]), (200, "google", "oauth"))
+        self.assertEqual((status, described["provider"], described["kind"]), (200, "gmail", "bearer_token"))
+        self.assertIs(described["issues_tokens"], True)
         self.assertNotIn("value", self.control("bindings/describe", {**SCOPE, "binding_id": POSTGRES})[1])
 
     def test_an_outage_lasts_as_long_as_asked(self):

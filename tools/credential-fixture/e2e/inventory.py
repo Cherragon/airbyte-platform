@@ -20,8 +20,9 @@ from pathlib import Path
 import yaml
 
 WORK = Path(sys.argv[1]).resolve()
-# Each profile, with the release that it is approved for.
-CONNECTORS = {"postgres.login": "airbyte/source-postgres:3.8.11", "gmail.oauth.top-level": "airbyte/source-gmail:0.0.52"}
+PROFILES = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
+# Each profile that the proof uses, with the release that it is approved for.
+CONNECTORS = {"postgres.login": "airbyte/source-postgres:3.8.11", "gmail.token.top-level": "airbyte/source-gmail:0.0.52"}
 MANIFEST = "/airbyte/integration_code/source_declarative_manifest/manifest.yaml"
 # The defaults of the server's CredentialProfile, because the digest covers every field.
 PROFILE_DEFAULTS = {
@@ -101,7 +102,7 @@ def main():
     release = {"releaseId": f"cdk-{version}-{sha[7:19]}", "major": int(version.split(".")[0]), "version": version, "repository": repository, "digest": sha}
     inventory = {"releases": [release], "connectors": [], "builder": []}
     if "--runtime-only" not in sys.argv:
-        profiles = yaml.safe_load((Path(__file__).parent / "profiles.yaml").read_text())
+        profiles = [p for p in yaml.safe_load(PROFILES.read_text()) if p["id"] in CONNECTORS]
         inventory["connectors"] = [connector(p, release["releaseId"], "cherragon/source-declarative-manifest:e2e-trust") for p in profiles]
     (WORK / "inventory.json").write_text(json.dumps(inventory, indent=2))
     print(json.dumps(inventory, indent=2))

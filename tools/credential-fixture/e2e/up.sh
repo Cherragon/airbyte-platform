@@ -64,8 +64,7 @@ fixture() {
   kubectl -n fixture create configmap credential-fixture --from-file=fixture.py="$here/../fixture.py" \
     --from-file=bindings.json="$here/../bindings.example.json" --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n fixture create secret tls credential-fixture-tls --cert="$work/tls.crt" --key="$work/tls.key" --dry-run=client -o yaml | kubectl apply -f -
-  kubectl -n airbyte create configmap credential-authority-ca --from-file=ca.pem="$work/ca.pem" \
-    --from-file=profiles.yaml="$here/profiles.yaml" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n airbyte create configmap credential-authority-ca --from-file=ca.pem="$work/ca.pem" --dry-run=client -o yaml | kubectl apply -f -
   kubectl apply -f "$here/fixture.yaml"
   kubectl -n fixture rollout restart deployment credential-fixture # it reads its settings when it starts
 

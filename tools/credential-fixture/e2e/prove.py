@@ -186,7 +186,7 @@ def all_attempts_end(account):
     deadline = time.time() + 150
     while time.time() < deadline:
         attempts = fixture("/test/attempts")["attempts"]
-        active = [a for key, a in attempts.items() if a["status"] == "active" and a["binding_id"] == account and key not in EARLIER]
+        active = [a for key, a in attempts.items() if a["status"] == "admitted" and a["binding_id"] == account and key not in EARLIER]
         if not active:
             break
         time.sleep(5)
@@ -330,7 +330,7 @@ def postgres(airbyte):
 
 
 def gmail_source(airbyte, name):
-    return airbyte.source(name, SOURCE_GMAIL, {"include_spam_and_trash": False}, GMAIL_ACCOUNT, "gmail.oauth.top-level")["sourceId"]
+    return airbyte.source(name, SOURCE_GMAIL, {"include_spam_and_trash": False}, GMAIL_ACCOUNT, "gmail.token.top-level")["sourceId"]
 
 
 def gmail_count(schema):

@@ -17,8 +17,8 @@
     "tenant_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001",
     "workspace_id": "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001",
     "name": "Fixture Gmail",
-    "provider": "google",
-    "kind": "oauth",
+    "provider": "gmail",
+    "kind": "bearer_token",
     "scopes": ["https://www.googleapis.com/auth/gmail.readonly"],
     "token_ttl_seconds": 12
   },
