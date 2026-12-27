@@ -186,7 +186,9 @@ The bundled `gmail.oauth` has the kind `oauth`, which Contexts does not know, so
   connection's owner, because it decides where the login is sent. It is not a Google key: none of the 597 sources in the
   public registry takes a service-account key as an object.
 
-Both proposed profiles pass the published specifications. BigQuery needs a test project from the owner. Elasticsearch
+Both proposed profiles pass the published specifications. **The BigQuery sync is deferred** (owner,
+2026-12-27): with a made-up key the job reached Google, which refused it with `invalid_grant`, so no data has been read
+yet. It needs a Google test project and a service-account key later. Elasticsearch
 runs against the isolated `http://abf11_elasticsearch:9200`. The provider names `bigquery` and `elasticsearch` must match
 the ones that the accounts have in Account.
 
