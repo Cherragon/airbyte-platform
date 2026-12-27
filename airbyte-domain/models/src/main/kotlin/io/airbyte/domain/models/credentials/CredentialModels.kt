@@ -24,6 +24,16 @@ enum class CredentialDeliveryMode {
 data class AccountWorkspace(
   val tenantId: UUID,
   val workspaceId: UUID,
+) {
+  /** What an account is granted to: the whole workspace, not one source in it. */
+  val resourceId: UUID get() = workspaceId
+}
+
+/** This Airbyte, as the authority knows it. */
+data class CredentialInstallation(
+  val id: UUID,
+  /** Replaced to make the authority forget all access given to this installation so far. */
+  val deploymentEpoch: UUID,
 )
 
 /** What the authority says about a connected account. Never contains a secret. */
@@ -33,9 +43,13 @@ data class CredentialBindingDescription(
   val provider: String,
   val kind: String,
   val active: Boolean,
+  /** Whether jobs get access tokens for it. If not, they get the stored secret itself. */
+  val issuesTokens: Boolean,
   val scopes: Set<String>,
   val details: Map<String, JsonNode>,
   val parts: Set<String>,
+  /** Changes whenever anything here, the secret or the permission to use it does. Means nothing to Airbyte. */
+  val authorityVersion: String,
 )
 
 /** A caller's choice to run a source with a connected account. */
@@ -60,6 +74,45 @@ enum class CredentialOperation(
   DISCOVER("discover"),
   READ("read"),
 }
+
+/** Names one attempt at the authority. Fixed before the authority first hears of it, and needed to end it. */
+data class CredentialAttemptIdentity(
+  val attemptId: UUID,
+  val installation: CredentialInstallation,
+  val account: AccountWorkspace,
+  val resourceId: UUID,
+  val operation: CredentialOperation,
+  val operationId: UUID,
+)
+
+/** A request for temporary access. Repeating it gives the same access, so every field stays as it was. */
+data class CredentialAttemptOpening(
+  val identity: CredentialAttemptIdentity,
+  val bindingId: UUID,
+  /** Lower-case hexadecimal SHA-256 digest of the 32 bytes that only the job knows. */
+  val authenticationDigest: String,
+  /** The description that the job was approved with. The authority refuses if it has changed since. */
+  val authorityVersion: String,
+  val expiresAt: OffsetDateTime,
+)
+
+enum class CredentialAttemptStatus(
+  val value: String,
+) {
+  ADMITTED("admitted"),
+  SETTLED("settled"),
+  CANCELED("canceled"),
+  EXPIRED("expired"),
+}
+
+/** What the authority has recorded about an attempt. Only an admitted one gives access. */
+data class CredentialAttemptReceipt(
+  val attemptId: UUID,
+  val status: CredentialAttemptStatus,
+  /** Grows with every change to the attempt. */
+  val generation: Long,
+  val expiresAt: OffsetDateTime?,
+)
 
 /** Asks for temporary access. The digest is of a secret that only the requesting job knows. */
 data class CredentialAttemptRequest(

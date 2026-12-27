@@ -152,7 +152,7 @@ internal class WorkspaceConsolidationStep(
     val extraLink = accountWorkspaceMappingRepository.findByWorkspaceId(extra.workspaceId) ?: return
     val keptLink = accountWorkspaceMappingRepository.findByWorkspaceId(kept.workspaceId)
     if (keptLink == null) {
-      accountWorkspaceMappingRepository.upsert(kept.workspaceId, extraLink.accountTenantId, extraLink.accountWorkspaceId)
+      accountWorkspaceMappingRepository.insertIfAbsent(kept.workspaceId, extraLink.accountTenantId, extraLink.accountWorkspaceId)
       return
     }
     if (keptLink.accountTenantId == extraLink.accountTenantId && keptLink.accountWorkspaceId == extraLink.accountWorkspaceId) {

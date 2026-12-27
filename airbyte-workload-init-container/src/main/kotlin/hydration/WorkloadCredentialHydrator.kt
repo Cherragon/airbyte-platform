@@ -28,6 +28,7 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.Base64
+import java.util.HexFormat
 import java.util.UUID
 
 private val logger = KotlinLogging.logger {}
@@ -35,8 +36,33 @@ private val logger = KotlinLogging.logger {}
 /** The value the connector sees in place of a login it renews through the authority. */
 const val MANAGED_CREDENTIAL_PLACEHOLDER = "cherragon-managed-credential"
 
-private const val SECRET_BYTES = 32
 private const val UNPROCESSABLE = 422
+
+/**
+ * Proves to the credential authority that a request comes from this job. Only its digest leaves the job
+ * before then.
+ *
+ * The authority gets [value] and hashes the bytes that it encodes, so the digest is of those bytes and not
+ * of the text.
+ */
+internal class LaunchSecret(
+  bytes: ByteArray,
+) {
+  init {
+    require(bytes.size == BYTES) { "A launch secret has $BYTES bytes." }
+  }
+
+  val value: String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+  val digest: String = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+  override fun toString(): String = "LaunchSecret"
+
+  companion object {
+    private const val BYTES = 32
+
+    fun create(): LaunchSecret = LaunchSecret(ByteArray(BYTES).also { SecureRandom().nextBytes(it) })
+  }
+}
 
 /**
  * Collects the connected accounts this workload's source uses.
@@ -62,9 +88,9 @@ class WorkloadCredentialHydrator(
       references.values
         .map { Credential(it.bindingId, it.profileId) }
         .distinct()
-        .associateWith { newSecret() }
+        .associateWith { LaunchSecret.create() }
     val opened =
-      open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, digest(secret)) })
+      open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, secret.digest) })
     logger.info { "Opened access to ${opened.attempts.size} connected account(s)." }
 
     val attemptsByCredential = opened.attempts.associateBy { Credential(it.bindingId, it.profileId) }
@@ -79,7 +105,7 @@ class WorkloadCredentialHydrator(
       opened.attempts.associate { attempt ->
         val credential = Credential(attempt.bindingId, attempt.profileId)
         val secret = secrets[credential] ?: throw AccountCredentialException("Access was opened to an account that was not requested.")
-        credential to partsOf(opened, attempt, secret)
+        credential to partsOf(opened, attempt, secret.value)
       }
 
     val values =
@@ -101,7 +127,7 @@ class WorkloadCredentialHydrator(
         }
       }
     renewable.singleOrNull()?.let { attempt ->
-      writeAttemptFile(opened, attempt, secrets.getValue(Credential(attempt.bindingId, attempt.profileId)))
+      writeAttemptFile(opened, attempt, secrets.getValue(Credential(attempt.bindingId, attempt.profileId)).value)
     }
     return values
   }
@@ -196,14 +222,6 @@ class WorkloadCredentialHydrator(
       directory,
     )
   }
-
-  private fun newSecret(): String {
-    val bytes = ByteArray(SECRET_BYTES).also { SecureRandom().nextBytes(it) }
-    return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
-  }
-
-  private fun digest(secret: String): String =
-    MessageDigest.getInstance("SHA-256").digest(secret.toByteArray(Charsets.US_ASCII)).joinToString("") { "%02x".format(it) }
 
   private fun Duration.pretty(): String = if (toMinutes() > 0) "${toMinutes()} minutes" else "$seconds seconds"
 }

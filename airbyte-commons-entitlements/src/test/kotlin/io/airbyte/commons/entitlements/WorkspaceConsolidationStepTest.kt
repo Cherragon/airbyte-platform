@@ -185,7 +185,7 @@ class WorkspaceConsolidationStepTest {
 
     step.run(orgId, 1L)
 
-    verify { accountLinks.upsert(kept.workspaceId, link.accountTenantId, link.accountWorkspaceId) }
+    verify { accountLinks.insertIfAbsent(kept.workspaceId, link.accountTenantId, link.accountWorkspaceId) }
   }
 
   @Test
@@ -194,7 +194,7 @@ class WorkspaceConsolidationStepTest {
 
     step.run(orgId, 1L)
 
-    verify(exactly = 0) { accountLinks.upsert(any(), any(), any()) }
+    verify(exactly = 0) { accountLinks.insertIfAbsent(any(), any(), any()) }
   }
 
   @Test

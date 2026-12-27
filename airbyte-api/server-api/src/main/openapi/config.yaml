@@ -12666,7 +12666,9 @@ paths:
       tags:
         - account_workspace_mappings
       summary: Link a workspace to a tenant and workspace at the credential authority
-      description: Instance admin endpoint. Replaces the workspace's existing link, if any.
+      description: >-
+        Instance admin endpoint. A link is permanent. Setting the same link again succeeds, and setting a
+        different one is a conflict.
       operationId: setAccountWorkspaceMapping
       requestBody:
         required: true
@@ -12685,6 +12687,8 @@ paths:
           $ref: "#/components/responses/ForbiddenResponse"
         "404":
           $ref: "#/components/responses/NotFoundResponse"
+        "409":
+          description: The workspace is already linked to another tenant or workspace
   /v1/airbyte_releases/create:
     post:
       tags:

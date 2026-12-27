@@ -12,7 +12,7 @@ import io.airbyte.commons.auth.route.OperationRule
 import io.micronaut.security.authentication.Authentication
 import jakarta.inject.Singleton
 
-/** A workspace's link decides whose accounts it can use, so only an instance admin can change it. */
+/** A workspace's link decides whose accounts it can use, so only an instance admin can set it. */
 @Singleton
 class AccountWorkspaceMappingRule(
   private val permissions: OperationPermissions,

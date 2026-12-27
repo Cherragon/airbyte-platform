@@ -4,6 +4,7 @@
 
 package io.airbyte.domain.models.credentials
 
+import com.fasterxml.jackson.databind.JsonNode
 import java.util.UUID
 
 /**
@@ -17,7 +18,7 @@ data class CredentialProfile(
   val sourceDefinitionId: UUID,
   /** The authority's provider name. A connected account of another provider is refused. */
   val provider: String,
-  /** The authority's credential kind, such as `username_password` or `oauth`. */
+  /** The authority's credential kind, such as `username_password` or `bearer_token`. */
   val kind: String,
   val mode: CredentialDeliveryMode,
   /** Scopes the connected account must have. Extra scopes are allowed. */
@@ -40,7 +41,19 @@ data class CredentialProfile(
   val allowedValues: Map<String, Set<String>> = emptyMap(),
   /** Expected JSON representation by secret field; omitted fields require nonblank strings. */
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
-)
+) {
+  /** Whether an account is of the provider and kind that this describes, and is delivered in this way. */
+  fun matches(account: CredentialBindingDescription): Boolean =
+    account.provider == provider && account.kind == kind && account.issuesTokens == (mode != CredentialDeliveryMode.MATERIAL)
+
+  /** Returns a field that has a value outside [allowedValues], or null. A field that is not set is fine. */
+  fun disallowedField(configuration: JsonNode): String? =
+    allowedValues.entries
+      .firstOrNull { (field, allowed) ->
+        val value = configuration.at(field)
+        !value.isMissingNode && !value.isNull && (!value.isValueNode || value.asText() !in allowed)
+      }?.key
+}
 
 enum class CredentialMaterialType {
   STRING,

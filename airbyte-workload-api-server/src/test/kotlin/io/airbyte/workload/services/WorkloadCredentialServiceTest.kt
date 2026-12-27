@@ -12,6 +12,7 @@ import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialOperation
+import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialRequest
@@ -69,7 +70,7 @@ class WorkloadCredentialServiceTest {
   fun `a refusal and an outage are different API errors`() {
     every { handler.getWorkload("id") } returns workload(WorkloadStatus.RUNNING)
 
-    every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(403, "no")
+    every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.DENIED)
     assertThrows<UnprocessableEntityProblem> { service.open(request) }
     every { attempts.open(any(), any()) } throws CredentialAuthorityUnavailableException("down")
     assertThrows<ServiceUnavailableProblem> { service.open(request) }

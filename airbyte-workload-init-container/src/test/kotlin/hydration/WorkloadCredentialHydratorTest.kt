@@ -28,6 +28,8 @@ import org.junit.jupiter.api.assertThrows
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.util.Base64
+import java.util.HexFormat
 import java.util.UUID
 
 class WorkloadCredentialHydratorTest {
@@ -41,6 +43,18 @@ class WorkloadCredentialHydratorTest {
   private val request = slot<WorkloadCredentialsOpenRequest>()
   private val bindingId = UUID.randomUUID()
 
+  /** The same values are in tools/credential-fixture/test_fixture.py. */
+  @Test
+  fun `the digest is of the secret's bytes, not of its text`() {
+    val secret = LaunchSecret(ByteArray(32) { it.toByte() })
+
+    assertEquals("AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8", secret.value)
+    assertEquals("630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd", secret.digest)
+    assertEquals("ea866a757e4c38babfa8127cbe9a409d3e1f93a00ff1488ff735fcf917afffd0", sha256(secret.value.toByteArray()))
+    assertFalse(secret.value in secret.toString())
+    assertThrows<IllegalArgumentException> { LaunchSecret(ByteArray(31)) }
+  }
+
   @Test
   fun `a login is collected once and split into its parts`() {
     opens(WorkloadCredentialMode.MATERIAL)
@@ -53,7 +67,7 @@ class WorkloadCredentialHydratorTest {
     assertEquals(mapOf("/username" to "reader", "/password" to "hunter2"), values.map { it.key.toString() to it.value.asText() }.toMap())
     verify(exactly = 1) { authority.resolve(any(), any(), any()) }
     val sent = request.captured.credentials.single()
-    assertEquals(sha256(secret.captured), sent.authenticationDigest)
+    assertEquals(digestOf(secret.captured), sent.authenticationDigest)
     assertTrue(secret.captured.matches(Regex("[A-Za-z0-9_-]{43}")))
     assertTrue(files.isEmpty())
   }
@@ -83,7 +97,7 @@ class WorkloadCredentialHydratorTest {
       request.captured.credentials
         .single()
         .authenticationDigest,
-      sha256(oauth.path("client_secret").asText()),
+      digestOf(oauth.path("client_secret").asText()),
     )
     assertFalse(oauth.has("allow_http"))
   }
@@ -212,5 +226,8 @@ class WorkloadCredentialHydratorTest {
     return responseFor("")
   }
 
-  private fun sha256(text: String) = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
+  /** As the authority does it: over the bytes that the secret encodes. */
+  private fun digestOf(secret: String) = sha256(Base64.getUrlDecoder().decode(secret))
+
+  private fun sha256(bytes: ByteArray) = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
 }

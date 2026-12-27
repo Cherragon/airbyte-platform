@@ -4,8 +4,10 @@
 
 package io.airbyte.server.apis.controllers
 
+import io.airbyte.api.problems.model.generated.ProblemMessageData
 import io.airbyte.api.problems.model.generated.ProblemResourceData
 import io.airbyte.api.problems.throwable.generated.ResourceNotFoundProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.apis.AccountWorkspaceMappingsApi
 import io.airbyte.api.server.generated.models.AccountWorkspaceMapping
 import io.airbyte.commons.annotation.AuditLogging
@@ -15,6 +17,7 @@ import io.airbyte.commons.auth.route.RouteAccessPolicy
 import io.airbyte.commons.server.scheduling.AirbyteTaskExecutors
 import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.AccountWorkspace
+import io.airbyte.domain.models.credentials.AccountWorkspaceMappingConflictException
 import io.airbyte.domain.services.credentials.AccountWorkspaceMappingService
 import io.airbyte.server.auth.AccountWorkspaceMappingRule
 import io.micronaut.http.annotation.Body
@@ -38,10 +41,14 @@ open class AccountWorkspaceMappingApiController(
     @Body accountWorkspaceMapping: AccountWorkspaceMapping,
   ): AccountWorkspaceMapping {
     val linked =
-      accountWorkspaceMappingService.set(
-        WorkspaceId(accountWorkspaceMapping.workspaceId),
-        AccountWorkspace(accountWorkspaceMapping.accountTenantId, accountWorkspaceMapping.accountWorkspaceId),
-      )
+      try {
+        accountWorkspaceMappingService.set(
+          WorkspaceId(accountWorkspaceMapping.workspaceId),
+          AccountWorkspace(accountWorkspaceMapping.accountTenantId, accountWorkspaceMapping.accountWorkspaceId),
+        )
+      } catch (e: AccountWorkspaceMappingConflictException) {
+        throw StateConflictProblem(ProblemMessageData().message(e.message))
+      }
     if (!linked) {
       throw ResourceNotFoundProblem(
         ProblemResourceData().resourceType("workspace").resourceId(accountWorkspaceMapping.workspaceId.toString()),

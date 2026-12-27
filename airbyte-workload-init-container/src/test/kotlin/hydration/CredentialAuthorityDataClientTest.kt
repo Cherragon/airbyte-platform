@@ -14,11 +14,14 @@ import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.UUID
 
 class CredentialAuthorityDataClientTest {
@@ -98,17 +101,47 @@ class CredentialAuthorityDataClientTest {
 
   @Test
   fun `a refusal is final and does not repeat what the authority said`() {
-    replies += Reply(401, "leaked")
-
-    val error = assertThrows<AccountCredentialException> { resolve() }
-
-    assertEquals(1, requests.size)
-    assertFalse(error.message!!.contains("leaked"))
-    assertFalse(error is AccountRefusedException)
-
+    for (code in listOf("invalid_client", "invalid_request")) {
+      replies.clear()
+      replies += Reply(401, """{"error":"$code","detail":"leaked"}""")
+      val error = assertThrows<AccountCredentialException> { resolve() }
+      assertFalse(error.message!!.contains("leaked"))
+      // Only the owner of a refused account can help. An attempt that ended is not their problem.
+      assertFalse(error is AccountRefusedException)
+    }
     replies.clear()
-    replies += Reply(403, "leaked")
+    replies += Reply(403, """{"error":"access_denied","detail":"leaked"}""")
     assertFalse(assertThrows<AccountRefusedException> { resolve() }.message!!.contains("leaked"))
+    assertEquals(3, requests.size)
+  }
+
+  @Test
+  fun `a refusal that is not the authority's own is tried again`() {
+    replies += Reply(403, "<html>proxy</html>")
+    replies += Reply(401, """{"error":"other"}""")
+    replies += Reply(200, """{"value": "key"}""")
+
+    assertEquals(mapOf("value" to TextNode.valueOf("key")), resolve())
+    assertEquals(listOf(1L, 2L), waits)
+  }
+
+  @Test
+  fun `a redirect is refused`() {
+    replies += Reply(307, "")
+
+    assertThrows<AccountCredentialException> { resolve() }
+    assertEquals(1, requests.size)
+  }
+
+  @Test
+  fun `waits until the date that a busy authority names`() {
+    val date = DateTimeFormatter.RFC_1123_DATE_TIME.format(OffsetDateTime.now(ZoneOffset.UTC).plusSeconds(60))
+    replies += Reply(503, "", retryAfter = date)
+    replies += Reply(200, """{"value": "key"}""")
+
+    resolve()
+
+    assertTrue(waits.single() in 50..60, "waited $waits")
   }
 
   @Test

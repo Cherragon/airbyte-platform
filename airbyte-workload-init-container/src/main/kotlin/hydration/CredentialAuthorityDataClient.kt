@@ -18,11 +18,14 @@ import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.format.DateTimeFormatter
 
 private val CONNECT_TIMEOUT = Duration.ofSeconds(5)
 private val REQUEST_TIMEOUT = Duration.ofSeconds(15)
 private const val MAX_TRIES = 6
-private const val MAX_WAIT_SECONDS = 30L
+
+/** The authority may ask for a longer wait than the client would choose by itself. */
+private const val MAX_WAIT_SECONDS = 120L
 
 /** A connected account could not be used. Messages never contain a secret. */
 open class AccountCredentialException(
@@ -142,15 +145,18 @@ open class CredentialAuthorityDataClient {
           }
           TOO_MANY_REQUESTS, in 500..599 -> {
             lastFailure = null
-            retryAfter =
-              response
-                .headers()
-                .firstValue("Retry-After")
-                .orElse(null)
-                ?.toLongOrNull()
+            retryAfter = retryAfter(response)
           }
-          // The bodies are left out, because the authority may echo what was sent.
-          FORBIDDEN -> throw AccountRefusedException("The account service refused access. Reconnect the account there, then try again.")
+          // The bodies are left out of the messages, because the authority may echo what was sent.
+          BAD_REQUEST, UNAUTHORIZED, FORBIDDEN ->
+            when (errorCode(response)) {
+              "access_denied" ->
+                throw AccountRefusedException("The account service refused access. Reconnect the account there, then try again.")
+              "invalid_client" -> throw AccountCredentialException("This job's access to the connected account has ended. Run it again.")
+              "invalid_request" -> throw AccountCredentialException("The credential authority did not accept the request.")
+              // Without one of the authority's own codes, this may come from a proxy in front of it.
+              else -> lastFailure = null
+            }
           else -> throw AccountCredentialException("The credential authority refused the request (HTTP ${response.statusCode()}).")
         }
       } catch (e: IOException) {
@@ -168,8 +174,22 @@ open class CredentialAuthorityDataClient {
     throw AccountCredentialException("The credential authority is not available.", lastFailure)
   }
 
+  private fun errorCode(response: HttpResponse<String>): String? =
+    runCatching { Jsons.deserialize(response.body()).path("error").textValue() }.getOrNull()
+
+  /** In seconds. The header holds either a number of them or a date. */
+  private fun retryAfter(response: HttpResponse<String>): Long? {
+    val value = response.headers().firstValue("Retry-After").orElse(null) ?: return null
+    return value.toLongOrNull()
+      ?: runCatching {
+        Duration.between(OffsetDateTime.now(), OffsetDateTime.parse(value, DateTimeFormatter.RFC_1123_DATE_TIME)).toSeconds()
+      }.getOrNull()
+  }
+
   companion object {
     const val TOKEN_PATH = "/v1/credentials/token"
+    private const val BAD_REQUEST = 400
+    private const val UNAUTHORIZED = 401
     private const val FORBIDDEN = 403
     private const val TOO_MANY_REQUESTS = 429
   }

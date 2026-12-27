@@ -5,6 +5,8 @@
 package io.airbyte.domain.services.credentials
 
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.IntNode
+import com.fasterxml.jackson.databind.node.TextNode
 import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
@@ -39,6 +41,14 @@ class CredentialBindingServiceTest {
   }
 
   @Test
+  fun `an account with an unusable address is refused`() {
+    listOf("host" to TextNode(""), "host" to TextNode("db/x?socketFactory=y"), "port" to IntNode(0), "port" to TextNode("5432")).forEach { detail ->
+      every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT.copy(details = POSTGRES_ACCOUNT.details + detail)
+      assertRejected("{}", postgres)
+    }
+  }
+
+  @Test
   fun `a renewable login replaces the login chosen before`() {
     every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
 
@@ -52,6 +62,24 @@ class CredentialBindingServiceTest {
       ),
       result,
     )
+  }
+
+  @Test
+  fun `a login at the top level is a profile of its own`() {
+    val account = GMAIL_ACCOUNT.copy(provider = "gmail", kind = "bearer_token")
+    val topLevel = CredentialBindingRequest(BINDING, "gmail.token.top-level")
+    val reference = """{"_secret": "account:$BINDING/gmail.token.top-level#value"}"""
+    every { authority.describe(ACCOUNT, BINDING) } returns account
+
+    assertEquals(
+      json("""{"include_spam_and_trash": false, "client_id": $reference, "client_secret": $reference, "client_refresh_token": $reference}"""),
+      apply("""{"include_spam_and_trash": false}""", topLevel, definition = GMAIL),
+    )
+    assertRejected("{}", gmail, definition = GMAIL)
+    every { authority.describe(ACCOUNT, BINDING) } returns account.copy(kind = "oauth")
+    assertRejected("{}", topLevel, definition = GMAIL)
+    every { authority.describe(ACCOUNT, BINDING) } returns account.copy(scopes = setOf("openid"))
+    assertRejected("{}", topLevel, definition = GMAIL)
   }
 
   @Test
@@ -87,6 +115,9 @@ class CredentialBindingServiceTest {
     assertRejected("""{"host": "db", "port": 5432, $tunnel, $login}""", persisted = saved)
     assertRejected("""{$tunnel}""", postgres)
     assertRejected("""{"jdbc_url_params": "socketFactory=x"}""", postgres)
+    assertRejected("""{"jdbc_url_params": {"socketFactory": "x"}}""", postgres)
+    assertRejected("""{"entra_service_principal_auth": true}""", postgres)
+    apply("""{"entra_service_principal_auth": false}""", postgres)
 
     apply("""{"host": "db", "port": 5432, "tunnel_method": {"tunnel_method": "NO_TUNNEL"}, "jdbc_url_params": "", $login}""", persisted = saved)
     apply("""{"host": "elsewhere", "port": 1, "username": "someone", "password": "typed"}""", persisted = saved)
@@ -149,6 +180,7 @@ class CredentialBindingServiceTest {
       POSTGRES_ACCOUNT.copy(active = false),
       POSTGRES_ACCOUNT.copy(provider = "mysql"),
       POSTGRES_ACCOUNT.copy(kind = "api_key"),
+      POSTGRES_ACCOUNT.copy(issuesTokens = true),
       POSTGRES_ACCOUNT.copy(parts = setOf("password")),
     ).forEach {
       every { authority.describe(ACCOUNT, BINDING) } returns it

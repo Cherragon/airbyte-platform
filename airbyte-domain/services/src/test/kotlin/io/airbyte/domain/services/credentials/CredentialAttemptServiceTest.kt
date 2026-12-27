@@ -9,12 +9,18 @@ import io.airbyte.config.SourceConnection
 import io.airbyte.data.repositories.CredentialAttemptRepository
 import io.airbyte.data.repositories.entities.CredentialAttempt
 import io.airbyte.data.services.ActorDefinitionService
+import io.airbyte.domain.models.credentials.CredentialAttemptIdentity
+import io.airbyte.domain.models.credentials.CredentialAttemptOpening
+import io.airbyte.domain.models.credentials.CredentialAttemptReceipt
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
+import io.airbyte.domain.models.credentials.CredentialAttemptStatus
+import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialOperation
+import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -25,20 +31,29 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.sql.SQLException
 import java.time.Duration
 import java.time.OffsetDateTime
+import java.time.ZoneOffset
 import java.util.Optional
 import java.util.UUID
 
 class CredentialAttemptServiceTest {
   private val mappings: AccountWorkspaceMappingService = mockk { every { find(any()) } returns ACCOUNT }
-  private val authority: CredentialAuthority = mockk(relaxed = true) { every { end(any(), any(), any()) } returns true }
+  private val authority: CredentialAuthority =
+    mockk {
+      every { open(any()) } answers { admitted(firstArg()) }
+      every { end(any(), any()) } answers {
+        ended(firstArg(), if (secondArg()) CredentialAttemptStatus.CANCELED else CredentialAttemptStatus.SETTLED)
+      }
+    }
   private val repository: CredentialAttemptRepository =
     mockk(relaxed = true) {
       every { save(any<CredentialAttempt>()) } answers { firstArg() }
       every { findById(any()) } returns Optional.empty()
       every { requestEnd(any(), any()) } returns 1L
-      every { isOpen(any()) } returns true
+      every { recordAdmission(any(), any(), any()) } returns 1L
+      every { recordEnd(any(), any(), any()) } returns 1L
     }
   private val catalogue = catalogue()
   private val definitions =
@@ -64,15 +79,34 @@ class CredentialAttemptServiceTest {
     assertEquals(CredentialDeliveryMode.MATERIAL, attempt.mode)
     assertLastsAbout(Duration.ofMinutes(15), attempt.expiresAt)
     assertEquals(listOf("workload", "open", "read"), listOf(saved.captured.workloadId, saved.captured.status, saved.captured.operation))
+    val identity =
+      CredentialAttemptIdentity(attempt.attemptId, INSTALLATION, ACCOUNT, ACCOUNT.workspaceId, CredentialOperation.READ, job.operationId)
     verifyOrder {
       repository.save(any())
-      authority.open(ACCOUNT, BINDING, attempt.attemptId, CredentialOperation.READ, job.operationId, digest, attempt.expiresAt)
+      authority.open(CredentialAttemptOpening(identity, BINDING, digest, "version-1", attempt.expiresAt))
+      repository.recordAdmission(attempt.attemptId, 1, attempt.expiresAt)
     }
+    assertLastsAbout(Duration.ofDays(3), attempt.jobEndsBy)
+  }
+
+  @Test
+  fun `the whole request is kept, except for the secret, so that it can be repeated and ended`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } answers { firstArg() }
+    val job = sync()
+
+    service.open(job, listOf(loginRequest))
+
+    val row = saved.captured
+    assertEquals(
+      listOf(job.operationId, ACCOUNT.workspaceId, INSTALLATION.id, INSTALLATION.deploymentEpoch, "version-1", digest),
+      listOf(row.operationId, row.resourceId, row.installationId, row.deploymentEpoch, row.authorityVersion, row.authenticationDigest),
+    )
   }
 
   @Test
   fun `a renewable login lasts as long as the job can`() {
-    assertLastsAbout(Duration.ofHours(73), service.open(gmail(CredentialOperation.READ), listOf(gmailRequest)).single().expiresAt)
+    assertLastsAbout(Duration.ofMinutes(72 * 60 + 30), service.open(gmail(CredentialOperation.READ), listOf(gmailRequest)).single().expiresAt)
     assertLastsAbout(Duration.ofHours(2), service.open(gmail(CredentialOperation.DISCOVER), listOf(gmailRequest)).single().expiresAt)
   }
 
@@ -93,7 +127,7 @@ class CredentialAttemptServiceTest {
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), emptyList()) }
     assertThrows<CredentialBindingRejectedException> { service.open(sync(), listOf(loginRequest, loginRequest)) }
     assertRejected(sync().let { it.copy(inputPayload = it.inputPayload.replace("\"password\":{", "\"unapproved\":{")) }, loginRequest)
-    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+    verify(exactly = 0) { authority.open(any()) }
   }
 
   @Test
@@ -109,7 +143,7 @@ class CredentialAttemptServiceTest {
     every { sources.getSourceConnection(SOURCE) } throws
       io.airbyte.data.ConfigNotFoundException(io.airbyte.config.ConfigNotFoundType.SOURCE_CONNECTION, SOURCE)
     assertRejected(fresh, loginRequest)
-    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+    verify(exactly = 0) { authority.open(any()) }
   }
 
   @Test
@@ -123,9 +157,61 @@ class CredentialAttemptServiceTest {
 
   @Test
   fun `a grant that ends while opening is not returned`() {
-    every { repository.isOpen(any()) } returns false
+    every { repository.recordAdmission(any(), any(), any()) } returns 0L
     assertRejected(sync(), loginRequest)
-    verify(exactly = 1) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+    verify(exactly = 1) { authority.open(any()) }
+  }
+
+  @Test
+  fun `a job starts only with exactly the access that was asked for, and otherwise gives it back`() {
+    val answers: List<(CredentialAttemptOpening) -> CredentialAttemptReceipt> =
+      listOf(
+        { admitted(it).copy(attemptId = UUID.randomUUID()) },
+        { admitted(it).copy(generation = -1) },
+        { admitted(it).copy(expiresAt = null) },
+        { admitted(it).copy(expiresAt = it.expiresAt.minusHours(1)) },
+        { admitted(it).copy(expiresAt = it.expiresAt.plusHours(1)) },
+      )
+    answers.forEach { answer ->
+      val opened = attempt()
+      every { repository.findByWorkloadIdAndStatus("workload", "open") } returnsMany listOf(emptyList(), listOf(opened))
+      every { authority.open(any()) } answers { answer(firstArg()) }
+
+      assertRejected(sync(), loginRequest)
+
+      verify { authority.end(match { it.attemptId == opened.id }, true) }
+    }
+    verify(exactly = 0) { repository.recordAdmission(any(), any(), any()) }
+  }
+
+  @Test
+  fun `an expiry in another time zone is the same expiry`() {
+    every { authority.open(any()) } answers {
+      admitted(firstArg()).let { it.copy(expiresAt = it.expiresAt!!.withOffsetSameInstant(ZoneOffset.ofHours(5))) }
+    }
+
+    service.open(sync(), listOf(loginRequest))
+  }
+
+  @Test
+  fun `an attempt that the authority has already ended is recorded as such and not used`() {
+    every { authority.open(any()) } answers { ended(firstArg<CredentialAttemptOpening>().identity, CredentialAttemptStatus.CANCELED) }
+
+    assertRejected(sync(), loginRequest)
+
+    verify { repository.recordEnd(any(), "canceled", 2) }
+    verify(exactly = 0) { repository.recordAdmission(any(), any(), any()) }
+  }
+
+  @Test
+  fun `a refusal gives back what the job was already given`() {
+    val given = attempt()
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returnsMany listOf(emptyList(), listOf(given))
+    every { authority.open(any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.CHANGED)
+
+    assertThrows<CredentialAuthorityRefusedException> { service.open(sync(), listOf(loginRequest)) }
+
+    verify { authority.end(match { it.attemptId == given.id }, true) }
   }
 
   @Test
@@ -141,7 +227,7 @@ class CredentialAttemptServiceTest {
           ),
       )
     assertRejected(job, loginRequest)
-    verify(exactly = 0) { authority.open(any(), any(), any(), any(), any(), any(), any()) }
+    verify(exactly = 0) { authority.open(any()) }
   }
 
   @Test
@@ -151,46 +237,109 @@ class CredentialAttemptServiceTest {
 
     service.open(sync(), listOf(loginRequest))
 
-    verify { authority.end(ACCOUNT, earlier.id, true) }
-    verify { repository.end(earlier.id, "canceled", "cancel_pending") }
+    verify { authority.end(match { it.attemptId == earlier.id }, true) }
+    verify { repository.recordEnd(earlier.id, "canceled", 2) }
   }
 
   @Test
   fun `asking again after a lost answer sends the same request`() {
     val saved = slot<CredentialAttempt>()
     every { repository.save(capture(saved)) } answers { firstArg() }
-    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } throws CredentialAuthorityUnavailableException("down")
+    every { authority.open(any()) } throws CredentialAuthorityUnavailableException("down")
     val job = sync()
     assertThrows<CredentialAuthorityUnavailableException> { service.open(job, listOf(loginRequest)) }
 
-    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(saved.captured)
-    every { authority.open(any(), any(), any(), any(), any(), any(), any()) } returns Unit
+    val stored = saved.captured.copy(createdAt = OffsetDateTime.now(), updatedAt = OffsetDateTime.now())
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(stored)
+    val openings = mutableListOf<CredentialAttemptOpening>()
+    every { authority.open(capture(openings)) } answers { admitted(firstArg()) }
     val attempt = service.open(job, listOf(loginRequest)).single()
+    // The answer can be lost after it was recorded, too.
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns
+      listOf(stored.copy(receiptStatus = "admitted", receiptGeneration = 1, receiptExpiresAt = stored.expiresAt))
+    service.open(job, listOf(loginRequest))
 
-    assertEquals(saved.captured.id, attempt.attemptId)
-    assertEquals(saved.captured.expiresAt, attempt.expiresAt)
+    assertEquals(stored.id, attempt.attemptId)
+    assertEquals(stored.expiresAt, attempt.expiresAt)
+    assertEquals(1, openings.toSet().size)
     verify(exactly = 1) { repository.save(any()) }
-    verify(exactly = 2) {
-      authority.open(ACCOUNT, BINDING, attempt.attemptId, CredentialOperation.READ, job.operationId, digest, attempt.expiresAt)
-    }
-    verify(exactly = 0) { authority.end(any(), any(), any()) }
+    verify(exactly = 3) { authority.open(any()) }
+    verify(exactly = 0) { authority.end(any(), any()) }
 
     assertNotEquals(attempt.attemptId, service.open(job, listOf(loginRequest.copy(authenticationDigest = "b".repeat(64)))).single().attemptId)
   }
 
   @Test
-  fun `an attempt that may still be opening is ended again later`() {
-    val opening = attempt().apply { createdAt = OffsetDateTime.now().minusSeconds(20) }
-    val neverOpened = attempt().apply { createdAt = OffsetDateTime.now().minusMinutes(10) }
-    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(opening, neverOpened)
-    every { authority.end(any(), any(), any()) } returns false
+  fun `asking again is refused if anything about the request has changed`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } answers { firstArg() }
+    val job = sync()
+    service.open(job, listOf(loginRequest))
+    val stored = saved.captured
+    listOf(
+      stored.copy(authorityVersion = "version-0"),
+      stored.copy(deploymentEpoch = UUID.randomUUID()),
+      stored.copy(accountTenantId = UUID.randomUUID()),
+      stored.copy(operationId = UUID.randomUUID()),
+      stored.copy(operationId = null, resourceId = null, installationId = null, deploymentEpoch = null, authorityVersion = null),
+      stored.copy(expiresAt = OffsetDateTime.now().minusMinutes(1)),
+    ).forEach {
+      every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(it)
+      assertRejected(job, loginRequest)
+    }
+    verify(exactly = 1) { authority.open(any()) }
+  }
+
+  @Test
+  fun `the same request sent twice at once opens one attempt`() {
+    val saved = slot<CredentialAttempt>()
+    every { repository.save(capture(saved)) } throws RuntimeException(SQLException("duplicate", "23505"))
+    every { repository.findById(any()) } answers { Optional.empty() } andThenAnswer { Optional.of(saved.captured) }
+
+    val attempt = service.open(sync(), listOf(loginRequest)).single()
+
+    assertEquals(saved.captured.id, attempt.attemptId)
+    verify(exactly = 1) { authority.open(any()) }
+  }
+
+  @Test
+  fun `access is kept until the authority says that it has ended`() {
+    val attempts = List(4) { attempt() }
+    val legacy = attempt().apply { operationId = null }
+    val (stillOpen, someoneElses, refused, ended) = attempts
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns attempts + legacy
+    every { authority.end(match { it.attemptId == stillOpen.id }, any()) } answers { ended(firstArg(), CredentialAttemptStatus.ADMITTED) }
+    every { authority.end(match { it.attemptId == someoneElses.id }, any()) } answers
+      { ended(firstArg(), CredentialAttemptStatus.CANCELED).copy(attemptId = UUID.randomUUID()) }
+    every { authority.end(match { it.attemptId == refused.id }, any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.DENIED)
+    // It may have ended in another way than was asked for.
+    every { authority.end(match { it.attemptId == ended.id }, any()) } answers { ended(firstArg(), CredentialAttemptStatus.EXPIRED) }
 
     service.endForWorkload("workload", canceled = true)
 
-    verify(exactly = 0) { repository.end(opening.id, any(), any()) }
-    verify { repository.deferRetry(opening.id) }
-    verify(exactly = 0) { repository.end(neverOpened.id, any(), any()) }
-    verify { repository.deferRetry(neverOpened.id) }
+    listOf(stillOpen, someoneElses, refused, legacy).forEach {
+      verify { repository.deferRetry(it.id) }
+      verify(exactly = 0) { repository.recordEnd(it.id, any(), any()) }
+    }
+    verify { repository.recordEnd(ended.id, "expired", 2) }
+    verify(exactly = 0) { authority.end(match { it.attemptId == legacy.id }, any()) }
+  }
+
+  @Test
+  fun `access is ended as it was opened, whatever the settings are now`() {
+    val finished = attempt()
+    val moved = ENABLED.copy(deploymentEpoch = UUID.randomUUID().toString())
+    every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(finished)
+    every { mappings.find(any()) } returns null
+
+    CredentialAttemptService(moved, catalogue(moved), mappings, authority, repository, definitions, sources).endForWorkload("workload", false)
+
+    verify {
+      authority.end(
+        CredentialAttemptIdentity(finished.id, INSTALLATION, ACCOUNT, ACCOUNT.workspaceId, CredentialOperation.READ, finished.operationId!!),
+        false,
+      )
+    }
   }
 
   @Test
@@ -200,8 +349,8 @@ class CredentialAttemptServiceTest {
 
     service.endLeftOver()
 
-    verify { authority.end(ACCOUNT, pending.id, true) }
-    verify { repository.end(pending.id, "canceled", "cancel_pending") }
+    verify { authority.end(match { it.attemptId == pending.id }, true) }
+    verify { repository.recordEnd(pending.id, "canceled", 2) }
   }
 
   @Test
@@ -217,8 +366,8 @@ class CredentialAttemptServiceTest {
     switchedOff.endForWorkload("workload", canceled = false)
     switchedOff.endLeftOver()
 
-    verify { repository.end(finished.id, "settled", "settle_pending") }
-    verify { repository.end(leftOver.id, "settled", "settle_pending") }
+    verify { repository.recordEnd(finished.id, "settled", 2) }
+    verify { repository.recordEnd(leftOver.id, "settled", 2) }
   }
 
   @Test
@@ -226,13 +375,13 @@ class CredentialAttemptServiceTest {
     val stuck = attempt()
     val fine = attempt()
     every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(stuck, fine)
-    every { authority.end(ACCOUNT, stuck.id, false) } throws CredentialAuthorityUnavailableException("down")
+    every { authority.end(match { it.attemptId == stuck.id }, false) } throws CredentialAuthorityUnavailableException("down")
 
     service.endForWorkload("workload", canceled = false)
 
-    verify(exactly = 0) { repository.end(stuck.id, any(), any()) }
+    verify(exactly = 0) { repository.recordEnd(stuck.id, any(), any()) }
     verify { repository.deferRetry(stuck.id) }
-    verify { repository.end(fine.id, "settled", "settle_pending") }
+    verify { repository.recordEnd(fine.id, "settled", 2) }
   }
 
   @Test
@@ -349,5 +498,19 @@ class CredentialAttemptServiceTest {
       operation = "read",
       status = "open",
       expiresAt = OffsetDateTime.now().plusHours(1),
+      operationId = UUID.randomUUID(),
+      resourceId = ACCOUNT.workspaceId,
+      installationId = INSTALLATION.id,
+      deploymentEpoch = INSTALLATION.deploymentEpoch,
+      authorityVersion = "version-1",
+      authenticationDigest = digest,
     )
+
+  private fun admitted(opening: CredentialAttemptOpening) =
+    CredentialAttemptReceipt(opening.identity.attemptId, CredentialAttemptStatus.ADMITTED, 1, opening.expiresAt)
+
+  private fun ended(
+    identity: CredentialAttemptIdentity,
+    status: CredentialAttemptStatus,
+  ) = CredentialAttemptReceipt(identity.attemptId, status, 2, null)
 }

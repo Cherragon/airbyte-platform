@@ -19,6 +19,8 @@ import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
 import java.util.UUID
 
+private val HOST = Regex("^[A-Za-z0-9._:\\[\\]-]+$")
+
 /** Puts references to connected accounts into source configs, after checking that each is allowed. */
 @Singleton
 class CredentialBindingService(
@@ -121,11 +123,8 @@ class CredentialBindingService(
   }
 
   private fun checkAllowedValues(configuration: JsonNode) {
-    profilesIn(configuration).flatMap { it.allowedValues.entries }.forEach { (field, allowed) ->
-      val value = configuration.at(field)
-      if (!value.isMissingNode && !value.isNull && value.asText() !in allowed) {
-        throw CredentialBindingRejectedException("$field cannot be set to this value while the source uses a connected account.")
-      }
+    profilesIn(configuration).firstNotNullOfOrNull { it.disallowedField(configuration) }?.let { field ->
+      throw CredentialBindingRejectedException("$field cannot be set to this value while the source uses a connected account.")
     }
   }
 
@@ -161,7 +160,7 @@ class CredentialBindingService(
     if (!description.active) {
       throw CredentialBindingRejectedException("Connected account ${description.name} must be reconnected.")
     }
-    if (description.provider != profile.provider || description.kind != profile.kind) {
+    if (!profile.matches(description)) {
       throw CredentialBindingRejectedException("Connected account ${description.name} cannot be used with this connector.")
     }
     val missingScopes = profile.requiredScopes - description.scopes
@@ -189,6 +188,7 @@ class CredentialBindingService(
       val value =
         description.details[detail]
           ?: throw CredentialBindingRejectedException("Connected account ${description.name} does not provide $detail.")
+      if (!isUsable(detail, value)) throw CredentialBindingRejectedException("Connected account ${description.name} has an unusable $detail.")
       values[JsonPointer.compile(field)] = value
     }
     profile.secretFields.forEach { (field, part) ->
@@ -196,4 +196,15 @@ class CredentialBindingService(
     }
     return AccountCredentialReferences.replace(configuration, values)
   }
+
+  private fun isUsable(
+    detail: String,
+    value: JsonNode,
+  ): Boolean =
+    when (detail) {
+      // Connectors put the host into a connection address, where other characters could add settings.
+      "host" -> value.isTextual && HOST.matches(value.textValue())
+      "port" -> value.isIntegralNumber && value.canConvertToInt() && value.intValue() in 1..65535
+      else -> value.isValueNode && !value.isNull
+    }
 }

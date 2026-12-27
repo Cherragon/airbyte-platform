@@ -13,7 +13,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.OffsetDateTime
+import java.time.temporal.ChronoUnit
 import java.util.UUID
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 
 internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
   private val mappings = context.getBean(AccountWorkspaceMappingRepository::class.java)
@@ -39,22 +42,44 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
   }
 
   @Test
-  fun `linking a workspace twice keeps the last link`() {
+  fun `a workspace keeps its first link`() {
     val workspaceId = insertWorkspace()
     val tenantId = UUID.randomUUID()
 
-    assertEquals(1, mappings.upsert(workspaceId, UUID.randomUUID(), UUID.randomUUID()))
-    assertEquals(1, mappings.upsert(workspaceId, tenantId, UUID.randomUUID()))
+    assertEquals(1, mappings.insertIfAbsent(workspaceId, tenantId, UUID.randomUUID()))
+    assertEquals(0, mappings.insertIfAbsent(workspaceId, UUID.randomUUID(), UUID.randomUUID()))
 
-    assertEquals(tenantId, mappings.findByWorkspaceId(workspaceId)?.accountTenantId)
+    assertEquals(tenantId, mappings.findForExistingWorkspace(workspaceId)?.accountTenantId)
   }
 
   @Test
-  fun `a workspace that does not exist cannot be linked`() {
-    val workspaceId = UUID.randomUUID()
+  fun `only one of many requests at once links a workspace`() {
+    val workspaceId = insertWorkspace()
+    val tenantIds = List(8) { UUID.randomUUID() }
 
-    assertEquals(0, mappings.upsert(workspaceId, UUID.randomUUID(), UUID.randomUUID()))
-    assertNull(mappings.findByWorkspaceId(workspaceId))
+    val inserted =
+      Executors.newFixedThreadPool(tenantIds.size).use { pool ->
+        pool.invokeAll(tenantIds.map { Callable { mappings.insertIfAbsent(workspaceId, it, it) } }).map { it.get() }
+      }
+
+    val winner = tenantIds[inserted.indexOf(1L)]
+    assertEquals(1L, inserted.sum())
+    assertEquals(winner, mappings.findForExistingWorkspace(workspaceId)?.accountTenantId)
+  }
+
+  @Test
+  fun `a workspace that does not exist or was deleted has no link and gets none`() {
+    val missing = UUID.randomUUID()
+    val linked = insertWorkspace()
+    val unlinked = insertWorkspace()
+    mappings.insertIfAbsent(linked, UUID.randomUUID(), UUID.randomUUID())
+    deleteWorkspace(linked)
+    deleteWorkspace(unlinked)
+
+    listOf(missing, linked, unlinked).forEach {
+      assertEquals(0, mappings.insertIfAbsent(it, UUID.randomUUID(), UUID.randomUUID()))
+      assertNull(mappings.findForExistingWorkspace(it))
+    }
   }
 
   @Test
@@ -64,7 +89,6 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
     val done = save("done")
     val gone = save("gone")
     save("running")
-    save("done", expiresAt = OffsetDateTime.now().minusMinutes(1))
     save("done", status = "settled")
 
     assertEquals(2L, attempts.requestEndForFinishedWorkloads(10))
@@ -97,24 +121,62 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
   }
 
   @Test
-  fun `only an open attempt can be ended`() {
+  fun `an admission is recorded only while the attempt may be used`() {
+    val expiresAt = OffsetDateTime.now().plusHours(1)
+    val id = save("job")
+
+    assertEquals(1, attempts.recordAdmission(id, 3, expiresAt))
+    assertEquals(1, attempts.recordAdmission(id, 3, expiresAt))
+    assertEquals(0, attempts.recordAdmission(id, 4, expiresAt))
+    val row = attempts.findById(id).get()
+    assertEquals(listOf("open", "admitted", 3L), listOf(row.status, row.receiptStatus, row.receiptGeneration))
+    assertEquals(expiresAt.toInstant().truncatedTo(ChronoUnit.MILLIS), row.receiptExpiresAt!!.toInstant().truncatedTo(ChronoUnit.MILLIS))
+
+    attempts.requestEnd(id, "cancel_pending")
+    val late = save("job", expiresAt = OffsetDateTime.now().minusMinutes(1))
+    val deleted = insertWorkspace()
+    val orphan = save("job", workspaceId = deleted)
+    deleteWorkspace(deleted)
+    assertEquals(0, attempts.recordAdmission(id, 3, expiresAt))
+    assertEquals(0, attempts.recordAdmission(late, 3, OffsetDateTime.now().minusMinutes(1)))
+    assertEquals(0, attempts.recordAdmission(orphan, 3, expiresAt))
+  }
+
+  @Test
+  fun `an attempt ends once, with the status and generation from the authority`() {
     val id = save("done")
+    attempts.recordAdmission(id, 3, OffsetDateTime.now().plusHours(1))
 
     assertEquals(1, attempts.requestEnd(id, "settle_pending"))
     assertEquals(0, attempts.requestEnd(id, "cancel_pending"))
-    assertEquals(1, attempts.end(id, "settled", "settle_pending"))
-    assertEquals(0, attempts.end(id, "canceled", "cancel_pending"))
-    assertEquals("settled", attempts.findById(id).get().status)
+    assertEquals(0, attempts.recordEnd(id, "settled", 2))
+    assertEquals(1, attempts.recordEnd(id, "expired", 4))
+    assertEquals(0, attempts.recordEnd(id, "canceled", 5))
+    val row = attempts.findById(id).get()
+    assertEquals(listOf("expired", "expired", 4L), listOf(row.status, row.receiptStatus, row.receiptGeneration))
     assertEquals(emptyList<CredentialAttempt>(), attempts.findByWorkloadIdAndStatus("done", "open"))
   }
 
   @Test
-  fun `overdue attempts expire`() {
-    val overdue = save("a", expiresAt = OffsetDateTime.now().minusMinutes(1))
+  fun `attempts are kept when their workspace is removed`() {
+    val workspaceId = insertWorkspace()
+    val id = save("job", workspaceId = workspaceId)
+    attempts.requestEnd(id, "cancel_pending")
+
+    jooqDslContext.execute("DELETE FROM workspace WHERE id = ?", workspaceId)
+
+    assertEquals(listOf(id), attempts.findOpenForFinishedWorkloads(10).map { it.id })
+  }
+
+  @Test
+  fun `overdue attempts expire, after some time to hear from the authority`() {
+    val overdue = save("a", expiresAt = OffsetDateTime.now().minusMinutes(6))
+    val recent = save("a", expiresAt = OffsetDateTime.now().minusMinutes(1))
     val current = save("a")
 
     assertEquals(1, attempts.expireOverdue())
     assertEquals("expired", attempts.findById(overdue).get().status)
+    assertEquals("open", attempts.findById(recent).get().status)
     assertEquals("open", attempts.findById(current).get().status)
   }
 
@@ -122,13 +184,14 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
     workloadId: String,
     status: String = "open",
     expiresAt: OffsetDateTime = OffsetDateTime.now().plusHours(1),
+    workspaceId: UUID = insertWorkspace(),
   ): UUID =
     attempts
       .save(
         CredentialAttempt(
           id = UUID.randomUUID(),
           workloadId = workloadId,
-          workspaceId = UUID.randomUUID(),
+          workspaceId = workspaceId,
           accountTenantId = UUID.randomUUID(),
           accountWorkspaceId = UUID.randomUUID(),
           bindingId = UUID.randomUUID(),
@@ -136,6 +199,12 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
           operation = "read",
           status = status,
           expiresAt = expiresAt,
+          operationId = UUID.randomUUID(),
+          resourceId = UUID.randomUUID(),
+          installationId = UUID.randomUUID(),
+          deploymentEpoch = UUID.randomUUID(),
+          authorityVersion = "version",
+          authenticationDigest = "a".repeat(64),
         ),
       ).id
 
@@ -147,6 +216,8 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
     id,
     status,
   )
+
+  private fun deleteWorkspace(id: UUID) = jooqDslContext.execute("UPDATE workspace SET tombstone = true WHERE id = ?", id)
 
   private fun insertWorkspace(): UUID {
     val id = UUID.randomUUID()
