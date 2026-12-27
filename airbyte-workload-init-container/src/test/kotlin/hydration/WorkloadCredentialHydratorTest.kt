@@ -105,6 +105,17 @@ class WorkloadCredentialHydratorTest {
   }
 
   @Test
+  fun `the connector may use an unencrypted address only when Airbyte allows it`() {
+    opens(WorkloadCredentialMode.RENEWABLE_TOKEN, authorityUrl = "http://authority", allowHttp = true)
+
+    hydrator().valuesFor(references("gmail.oauth", "/credentials/client_id" to "value"))
+
+    val oauth = Jsons.deserialize(files.getValue("/managed-credentials/managedCredentials.json")).path("oauth")
+    assertEquals("http://authority/v1/credentials/token", oauth.path("token_url").asText())
+    assertEquals(true, oauth.path("allow_http").booleanValue())
+  }
+
+  @Test
   fun `a token that cannot be renewed must outlive the job`() {
     opens(WorkloadCredentialMode.FIXED_TOKEN)
     val references = references("example.token", "/token" to "value")
@@ -173,15 +184,17 @@ class WorkloadCredentialHydratorTest {
     mode: WorkloadCredentialMode,
     caCertificate: String? = null,
     materialFieldTypes: Map<String, String> = mapOf("/username" to "STRING", "/password" to "STRING"),
+    authorityUrl: String = "https://authority",
+    allowHttp: Boolean = false,
   ): WorkloadCredentialsOpenResponse {
     val attemptId = UUID.randomUUID()
     val now = OffsetDateTime.now()
 
     fun responseFor(profileId: String) =
       WorkloadCredentialsOpenResponse(
-        authorityUrl = "https://authority",
+        authorityUrl = authorityUrl,
         caCertificate = caCertificate,
-        allowHttp = false,
+        allowHttp = allowHttp,
         attempts =
           listOf(
             WorkloadCredentialAttempt(

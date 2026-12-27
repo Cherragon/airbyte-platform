@@ -230,7 +230,7 @@ Renewable tokens need the attempt inside the connector container. The init conta
     "client_secret": "<attempt secret>",
     "expires_at": "<timestamp>",
     "ca_file": "<optional path>",
-    "allow_http": "<true only in local tests>"
+    "allow_http": "<true only if CREDENTIAL_AUTHORITY_ALLOW_HTTP is>"
   }
 }
 ```
@@ -340,7 +340,7 @@ It is a test module, is not in the Helm chart, and its image is not published.
 3. **Provider match.** A binding can only be used by a profile for the same provider.
 4. **Server address.** Where a user can type the API host, the profile must limit it to the provider's domains. Databases are excluded, because their host belongs with the login.
 5. **No secret in logs, metrics, errors, workload records, database rows or images.**
-6. **HTTPS outside tests.** A private certificate authority is supported through a certificate file on the server, which jobs receive when they start. Certificate checks cannot be disabled.
+6. **HTTPS by default.** `CREDENTIAL_AUTHORITY_ALLOW_HTTP`, off by default, also accepts `http://` addresses, for tests and private networks. A private certificate authority is supported through a certificate file on the server, which jobs receive when they start. Certificate checks cannot be disabled.
 7. **Fail closed.** If the authority is unavailable at start, the job fails as a temporary error. It never falls back to an old secret.
 
 As in Airbyte today, material secrets exist in the job's private config volume while the pod runs.

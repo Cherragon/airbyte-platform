@@ -846,7 +846,7 @@ data class AirbyteCredentialAuthorityConfig(
   val dataUrl: String = "",
   /** PEM certificates that jobs trust at the data address. Blank means the usual public ones. */
   val caFile: String = "",
-  /** For local testing only. */
+  /** Accepts unencrypted control and data addresses. Only for tests and private networks. */
   val allowHttp: Boolean = false,
   /** Replaces the bundled credential profiles. */
   val profilesFile: String = "",
