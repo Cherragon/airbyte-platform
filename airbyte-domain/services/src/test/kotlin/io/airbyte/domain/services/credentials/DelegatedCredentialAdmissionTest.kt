@@ -127,12 +127,17 @@ class DelegatedCredentialAdmissionTest {
 
   @Test
   fun `an outage is reported as one, and asking again sends the identical request`() {
+    // The owner compares the evidence as a whole, so the fields of an original image must arrive as null, not be missing.
+    val evidence =
+      json(
+        """{"version":1,"runtime_image":null,"runtime_release_id":null,"runtime_version":null,"manifest_sha256":null,"authenticators":null}""",
+      )
     for (status in listOf(500, 502, 503, 504)) {
       val received =
         withOwner(status) { owner ->
           repeat(2) {
             assertThrows<CredentialAuthorityUnavailableException> {
-              owner.admit(job, context, mapOf("login" to "0f".repeat(32)), json("""{"version":1,"runtime_image":null}"""))
+              owner.admit(job, context, mapOf("login" to "0f".repeat(32)), evidence)
             }
           }
         }
@@ -140,7 +145,7 @@ class DelegatedCredentialAdmissionTest {
       assertEquals(received[0], received[1])
       assertEquals("POST", received[0].method)
       assertEquals("Bearer token", received[0].authorization)
-      assertTrue(json(received[0].body).path("runtime_evidence").get("runtime_image").isNull)
+      assertEquals(evidence, json(received[0].body).path("runtime_evidence"))
     }
   }
 
