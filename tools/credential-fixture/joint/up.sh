@@ -105,8 +105,9 @@ secret = {"secretKeyRef": {"name": "credential-authority-token", "key": "token"}
 (work / "joint-values.json").write_text(json.dumps({
     "global": {"airbyteUrl": airbyte, "image": {"tag": tag}},
     "airbyteBootloader": {"extraEnv": env(approvals, [])},
-    # The server refuses to start without a token but never sends one, so it does not get the real one.
-    "server": {"extraEnv": env(shared, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "value": "the-server-does-not-use-it"}])},
+    # The server refuses to start without a token. It would send it only for jobs of an external data plane, which reach
+    # the workload API through the server. There are none here, so it does not get the real one.
+    "server": {"extraEnv": env(shared, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "value": "not-the-real-token"}])},
     "workloadApiServer": {"extraEnv": env(jobs, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "valueFrom": secret}])},
 }))
 PYDATA

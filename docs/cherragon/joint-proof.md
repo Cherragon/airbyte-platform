@@ -57,9 +57,10 @@ every service through a ConfigMap, so nothing of this belongs there. All names s
 No other service reads any of them. The initializer gets Account's address and CA in the answer of the workload API.
 
 * **The token** is 64 lowercase hex characters, made once in `<work-dir>/admission-token`. Only the workload API server
-  sends it, so only that service gets it, from the Kubernetes secret `credential-authority-token`.
-* **The server** checks at startup that an address and a token are set, but never uses them. It gets a placeholder
-  instead of the token.
+  sends it here, so only that service gets it, from the Kubernetes secret `credential-authority-token`.
+* **The server** checks at startup that the addresses and a token are set. It contains the workload API too, but only
+  external data planes call it there. This deployment has none, so the server gets a placeholder, and Contexts would
+  refuse it. An installation with external data planes must give the server the real token and both CA files.
 
 For the isolated Contexts and Account on this computer:
 
