@@ -129,7 +129,6 @@ open class BaseConfigDatabaseTest {
           .execute(
             """
             TRUNCATE TABLE
-
               active_declarative_manifest,
               actor,
               actor_catalog,
@@ -156,7 +155,6 @@ open class BaseConfigDatabaseTest {
               dataplane_group,
               dataplane_network_config,
               dataplane_heartbeat_log,
-
               data_worker_usage,
               data_worker_usage_reservation,
               declarative_manifest,

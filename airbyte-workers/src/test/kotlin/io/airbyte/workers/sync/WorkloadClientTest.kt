@@ -73,6 +73,8 @@ class WorkloadClientTest {
     assertEquals(FailureReason.FailureType.CONFIG_ERROR, failureFor(refused).failureType)
     assertEquals(refused, failureFor(refused).externalMessage)
     assertNull(failureFor("The account service is down.").failureType)
+    // Without CONFIG_ERROR the connection makes another attempt, which gets a new workload.
+    assertNull(failureFor("Init container error for id: 1. Exception message: Airbyte started this job twice.").failureType)
   }
 
   @Test

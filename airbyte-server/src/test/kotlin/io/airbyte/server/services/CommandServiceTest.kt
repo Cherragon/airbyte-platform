@@ -738,7 +738,11 @@ class CommandServiceTest {
   }
 
   @ParameterizedTest
-  @CsvSource("The connected account could not be used. Reconnect it.,CONFIG_ERROR", "The account service is down.,SYSTEM_ERROR")
+  @CsvSource(
+    "The connected account could not be used. Reconnect it.,CONFIG_ERROR",
+    "The account service is down.,SYSTEM_ERROR",
+    "Init container error for id: 1. Exception message: Airbyte started this job twice.,SYSTEM_ERROR",
+  )
   fun `only a refused account is reported as something the user can fix`(
     reason: String,
     expected: FailureReason.FailureType,

@@ -347,7 +347,7 @@ open class WorkloadApi(
   /**
    * Gives a running workload temporary access to the connected accounts its source uses.
    *
-   * @throws 409 if the workload has already finished
+   * @throws 409 if the workload has already finished, or was started twice
    * @throws 422 if the workload may not use one of the accounts
    * @throws 503 if the credential authority is not available
    */

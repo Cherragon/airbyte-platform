@@ -167,14 +167,15 @@ class Authority:
                 raise Refused(403, "access_denied")
             existing = self.admissions.get(body["workload_ref"])
             if existing:
-                if existing["request"] != body:
-                    raise Refused(409, "conflict")
                 if any(self.receipt(self.attempts[r["attempt_id"]])["status"] != "admitted"
                        for r in existing["response"]["groups"].values()):
                     raise Refused(403, "access_denied")
                 if any(self.bindings[self.attempts[r["attempt_id"]]["request"]["binding_id"]].get("status", "active") != "active"
                        for r in existing["response"]["groups"].values()):
                     raise Refused(403, "access_denied")
+                # Everything else was compared above, so only the secret digests differ: the workload was started twice.
+                if existing["request"] != body:
+                    raise Refused(409, "conflict")
                 return existing["response"]
             bindings = {}
             for group, binding_id in connection["groups"].items():
@@ -182,7 +183,7 @@ class Authority:
                 if not binding or any(binding[n] != connection[n] for n in ("tenant_id", "workspace_id")) or binding.get("status", "active") != "active":
                     raise Refused(403, "access_denied")
                 if binding.get("revision", 0) != connection.get("revisions", {}).get(group, 0):
-                    raise Refused(409, "conflict")
+                    raise Refused(403, "access_denied")
                 bindings[group] = binding
             expiry = time.time() + workload.get("duration", 3600)
             response = {"operation_id": workload["operation_id"],

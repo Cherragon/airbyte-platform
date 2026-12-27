@@ -134,7 +134,7 @@ class FixtureTest(unittest.TestCase):
     def test_changed_binding_requires_new_owner_approval(self):
         body = self.request(POSTGRES)
         self.authority.change({"binding_id": POSTGRES, "details": {"host": "other"}})
-        self.assertEqual(self.control(body)[0], 409)
+        self.assertEqual(self.control(body)[0], 403)
         self.assertEqual(self.control(self.request(POSTGRES))[0], 200)
 
     def test_resolves_each_material_kind(self):

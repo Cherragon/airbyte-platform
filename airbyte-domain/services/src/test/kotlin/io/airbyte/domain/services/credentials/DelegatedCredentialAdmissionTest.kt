@@ -109,7 +109,7 @@ class DelegatedCredentialAdmissionTest {
         400 to CredentialRefusal.INVALID,
         403 to CredentialRefusal.DENIED,
         404 to CredentialRefusal.DENIED,
-        409 to CredentialRefusal.CHANGED,
+        409 to CredentialRefusal.STARTED_TWICE,
         413 to CredentialRefusal.INVALID,
         422 to CredentialRefusal.INVALID,
         429 to CredentialRefusal.INVALID,

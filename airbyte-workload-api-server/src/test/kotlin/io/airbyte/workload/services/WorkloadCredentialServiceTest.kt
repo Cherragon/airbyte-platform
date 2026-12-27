@@ -4,6 +4,7 @@
 
 package io.airbyte.workload.services
 
+import io.airbyte.api.problems.model.generated.ProblemMessageData
 import io.airbyte.api.problems.throwable.generated.ServiceUnavailableProblem
 import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
@@ -100,8 +101,13 @@ class WorkloadCredentialServiceTest {
   fun `a refusal and an outage are different API errors`() {
     every { handler.getWorkload("id") } returns workload(WorkloadStatus.RUNNING)
 
-    every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.DENIED)
-    assertThrows<UnprocessableEntityProblem> { service.open(request) }
+    listOf(CredentialRefusal.DENIED, CredentialRefusal.INVALID).forEach {
+      every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(it)
+      assertThrows<UnprocessableEntityProblem> { service.open(request) }
+    }
+    every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.STARTED_TWICE)
+    val startedTwice = assertThrows<StateConflictProblem> { service.open(request) }
+    assertEquals(CredentialRefusal.STARTED_TWICE.message, (startedTwice.problem.getData() as ProblemMessageData).message)
     every { attempts.open(any(), any()) } throws CredentialAuthorityUnavailableException("down")
     assertThrows<ServiceUnavailableProblem> { service.open(request) }
   }

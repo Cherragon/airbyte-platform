@@ -4,7 +4,9 @@
 
 package io.airbyte.initContainer
 
+import io.airbyte.api.client.ApiException
 import io.airbyte.config.WorkloadType
+import io.airbyte.config.secrets.ACCOUNT_REFUSED_PREFIX
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.WORKLOAD_ID
 import io.airbyte.initContainer.InputFetcherTest.Fixtures.workload
 import io.airbyte.initContainer.input.InputHydrationProcessor
@@ -20,8 +22,12 @@ import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.mockk.every
 import io.mockk.impl.annotations.MockK
 import io.mockk.junit5.MockKExtension
+import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
@@ -128,6 +134,21 @@ internal class InputFetcherTest {
       )
     }
     verify { systemClient.exitProcess(InitContainerConstants.SECRET_HYDRATION_ERROR_EXIT_CODE) }
+  }
+
+  @Test
+  fun `a job that was started twice fails as an error of the platform, not of the account`() {
+    val failure = slot<WorkloadFailureRequest>()
+    every { workloadApiClient.workloadGet(WORKLOAD_ID) } returns workload
+    every { inputProcessor.process(workload) } throws ApiException(409, "url", "Airbyte started this job twice.")
+    every { workloadApiClient.workloadFailure(capture(failure)) } returns Unit
+    every { systemClient.exitProcess(any()) } returns Unit
+
+    fetcher.fetch()
+
+    assertEquals("airbyte_platform", failure.captured.source)
+    assertTrue(failure.captured.reason!!.contains("Airbyte started this job twice."))
+    assertFalse(failure.captured.reason!!.startsWith(ACCOUNT_REFUSED_PREFIX))
   }
 
   @Test

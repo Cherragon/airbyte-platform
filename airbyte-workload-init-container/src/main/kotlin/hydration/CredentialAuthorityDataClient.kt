@@ -95,7 +95,7 @@ open class CredentialAuthorityDataClient {
     repeat(MAX_TRIES) { attempt ->
       var retryAfter: Long? = null
       val remaining = Duration.between(OffsetDateTime.now(), credentialAttempt.expiresAt)
-      if (remaining.isNegative || remaining.isZero) throw AccountRefusedException("The credential attempt has expired.")
+      if (remaining.isNegative || remaining.isZero) throw AccountCredentialException("The credential attempt has expired.")
       val timeout = minOf(remaining, requestTimeout)
       val deadline = OffsetDateTime.now().plus(timeout)
       val request =
@@ -110,7 +110,7 @@ open class CredentialAuthorityDataClient {
         val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
         val answer = response.body().use { it.readWithin(Duration.between(OffsetDateTime.now(), deadline), MAX_RESPONSE) }.decodeToString()
         if (!OffsetDateTime.now().isBefore(credentialAttempt.expiresAt)) {
-          throw AccountRefusedException("The credential attempt has expired.")
+          throw AccountCredentialException("The credential attempt has expired.")
         }
         when (response.statusCode()) {
           in 200..299 -> {
@@ -140,7 +140,7 @@ open class CredentialAuthorityDataClient {
       if (attempt < MAX_TRIES - 1) {
         val backoff = Duration.ofSeconds((retryAfter ?: wait).coerceIn(0, MAX_WAIT_SECONDS))
         if (!OffsetDateTime.now().plus(backoff).isBefore(credentialAttempt.expiresAt)) {
-          throw AccountRefusedException("The credential attempt will expire before the next retry.")
+          throw AccountCredentialException("The credential attempt will expire before the next retry.")
         }
         pause(backoff)
         wait *= 2

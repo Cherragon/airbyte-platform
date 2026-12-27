@@ -244,8 +244,21 @@ class CredentialAuthorityDataClientTest {
   @Test
   fun `an expired attempt cannot collect material`() {
     val expired = ATTEMPT.copy(expiresAt = OffsetDateTime.now().minusSeconds(1))
-    assertThrows<AccountRefusedException> { client.resolve(authority(), expired, "secret") }
+    val error = assertThrows<AccountCredentialException> { client.resolve(authority(), expired, "secret") }
+    assertFalse(error is AccountRefusedException)
     assertEquals(0, requests.size)
+  }
+
+  @Test
+  fun `running out of time while the authority is busy does not blame the account`() {
+    replies += Reply(503, "", retryAfter = "60")
+    val short = ATTEMPT.copy(expiresAt = OffsetDateTime.now().plusSeconds(30))
+
+    val error = assertThrows<AccountCredentialException> { client.resolve(authority(), short, "secret") }
+
+    assertFalse(error is AccountRefusedException)
+    assertEquals(1, requests.size)
+    assertTrue(waits.isEmpty())
   }
 
   @Test

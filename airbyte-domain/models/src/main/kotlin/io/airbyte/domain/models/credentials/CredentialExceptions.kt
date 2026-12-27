@@ -13,11 +13,14 @@ class CredentialBindingRejectedException(
 enum class CredentialRefusal(
   val message: String,
 ) {
-  /** This workspace may not use the account. An account that does not exist looks the same. */
-  DENIED("The account service does not allow this account to be used. Reconnect the account there, then try again."),
+  /** This source may not use the account, or its connector is not approved. An account that does not exist looks the same. */
+  DENIED("This account may not be used for this source. Check the account and the connector's approval, then try again."),
 
-  /** The account, or the permission to use it, is no longer as it was described. */
-  CHANGED("The connected account changed in the meantime. Try again."),
+  /** This workload already has access under other secrets, because it was started twice. Only a new workload gets access. */
+  STARTED_TWICE(
+    "Airbyte started this job twice, so it was stopped. The account is not the problem. " +
+      "A sync tries again by itself. Repeat a connection test or a schema discovery yourself.",
+  ),
 
   /** The authority does not accept the request itself. */
   INVALID("The credential authority did not accept the request."),

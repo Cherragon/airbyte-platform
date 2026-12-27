@@ -15,6 +15,7 @@ import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableExcept
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialOperation
+import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
 import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.workload.api.domain.Workload
@@ -49,7 +50,9 @@ class WorkloadCredentialService(
       } catch (e: CredentialBindingRejectedException) {
         throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
       } catch (e: CredentialAuthorityRefusedException) {
-        throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
+        val data = ProblemMessageData().message(e.message)
+        // A second start is a failure of the platform. Only a 422 is reported as a refused account.
+        throw if (e.refusal == CredentialRefusal.STARTED_TWICE) StateConflictProblem(data) else UnprocessableEntityProblem(data)
       } catch (e: CredentialAuthorityUnavailableException) {
         throw ServiceUnavailableProblem(e.message, null)
       }

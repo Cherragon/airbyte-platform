@@ -165,8 +165,11 @@ This fork adds two migrations of the configuration database, `2.1.0.054` and `2.
 
 * `055` adds a column with a different value in each row, so PostgreSQL rewrites the `actor` table and locks it meanwhile.
   This takes a moment on a large installation.
-* The upstream project continues the same numbering. If it has used these numbers at the next sync, ours have to change
-  before the merge. A database that already ran them must then be handled by hand, because Flyway knows them by number.
+* The upstream project continues the same numbering, and its last one here is `2.1.0.051`. If it has added any number up
+  to `055` at the next sync, look at this before the merge. The unused `052` and `053` are a problem too: Flyway runs
+  without out-of-order migrations, so a database that already ran `054` or `055` refuses to start when a lower number
+  appears that it has not run. On the same number, ours have to change. In both cases a database that already ran ours
+  must be handled by hand, because Flyway knows migrations by number. A new database is not affected by the gap.
 
 ## Connectors and profiles
 

@@ -231,8 +231,10 @@ class WorkloadCredentialHydratorTest {
     every { workloadApi.workloadCredentialsOpen(any()) } throws ApiException(422, "url", "Reconnect the account.")
     assertEquals("Reconnect the account.", assertThrows<AccountRefusedException> { hydrator().valuesFor(references) }.message)
 
-    every { workloadApi.workloadCredentialsOpen(any()) } throws ApiException(503, "url", "Down")
-    assertThrows<ApiException> { hydrator().valuesFor(references) }
+    for (status in listOf(409, 503)) {
+      every { workloadApi.workloadCredentialsOpen(any()) } throws ApiException(status, "url", "Not the account")
+      assertEquals("Not the account", assertThrows<ApiException> { hydrator().valuesFor(references) }.message)
+    }
   }
 
   private fun hydrator() = WorkloadCredentialHydrator(workloadApi, authority, fileClient, AirbyteContextConfig(workloadId = "workload"))

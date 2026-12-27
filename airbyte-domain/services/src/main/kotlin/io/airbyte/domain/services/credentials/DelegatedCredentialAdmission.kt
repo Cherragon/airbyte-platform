@@ -122,7 +122,7 @@ class DelegatedCredentialAdmission(
           throw CredentialAuthorityRefusedException(
             when (response.statusCode()) {
               403, 404 -> CredentialRefusal.DENIED
-              409 -> CredentialRefusal.CHANGED
+              409 -> CredentialRefusal.STARTED_TWICE
               else -> CredentialRefusal.INVALID
             },
           )

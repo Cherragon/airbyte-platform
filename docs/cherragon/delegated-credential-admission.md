@@ -93,16 +93,19 @@ Response: `operation_id` (the actual workload auto ID), `expires_at`
 (authoritative offset timestamp), and `groups` — the exact requested groups,
 each with `attempt_id`, `tenant_id`, `workspace_id`. Refuse mismatched,
 duplicate, incomplete, expired or wrong-scope receipts. Any status from 200 to 299
-carries a receipt. 403 and 404 are a denial, 409 a changed connection, and the rest
-(429 and redirects included) an invalid request; these are final, and the job tells its
-user that the account could not be used. A 5xx, an unreachable owner and one that does not
+carries a receipt. 403 and 404 are a denial, and the rest (429 and redirects included) an
+invalid request; these are final, and the job tells its user that the account could not be
+used. 409 is sent only when this workload was already admitted, its operation is still open,
+and the request differs only in the digests: the launcher started the same workload twice. It
+is not repeated either, but the job fails as a platform error, so a sync makes another attempt
+with a new workload. A 5xx, an unreachable owner and one that does not
 finish its answer within 30 seconds are an outage. A 401 means that the token of this
 installation is wrong, which is a failure of the platform and not of the account. The
 initializer repeats the exact same request after an outage or a 401, with growing pauses of
 two minutes in all, so the owner can restart. After that the job fails as a platform error.
 Init process restart loses its secret and
-cannot change a prior admission's digest; the owner must fail closed and
-relaunch a new authorized workload. No durable launch secrets.
+cannot change a prior admission's digest; the owner must fail closed with 409, and
+Airbyte launches a new workload that is admitted anew. No durable launch secrets.
 
 No data credential traverses the control endpoint. The resolve/token
 data endpoints use the admitted attempt UUID and encoded
