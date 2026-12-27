@@ -12,6 +12,7 @@ import io.airbyte.workers.hydration.AccountCredentialException
 import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -69,6 +70,58 @@ class CredentialAuthorityDataClientTest {
     val (path, body) = requests.first()
     assertEquals("/v1/credentials/resolve", path)
     assertEquals(ATTEMPT.attemptId.toString(), Jsons.deserialize(body).path("client_id").asText())
+    assertTrue(requests.none { Jsons.deserialize(it.second).has("value_format") })
+  }
+
+  @Test
+  fun `requests the explicit object projection and preserves the entire native key`() {
+    val key = Jsons.deserialize("""{"type":"service_account","private_key":"line1\nline2","project_id":"example","value":"nested"}""")
+    replies += Reply(200, Jsons.serialize(mapOf("kind" to "api_key", "value" to key)))
+    val attempt = ATTEMPT.copy(materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
+    val parts = client.resolve(authority(), attempt, "secret")
+
+    assertEquals(key, parts["value"])
+    assertEquals("line1\nline2", parts["private_key"]?.textValue())
+    val (path, body) = requests.single()
+    assertEquals("/v1/credentials/resolve", path)
+    assertEquals(
+      Jsons.jsonNode(
+        mapOf(
+          "client_id" to attempt.attemptId.toString(),
+          "client_secret" to "secret",
+          "tenant_id" to attempt.tenantId.toString(),
+          "workspace_id" to attempt.accountWorkspaceId.toString(),
+          "value_format" to "json_object",
+        ),
+      ),
+      Jsons.deserialize(body),
+    )
+  }
+
+  @Test
+  fun `object projection rejects wrong kinds and shapes without falling back`() {
+    val attempt = ATTEMPT.copy(materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
+    val invalid = listOf(
+      """{"kind":"api_key","value":"synthetic-secret"}""",
+      """{"kind":"api_key","value":"{}"}""",
+      """{"kind":"api_key","value":[]}""",
+      """{"kind":"api_key","value":null}""",
+      """{"kind":"api_key"}""",
+      """{"kind":"username_password","value":{"password":"synthetic-secret"}}""",
+      """{"value":{}}""",
+    )
+    invalid.forEach { body ->
+      replies.clear()
+      replies += Reply(200, body)
+      val error = assertThrows<AccountCredentialException> { client.resolve(authority(), attempt, "secret") }
+      assertFalse(error.toString().contains("synthetic-secret"))
+    }
+    replies.clear()
+    replies += Reply(403, """{"error":"access_denied"}""")
+    assertThrows<AccountRefusedException> { client.resolve(authority(), attempt, "secret") }
+    assertEquals(invalid.size + 1, requests.size)
+    assertTrue(requests.all { Jsons.deserialize(it.second).path("value_format").textValue() == "json_object" })
+    assertTrue(waits.isEmpty())
   }
 
   @Test

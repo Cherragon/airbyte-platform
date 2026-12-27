@@ -16,6 +16,7 @@ import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.mockk.every
@@ -154,19 +155,47 @@ class WorkloadCredentialHydratorTest {
   @Test
   fun `a structured credential is overlaid in the exact approved format`() {
     val value = Jsons.deserialize("""{"type":"service_account","project_id":"fixture"}""")
-    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "OBJECT", "/serialized" to "JSON_STRING"))
+    opens(
+      WorkloadCredentialMode.MATERIAL,
+      materialFieldTypes = mapOf("/object" to "OBJECT", "/serialized" to "JSON_STRING"),
+      materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT,
+    )
     every { authority.resolve(any(), any(), any()) } returns mapOf("value" to value)
     val result = hydrator().valuesFor(references("fixture.service_account", "/object" to "value", "/serialized" to "value"))
     assertEquals(value, result.getValue(JsonPointer.compile("/object")))
     assertEquals(value, Jsons.deserialize(result.getValue(JsonPointer.compile("/serialized")).asText()))
+    verify(exactly = 1) { authority.resolve(any(), match { it.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT }, any()) }
 
     assertThrows<AccountCredentialException> {
       hydrator().valuesFor(references("fixture.service_account", "/unauthorized" to "value"))
     }
+    // A pointer absent from the receipt must fail before Account is called again.
+    verify(exactly = 1) { authority.resolve(any(), any(), any()) }
     opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "STRING"))
     assertThrows<AccountCredentialException> {
       hydrator().valuesFor(references("fixture.service_account", "/object" to "value"))
     }
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `JSON string material keeps the native request and the original JSON text`() {
+    val value = TextNode.valueOf("""{"type": "service_account", "private_key":"line1\nline2"}""")
+    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/json" to "JSON_STRING"))
+    every { authority.resolve(any(), any(), any()) } returns mapOf("value" to value)
+    assertEquals(value, hydrator().valuesFor(references("fixture.service_account", "/json" to "value")).values.single())
+    verify(exactly = 1) { authority.resolve(any(), match { it.materialValueFormat == WorkloadCredentialValueFormat.NATIVE }, any()) }
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `an object projection cannot be attached to a token or a text-only receipt`() {
+    for (mode in listOf(WorkloadCredentialMode.MATERIAL, WorkloadCredentialMode.RENEWABLE_TOKEN, WorkloadCredentialMode.FIXED_TOKEN)) {
+      opens(mode, materialFieldTypes = mapOf("/value" to "STRING"), materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
+      assertThrows<AccountCredentialException> { hydrator().valuesFor(references("fixture.invalid", "/value" to "value")) }
+    }
+    verify(exactly = 0) { authority.resolve(any(), any(), any()) }
+    verify(exactly = 0) { authority.token(any(), any(), any()) }
     assertTrue(files.isEmpty())
   }
 
@@ -204,6 +233,7 @@ class WorkloadCredentialHydratorTest {
     materialFieldTypes: Map<String, String> = mapOf("/username" to "STRING", "/password" to "STRING"),
     authorityUrl: String = "https://authority",
     allowHttp: Boolean = false,
+    materialValueFormat: WorkloadCredentialValueFormat = WorkloadCredentialValueFormat.NATIVE,
   ): WorkloadCredentialsOpenResponse {
     val attemptId = UUID.randomUUID()
     val now = OffsetDateTime.now()
@@ -253,6 +283,7 @@ class WorkloadCredentialHydratorTest {
                   null
                 },
               materialFieldTypes = if (mode == WorkloadCredentialMode.MATERIAL) materialFieldTypes else emptyMap(),
+              materialValueFormat = materialValueFormat,
             ),
           ),
       )

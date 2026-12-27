@@ -12,6 +12,7 @@ import io.airbyte.config.RefreshConfig
 import io.airbyte.config.SourceConnection
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialMaterialValueFormat
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.micronaut.context.BeanProvider
@@ -34,6 +35,27 @@ class CredentialProfileCatalogueTest {
       secretFields:
         /api_key: value
     """.trimIndent()
+
+  @Test
+  fun `only object API key profiles request the object representation`() {
+    val objectProfile =
+      valid + "\n  materialFieldTypes:\n    /api_key: OBJECT" +
+        "\n  materialValidationValues:\n    /api_key:\n      type: service_account\n      project_id: fixture"
+    val parsed = CredentialProfileCatalogue.parse(objectProfile).single()
+    assertEquals(CredentialMaterialValueFormat.JSON_OBJECT, parsed.materialValueFormat())
+    assertEquals(CredentialMaterialValueFormat.NATIVE, parsed.copy(kind = "username_password").materialValueFormat())
+    val scalar = CredentialProfileCatalogue.parse(valid).single()
+    assertEquals(CredentialMaterialValueFormat.NATIVE, scalar.materialValueFormat())
+    assertEquals(false, Jsons.jsonNode(scalar).has("materialValidationValues"))
+    assertEquals(false, Jsons.jsonNode(scalar).has("materialValueFormat"))
+    assertEquals(true, Jsons.jsonNode(parsed).has("materialValidationValues"))
+    assertThrows<IllegalArgumentException> {
+      CredentialProfileCatalogue.parse(valid + "\n  materialFieldTypes:\n    /api_key: OBJECT")
+    }
+    assertThrows<IllegalArgumentException> {
+      CredentialProfileCatalogue.parse(objectProfile.replace("type: service_account", "_secret: account:$BINDING/example.key#value"))
+    }
+  }
 
   @Test
   fun `the bundled profiles load`() {

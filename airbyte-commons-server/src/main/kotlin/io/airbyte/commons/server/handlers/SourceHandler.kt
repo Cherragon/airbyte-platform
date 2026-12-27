@@ -220,7 +220,13 @@ class SourceHandler
           incoming = sourceCreate.connectionConfiguration,
           bindings = sourceCreate.credentialBindings,
         )
-      val configurationToValidate = AccountCredentialReferences.mask(configuration)
+      val masked = AccountCredentialReferences.mask(configuration)
+      val configurationToValidate =
+        if (AccountCredentialReferences.find(configuration).isEmpty()) {
+          masked
+        } else {
+          sourceCredentialBindings.configurationForValidation(sourceCreate.sourceDefinitionId, configuration, masked)
+        }
       val createAsDraft = sourceCreate.createAsDraft == true
       if (createAsDraft) {
         validator.ensurePartial(spec.connectionSpecification, configurationToValidate)
@@ -689,14 +695,24 @@ class SourceHandler
       // Merge the provided update JSON into the updated source config with secret placeholders.
       // The final result should pass validation as long as the provided update JSON is valid.
       val mergedConfig =
-        Optional
-          .ofNullable(providedUpdateJson)
-          .map { update: JsonNode ->
-            Jsons.mergeNodes(
-              updatedSourceConfigWithSecretPlaceholders,
-              update,
-            )
-          }.orElse(updatedSourceConfigWithSecretPlaceholders)
+        if (AccountCredentialReferences.find(updatedSource.configuration).isEmpty()) {
+          Optional
+            .ofNullable(providedUpdateJson)
+            .map { update: JsonNode ->
+              Jsons.mergeNodes(
+                updatedSourceConfigWithSecretPlaceholders,
+                update,
+              )
+            }.orElse(updatedSourceConfigWithSecretPlaceholders)
+        } else {
+          // The binding service has already checked the canonical configuration for immutability.
+          // Do not let a caller's string mask overwrite an object-valued validation projection.
+          sourceCredentialBindings.configurationForValidation(
+            updatedSource.sourceDefinitionId,
+            updatedSource.configuration,
+            updatedSourceConfigWithSecretPlaceholders,
+          )
+        }
 
       if (updatedSource.isDraft == true) {
         validator.ensurePartial(spec.connectionSpecification, AccountCredentialReferences.withoutAdmissionContext(mergedConfig))
@@ -774,7 +790,8 @@ class SourceHandler
           emptySet()
         }
 
-      var updatedConfig = persistConfigRawSecretValues(validatedConfig, secretStorageId, workspaceId, spec, sourceId, isDraft)
+      var updatedConfig =
+        persistConfigRawSecretValues(validatedConfig, secretStorageId, workspaceId, spec, sourceId, isDraft, sourceDefinitionId)
       var reprocessedConfig: ConfigWithProcessedSecrets? = null
 
       if (secretStorageId.isPresent) {
@@ -834,6 +851,7 @@ class SourceHandler
       spec: ConnectorSpecification,
       sourceId: UUID,
       isDraft: Boolean,
+      sourceDefinitionId: UUID,
     ): JsonNode {
       val secretPersistence = secretPersistenceService.getPersistenceFromWorkspaceId(WorkspaceId(workspaceId))
       val processedConfig =
@@ -860,6 +878,12 @@ class SourceHandler
           spec.connectionSpecification,
           secretPersistence,
           validateAsPartial = isDraft,
+          credentialValidationProjection =
+            if (AccountCredentialReferences.find(config).isEmpty()) {
+              null
+            } else {
+              { masked -> sourceCredentialBindings.configurationForValidation(sourceDefinitionId, config, masked) }
+            },
         )
       } else {
         return secretsRepositoryWriter.createFromConfig(

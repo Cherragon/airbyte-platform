@@ -161,7 +161,13 @@ open class SchedulerHandler
       if (source.isDraft == true) {
         jsonSchemaValidator.ensure(
           sourceVersion.spec.connectionSpecification,
-          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification),
+          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification).let { masked ->
+            if (AccountCredentialReferences.find(source.configuration).isEmpty()) {
+              masked
+            } else {
+              sourceCredentialBindings.configurationForValidation(source.sourceDefinitionId, source.configuration, masked)
+            }
+          },
         )
       }
       val response = synchronousSchedulerClient.createSourceCheckConnectionJob(source, sourceVersion, isCustomConnector, resourceRequirements)

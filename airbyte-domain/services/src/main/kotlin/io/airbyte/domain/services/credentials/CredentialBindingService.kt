@@ -12,6 +12,7 @@ import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
@@ -137,6 +138,37 @@ class CredentialBindingService(
     return updated.deepCopy<ObjectNode>().also {
       it.set<JsonNode>(AccountCredentialReferences.ADMISSION_CONTEXT, correlation.copy(expectedMaterial = checks.filterValues { parts -> parts.isNotEmpty() }).toNode())
     }
+  }
+
+  /**
+   * Validates the connector schema without resolving secrets. Only approved object references
+   * receive synthetic validation values; the stored config and API readback retain their references
+   * and ordinary masks respectively.
+   */
+  fun configurationForValidation(
+    definitionId: UUID,
+    configuration: JsonNode,
+    masked: JsonNode,
+  ): JsonNode {
+    val profiles = mutableMapOf<String, CredentialProfile>()
+    val replacements = buildMap {
+      AccountCredentialReferences.find(configuration).forEach { (pointer, reference) ->
+        val profile =
+          profiles.getOrPut(reference.profileId) {
+            profileFor(CredentialBindingRequest(reference.bindingId, reference.profileId), definitionId)
+          }
+        val field = pointer.toString()
+        if (profile.secretFields[field] != reference.part) {
+          throw CredentialBindingRejectedException("Credential field does not match the approved profile.")
+        }
+        if (profile.materialFieldTypes[field] == CredentialMaterialType.OBJECT) {
+          val value = profile.materialValidationValues[field]
+            ?: throw CredentialBindingRejectedException("No object validation value is approved for the credential field.")
+          put(pointer, value.deepCopy<JsonNode>())
+        }
+      }
+    }
+    return AccountCredentialReferences.replace(masked, replacements)
   }
 
   private fun checkAllowedValues(configuration: JsonNode) {

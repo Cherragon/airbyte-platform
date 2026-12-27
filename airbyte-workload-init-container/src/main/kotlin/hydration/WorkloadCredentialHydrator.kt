@@ -20,6 +20,7 @@ import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
 import io.airbyte.workload.api.domain.WorkloadCredentialRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -108,6 +109,20 @@ class WorkloadCredentialHydrator(
       opened.attempts.any { it.attemptId == UUID(0, 0) || !it.expiresAt.isAfter(OffsetDateTime.now()) }
     ) {
       throw AccountCredentialException("The credential admission receipt is invalid or expired.")
+    }
+    // Check every material mapping before requesting any secret. The format is part of the
+    // platform receipt, not a caller-controlled setting or a guess based on the returned value.
+    val pointersByCredential = references.entries.groupBy { Credential(it.value.bindingId, it.value.profileId) }
+    opened.attempts.forEach { attempt ->
+      val pointers = pointersByCredential.getValue(Credential(attempt.bindingId, attempt.profileId)).map { it.key.toString() }
+      if (attempt.mode == WorkloadCredentialMode.MATERIAL && pointers.any { it !in attempt.materialFieldTypes }) {
+        throw AccountCredentialException("Credential field is not authorized for material delivery.")
+      }
+      if (attempt.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT &&
+        (attempt.mode != WorkloadCredentialMode.MATERIAL || pointers.none { attempt.materialFieldTypes[it] == "OBJECT" })
+      ) {
+        throw AccountCredentialException("The credential admission receipt has an invalid material format.")
+      }
     }
     val renewable = opened.attempts.filter { it.mode == WorkloadCredentialMode.RENEWABLE_TOKEN }
     if (renewable.size > 1) {

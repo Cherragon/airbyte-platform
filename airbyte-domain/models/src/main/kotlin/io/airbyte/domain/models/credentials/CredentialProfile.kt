@@ -4,6 +4,7 @@
 
 package io.airbyte.domain.models.credentials
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.JsonNode
 import java.util.UUID
 
@@ -42,7 +43,18 @@ data class CredentialProfile(
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
   /** Public configuration values to compare against resolved material before starting a delegated job. */
   val expectedMaterialFields: Map<String, String> = emptyMap(),
+  /** Nonsecret, schema-valid examples used only to validate reference-bearing configurations. */
+  @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+  val materialValidationValues: Map<String, JsonNode> = emptyMap(),
 ) {
+  /** Account's native API key value is a string, unless explicitly requested as a JSON object. */
+  fun materialValueFormat(): CredentialMaterialValueFormat =
+    if (mode == CredentialDeliveryMode.MATERIAL && kind == "api_key" && CredentialMaterialType.OBJECT in materialFieldTypes.values) {
+      CredentialMaterialValueFormat.JSON_OBJECT
+    } else {
+      CredentialMaterialValueFormat.NATIVE
+    }
+
   /** Returns a field that has a value outside [allowedValues], or null. A field that is not set is fine. */
   fun disallowedField(configuration: JsonNode): String? =
     allowedValues.entries

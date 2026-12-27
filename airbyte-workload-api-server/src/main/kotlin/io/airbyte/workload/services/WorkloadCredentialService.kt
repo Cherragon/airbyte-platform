@@ -20,6 +20,7 @@ import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadStatus
@@ -93,5 +94,6 @@ class WorkloadCredentialService(
       materialFieldTypes = materialFieldTypes.mapValues { it.value.name },
       scope = scope,
       expectedMaterial = expectedMaterial,
+      materialValueFormat = WorkloadCredentialValueFormat.valueOf(materialValueFormat.name),
     )
 }

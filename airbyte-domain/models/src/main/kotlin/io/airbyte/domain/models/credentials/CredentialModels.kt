@@ -70,7 +70,14 @@ data class OpenedCredentialAttempt(
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
   val scope: JsonNode? = null,
   val expectedMaterial: Map<String, JsonNode> = emptyMap(),
+  val materialValueFormat: CredentialMaterialValueFormat = CredentialMaterialValueFormat.NATIVE,
 )
+
+/** Requested representation at Account's private material resolve endpoint. */
+enum class CredentialMaterialValueFormat {
+  NATIVE,
+  JSON_OBJECT,
+}
 
 /** Where jobs reach the authority, and which certificate authority to trust there. */
 data class CredentialAuthorityEndpoint(
