@@ -13,12 +13,14 @@ import io.airbyte.config.ConfiguredAirbyteStream
 import io.airbyte.config.State
 import io.airbyte.config.SyncMode
 import io.airbyte.config.WorkloadType
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.initContainer.InputFetcherTest
 import io.airbyte.initContainer.serde.ObjectSerializer
 import io.airbyte.initContainer.system.FileClient
 import io.airbyte.mappers.transformations.DestinationCatalogGenerator
 import io.airbyte.metrics.MetricClient
 import io.airbyte.micronaut.runtime.AirbyteContainerOrchestratorConfig
+import io.airbyte.micronaut.runtime.DEFAULT_CONNECTOR_CONFIG_DIR
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.workers.ReplicationInputHydrator
@@ -37,6 +39,7 @@ import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
@@ -168,6 +171,39 @@ internal class ReplicationHydrationProcessorTest {
     verify { fileClient.writeInputFile(FileConstants.CATALOG_FILE, serializedDestCatalog, FileConstants.DEST_DIR) }
     verify { fileClient.writeInputFile(FileConstants.CONNECTOR_CONFIG_FILE, serializedDestConfig, FileConstants.DEST_DIR) }
     verify { fileClient.makeNamedPipes() }
+  }
+
+  @Test
+  fun `only the source gets the values of a connected account`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val references = Jsons.jsonNode(mapOf("host" to "db", "password" to reference))
+    val values = Jsons.jsonNode(mapOf("host" to "db", "password" to "hunter2"))
+    val activityInput = ReplicationActivityInput(connectionId = UUID.randomUUID(), sourceConfiguration = references)
+    val catalog = ConfiguredAirbyteCatalog(emptyList())
+    val hydrated =
+      ReplicationInput()
+        .withDestinationLauncherConfig(IntegrationLauncherConfig())
+        .withSourceLauncherConfig(IntegrationLauncherConfig())
+        .withSourceConfiguration(values)
+        .withDestinationConfiguration(Jsons.jsonNode(mapOf("dest" to "value")))
+        .withDestinationSupportsRefreshes(true)
+        .withCatalog(catalog)
+        .withConnectionId(activityInput.connectionId)
+    val files = mutableMapOf<Pair<String, String>, String>()
+    every { deserializer.toReplicationActivityInput(any()) } returns activityInput
+    every { replicationInputHydrator.getHydratedReplicationInput(activityInput) } returns hydrated
+    every { serializer.serialize(any<Any>()) } answers { Jsons.serialize(firstArg<Any>()) }
+    every { protocolSerializer.serialize(any(), any(), any()) } returns "catalog"
+    every { destinationCatalogGenerator.generateDestinationCatalog(any()) } returns
+      DestinationCatalogGenerator.CatalogGenerationResult(catalog, mapOf())
+    every { fileClient.writeInputFile(any(), any(), any()) } answers { files[thirdArg<String>() to firstArg<String>()] = secondArg() }
+
+    processor.process(Fixtures.workload)
+
+    assertEquals(values, Jsons.deserialize(files.getValue(FileConstants.SOURCE_DIR to FileConstants.CONNECTOR_CONFIG_FILE)))
+    val orchestratorInput = Jsons.deserialize(files.getValue(DEFAULT_CONNECTOR_CONFIG_DIR to FileConstants.INIT_INPUT_FILE))
+    assertEquals(references, orchestratorInput.path("sourceConfiguration"))
+    assertEquals(1, files.values.count { it.contains("hunter2") })
   }
 
   companion object {

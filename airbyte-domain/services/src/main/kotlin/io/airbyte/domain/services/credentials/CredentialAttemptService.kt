@@ -1,0 +1,310 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.domain.services.credentials
+
+import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.data.services.ActorDefinitionService
+import io.airbyte.data.services.SourceService
+import io.airbyte.domain.models.credentials.CredentialAttemptRequest
+import io.airbyte.domain.models.credentials.CredentialAuthorityEndpoint
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
+import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialJob
+import io.airbyte.domain.models.credentials.CredentialMaterialType
+import io.airbyte.domain.models.credentials.CredentialOperation
+import io.airbyte.domain.models.credentials.CredentialProfile
+import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
+import jakarta.inject.Singleton
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+
+private val SHA_256_HEX = Regex("^[0-9a-f]{64}$")
+
+/** Requests the connection owner’s admission for an exact stored workload. The owner settles access. */
+@Singleton
+class CredentialAttemptService(
+  private val config: AirbyteCredentialAuthorityConfig,
+  private val catalogue: CredentialProfileCatalogue,
+  private val actorDefinitions: ActorDefinitionService,
+  private val sources: SourceService,
+  private val delegatedAdmission: DelegatedCredentialAdmission,
+) {
+  private val caCertificate: String? by lazy { config.caFile.takeIf { it.isNotBlank() }?.let { Files.readString(Path.of(it)) } }
+
+  fun endpoint(): CredentialAuthorityEndpoint = CredentialAuthorityEndpoint(config.dataUrl.trimEnd('/'), caCertificate, config.allowHttp)
+
+  /**
+   * Opens one attempt for each requested credential.
+   *
+   * What the job may use comes from its stored input, never from the request, so a job cannot ask
+   * for a credential its source does not reference.
+   *
+   * Asking again with the same digest returns the same attempt, so a lost answer can be retried.
+   */
+  fun open(
+    job: CredentialJob,
+    requests: List<CredentialAttemptRequest>,
+  ): List<OpenedCredentialAttempt> {
+    if (!config.enabled) throw CredentialBindingRejectedException("Connected accounts are not enabled on this Airbyte instance.")
+    val (source, selection) =
+      try {
+        val source = sourceOf(job)
+        source to verifySelection(job, source)
+      } catch (e: IllegalArgumentException) {
+        throw CredentialBindingRejectedException("Invalid stored managed workload identity.")
+      }
+    val requested = requests.map { it.bindingId to it.profileId }
+    val required =
+      AccountCredentialReferences
+        .find(source.configuration)
+        .values
+        .map { it.bindingId to it.profileId }
+        .toSet()
+    if (requested.toSet() != required || requested.size != required.size) {
+      throw CredentialBindingRejectedException("The request must contain exactly the credentials referenced by the workload's source.")
+    }
+    return admitDelegated(job, requests, source, selection)
+  }
+
+  private fun admitDelegated(
+    job: CredentialJob,
+    requests: List<CredentialAttemptRequest>,
+    source: SourceJob,
+    selection: JsonNode,
+  ): List<OpenedCredentialAttempt> {
+    if (source.sourceId == null || requests.isEmpty()) {
+      throw CredentialBindingRejectedException("A delegated credential requires a persisted connection source.")
+    }
+    val context = CredentialAdmissionContext.read(source.configuration)
+    context.validate(source.definitionId, requests.map { it.bindingId })
+    val byBinding = context.groups.entries.associate { (group, binding) -> binding to group }
+    val profiles = requests.associateWith { approvedProfile(it, source) }
+    if (profiles.values.count { it.mode == CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
+      throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
+    }
+    val expectedManifest = selection.path("manifestSha256").textValue()
+    if (expectedManifest != job.observedManifestSha256) {
+      throw CredentialBindingRejectedException("The copied manifest does not match the approved workload release.")
+    }
+    val expectedChecks =
+      profiles.values
+        .filter { it.expectedMaterialFields.isNotEmpty() }
+        .map { it.id }
+        .toSet()
+    if (context.expectedMaterial.keys != expectedChecks ||
+      profiles.values.any { profile ->
+        context.expectedMaterial[profile.id].orEmpty().keys != profile.expectedMaterialFields.values.toSet() ||
+          profile.constantFields.any { (field, value) -> source.configuration.at(field) != Jsons.jsonNode(value) } ||
+          profile.disallowedField(source.configuration) != null
+      }
+    ) {
+      throw CredentialBindingRejectedException("The delegated credential fields no longer match the approved profile.")
+    }
+    // The connection owner independently verifies this evidence against the actual workload and
+    // its own committed approval. No binding metadata here creates an authorization grant.
+    val evidence =
+      Jsons.jsonNode(
+        mapOf(
+          "version" to 1,
+          "source_id" to source.sourceId,
+          "definition_version_id" to selection.path("definitionVersionId"),
+          "source_image" to selection.path("pinnedSourceImage"),
+          "runtime_image" to selection.path("runtimeImage"),
+          "runtime_release_id" to selection.path("runtimeReleaseId"),
+          "runtime_version" to selection.path("runtimeVersion"),
+          "spec_sha256" to selection.path("specSha256"),
+          "manifest_sha256" to job.observedManifestSha256,
+          "profile_revisions" to selection.path("profileRevisions"),
+          "approvals" to selection.path("approvals"),
+          "authenticators" to selection.path("authenticators"),
+        ),
+      )
+    val receipt =
+      delegatedAdmission.admit(
+        job,
+        context,
+        requests.associate { byBinding.getValue(it.bindingId) to it.authenticationDigest },
+        evidence,
+      )
+    return requests.map { request ->
+      val profile = profiles.getValue(request)
+      OpenedCredentialAttempt(
+        attemptId = receipt.attempts.getValue(byBinding.getValue(request.bindingId)),
+        bindingId = request.bindingId,
+        profileId = profile.id,
+        mode = profile.mode,
+        account = context.account,
+        expiresAt = receipt.expiresAt,
+        materialFieldTypes =
+          if (profile.mode == CredentialDeliveryMode.MATERIAL) {
+            profile.secretFields.keys.associateWith { profile.materialFieldTypes[it] ?: CredentialMaterialType.STRING }
+          } else {
+            emptyMap()
+          },
+        scope =
+          operationScope(job, request, profile, selection)?.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()?.also {
+            it.set<JsonNode>(
+              "admission",
+              Jsons.jsonNode(
+                mapOf(
+                  "operation_id" to job.operationId,
+                  "connection_id" to context.connectionId,
+                  "attempt_id" to receipt.attempts.getValue(byBinding.getValue(request.bindingId)),
+                  "tenant_id" to context.account.tenantId,
+                  "workspace_id" to context.account.workspaceId,
+                ),
+              ),
+            )
+          },
+        expectedMaterial = context.expectedMaterial[profile.id].orEmpty(),
+        materialValueFormat = profile.materialValueFormat(),
+      )
+    }
+  }
+
+  private fun operationScope(
+    job: CredentialJob,
+    request: CredentialAttemptRequest,
+    profile: CredentialProfile,
+    selection: JsonNode,
+  ): JsonNode? =
+    if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) {
+      Jsons.jsonNode(
+        mapOf(
+          "operation" to job.operation.name,
+          "workload_id" to job.workloadId,
+          "airbyte_workspace_id" to job.workspaceId.toString(),
+          "source_id" to selection.path("sourceId").textValue(),
+          "definition_id" to selection.path("definitionId").textValue(),
+          "definition_version_id" to selection.path("definitionVersionId").textValue(),
+          "runtime_release_id" to selection.path("runtimeReleaseId").textValue(),
+          "runtime_version" to selection.path("runtimeVersion").textValue(),
+          "manifest_sha256" to selection.path("manifestSha256").textValue(),
+          "credential_ref" to request.bindingId.toString(),
+          "authenticators" to selection.path("authenticators"),
+          "mode" to "delegated_token",
+        ),
+      )
+    } else {
+      null
+    }
+
+  private fun approvedProfile(
+    request: CredentialAttemptRequest,
+    source: SourceJob,
+  ): CredentialProfile {
+    if (!SHA_256_HEX.matches(request.authenticationDigest)) {
+      throw CredentialBindingRejectedException("The authentication digest must be a SHA-256 digest in lower-case hexadecimal.")
+    }
+    val references =
+      AccountCredentialReferences
+        .find(source.configuration)
+        .filterValues { it.bindingId == request.bindingId && it.profileId == request.profileId }
+    if (references.isEmpty()) throw CredentialBindingRejectedException("This job's source does not use connected account ${request.bindingId}.")
+    if (source.isCustomConnector) throw CredentialBindingRejectedException("Custom connectors cannot use connected accounts.")
+    val profile =
+      catalogue.find(request.profileId)?.takeIf { it.sourceDefinitionId == source.definitionId }
+        ?: throw CredentialBindingRejectedException("This connector does not support the credential profile ${request.profileId}.")
+    if (references.mapKeys { it.key.toString() }.mapValues { it.value.part } != profile.secretFields) {
+      throw CredentialBindingRejectedException("The job uses connected account ${request.bindingId} outside its approved fields.")
+    }
+    if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN && source.runtimeImage == null) {
+      throw CredentialBindingRejectedException("This job does not run on an image that can renew tokens.")
+    }
+    return profile
+  }
+
+  private data class SourceJob(
+    val configuration: JsonNode,
+    val definitionId: UUID?,
+    val runtimeImage: String?,
+    val isCustomConnector: Boolean,
+    val sourceId: UUID?,
+    val workspaceId: UUID?,
+    val launcher: JsonNode,
+  )
+
+  private fun sourceOf(job: CredentialJob): SourceJob {
+    val input = Jsons.deserialize(job.inputPayload)
+    return when (job.operation) {
+      CredentialOperation.READ ->
+        sourceJob(input.path("sourceConfiguration"), input.path("connectionContext"), input.path("sourceLauncherConfig"), true)
+      CredentialOperation.DISCOVER ->
+        input.path("discoverCatalogInput").let {
+          sourceJob(it.path("connectionConfiguration"), it.path("actorContext"), input.path("launcherConfig"))
+        }
+      CredentialOperation.CHECK ->
+        input.path("checkConnectionInput").let {
+          if (it.path("actorType").asText() != "source") throw CredentialBindingRejectedException("Only sources can use connected accounts.")
+          sourceJob(it.path("connectionConfiguration"), it.path("actorContext"), input.path("launcherConfig"))
+        }
+    }
+  }
+
+  private fun verifySelection(
+    job: CredentialJob,
+    source: SourceJob,
+  ): JsonNode {
+    val stored = source.launcher.path(CredentialProfileCatalogue.JOB_SELECTION)
+    if (!stored.isObject || source.workspaceId != job.workspaceId ||
+      source.launcher.path("workspaceId").textValue() != job.workspaceId.toString() ||
+      source.sourceId == null
+    ) {
+      throw CredentialBindingRejectedException("Missing or inconsistent managed job identity.")
+    }
+    val versionId =
+      stored.path("definitionVersionId").textValue()?.let(UUID::fromString)
+        ?: throw CredentialBindingRejectedException("Missing managed source release.")
+    val version = actorDefinitions.getActorDefinitionVersion(versionId)
+    val sourceImage = "${version.dockerRepository}:${version.dockerImageTag}"
+    val persisted =
+      try {
+        sources.getSourceConnection(checkNotNull(source.sourceId))
+      } catch (_: io.airbyte.data.ConfigNotFoundException) {
+        throw CredentialBindingRejectedException("The managed source no longer exists.")
+      }
+    if (persisted.tombstone == true || persisted.sourceId != source.sourceId ||
+      persisted.workspaceId != job.workspaceId || persisted.sourceDefinitionId != source.definitionId ||
+      catalogue.inlinedConfiguration(persisted, stored) != source.configuration
+    ) {
+      throw CredentialBindingRejectedException("The managed source configuration changed. Start a new sync.")
+    }
+    val selection =
+      catalogue.verifyJobSelection(
+        stored,
+        persisted,
+        version,
+        sourceImage,
+        pinSourceConfiguration = true,
+      ) ?: throw CredentialBindingRejectedException("No managed selection is approved.")
+    if (selection.path("pinnedSourceImage").textValue() != source.launcher.path("dockerImage").textValue() ||
+      selection.path("runtimeImage").textValue() != source.runtimeImage
+    ) {
+      throw CredentialBindingRejectedException("The workload executable does not match the managed selection.")
+    }
+    return selection
+  }
+
+  private fun sourceJob(
+    configuration: JsonNode,
+    context: JsonNode,
+    launcherConfig: JsonNode,
+    replication: Boolean = false,
+  ): SourceJob =
+    SourceJob(
+      configuration = configuration,
+      definitionId = context.path(if (replication) "sourceDefinitionId" else "actorDefinitionId").textValue()?.let(UUID::fromString),
+      sourceId = context.path(if (replication) "sourceId" else "actorId").textValue()?.let(UUID::fromString),
+      workspaceId = context.path("workspaceId").textValue()?.let(UUID::fromString),
+      launcher = launcherConfig,
+      runtimeImage = launcherConfig.path("credentialRuntimeImage").textValue(),
+      // Unknown counts as custom, so a missing value cannot open access.
+      isCustomConnector = launcherConfig.path("isCustomConnector").asBoolean(true),
+    )
+}

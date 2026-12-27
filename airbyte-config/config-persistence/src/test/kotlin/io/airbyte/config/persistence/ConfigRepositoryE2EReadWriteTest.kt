@@ -313,7 +313,7 @@ internal class ConfigRepositoryE2EReadWriteTest : BaseConfigDatabaseTest() {
 
     val nullCreatedAtSourceConnections =
       sourceConnections
-        .map { sourceConnection -> sourceConnection.withCreatedAt(null).withUpdatedAt(null) }
+        .map { sourceConnection -> sourceConnection.withoutDatabaseValues() }
 
     assertThat(nullCreatedAtDestinationConnections)
       .containsExactlyElementsOf(
@@ -817,7 +817,7 @@ internal class ConfigRepositoryE2EReadWriteTest : BaseConfigDatabaseTest() {
     val sources = sourceService.listWorkspaceSourceConnection(workspaceId)
     val nullCreatedAtSources =
       sources
-        .map { sourceConnection: SourceConnection? -> sourceConnection!!.withCreatedAt(null).withUpdatedAt(null) }
+        .map { sourceConnection: SourceConnection? -> sourceConnection!!.withoutDatabaseValues() }
         .toList()
     assertThat(nullCreatedAtSources)
       .hasSameElementsAs(expectedSources)
@@ -1134,6 +1134,10 @@ internal class ConfigRepositoryE2EReadWriteTest : BaseConfigDatabaseTest() {
     }
   }
 
+  /** Clears what only the database sets, so that a source that was read equals the one that was saved. */
+  private fun SourceConnection.withoutDatabaseValues(): SourceConnection =
+    withCreatedAt(null).withUpdatedAt(null).also { it.additionalProperties.remove("configurationRevision") }
+
   @Test
   fun testGetSourceAndDefinitionsFromSourceIds() {
     val sourceIds =
@@ -1153,8 +1157,7 @@ internal class ConfigRepositoryE2EReadWriteTest : BaseConfigDatabaseTest() {
       actual
         .map { sourceAndDefinition: SourceAndDefinition? ->
           val copy = SourceAndDefinition(sourceAndDefinition!!.source, sourceAndDefinition.definition)
-          copy.source.setCreatedAt(null)
-          copy.source.setUpdatedAt(null)
+          copy.source.withoutDatabaseValues()
           copy
         }.toList()
 

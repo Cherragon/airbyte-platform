@@ -5,9 +5,11 @@
 package io.airbyte.workload.launcher.pipeline.dispatch
 
 import fixtures.RecordFixtures
+import io.airbyte.commons.json.Jsons
 import io.airbyte.config.ActorContext
 import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.WorkloadType
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.featureflag.DataplaneGroup
 import io.airbyte.featureflag.DirectCheckImages
 import io.airbyte.featureflag.FeatureFlagClient
@@ -139,6 +141,19 @@ class DirectCheckRouterTest {
     every { featureFlagClient.stringVariation(DirectCheckImages, DataplaneGroup(dataplaneGroupId)) } returns ""
 
     assertEquals(DirectCheckEligibility.IMAGE_NOT_LISTED, router.eligibility(input()))
+  }
+
+  @Test
+  fun `a check of a connected account stays on a pod, listed or not`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    every { featureFlagClient.boolVariation(UseManifestServerCheck, Workspace(workspaceId)) } returns true
+
+    listOf(IMAGE, MANIFEST_ONLY_IMAGE).forEach { image ->
+      val input = input(image = image)
+      assertEquals(DirectCheckEligibility.ELIGIBLE, router.eligibility(input), image)
+      input.checkConnectionInput.connectionConfiguration = Jsons.jsonNode(mapOf("password" to reference))
+      assertEquals(DirectCheckEligibility.CONNECTED_ACCOUNT, router.eligibility(input), image)
+    }
   }
 
   @Test

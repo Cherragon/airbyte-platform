@@ -9,4 +9,6 @@ import java.util.UUID
 data class SecretHydrationContext(
   val organizationId: UUID,
   val workspaceId: UUID,
+  /** Only a source may receive credentials from a connected account. */
+  val isSource: Boolean = false,
 )

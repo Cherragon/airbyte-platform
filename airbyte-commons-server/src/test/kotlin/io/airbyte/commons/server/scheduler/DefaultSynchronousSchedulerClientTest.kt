@@ -19,6 +19,7 @@ import io.airbyte.config.DestinationConnection
 import io.airbyte.config.FailureReason
 import io.airbyte.config.JobCheckConnectionConfig
 import io.airbyte.config.JobConfig.ConfigType
+import io.airbyte.config.JobDiscoverCatalogConfig
 import io.airbyte.config.JobGetSpecConfig
 import io.airbyte.config.ReleaseStage
 import io.airbyte.config.SourceConnection
@@ -30,7 +31,9 @@ import io.airbyte.config.secrets.ConfigWithSecretReferences
 import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.persistence.job.errorreporter.ConnectorJobReportingContext
 import io.airbyte.persistence.job.errorreporter.JobErrorReporter
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
@@ -38,6 +41,8 @@ import io.airbyte.persistence.job.tracker.JobTracker
 import io.airbyte.protocol.models.v0.ConnectorSpecification
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.spyk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -66,6 +71,7 @@ internal class DefaultSynchronousSchedulerClientTest {
   private lateinit var secretReferenceService: SecretReferenceService
   private lateinit var schedulerClient: DefaultSynchronousSchedulerClient
   private lateinit var contextBuilder: ContextBuilder
+  private val credentialProfiles = spyk(CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()))
 
   @BeforeEach
   fun setup() {
@@ -86,6 +92,7 @@ internal class DefaultSynchronousSchedulerClientTest {
         configInjector,
         contextBuilder,
         secretReferenceService,
+        credentialProfiles,
       )
 
     every {
@@ -283,6 +290,26 @@ internal class DefaultSynchronousSchedulerClientTest {
   @DisplayName("Test job creation for each configuration type.")
   internal inner class TestJobCreation {
     @Test
+    fun `a check and a discover of a managed source run the approved images without platform OAuth`() {
+      every { credentialProfiles.jobSelection(SOURCE_CONNECTION, ACTOR_DEFINITION_VERSION, DOCKER_IMAGE) } returns SELECTION
+      val check = slot<JobCheckConnectionConfig>()
+      every { temporalClient.submitCheckConnection(any(), any(), any(), capture(check), any()) } returns
+        TemporalResponse(ConnectorJobOutput().withCheckConnection(StandardCheckConnectionOutput()), createMetadata(true))
+      val discover = slot<JobDiscoverCatalogConfig>()
+      every { temporalClient.submitDiscoverSchema(any(), any(), any(), capture(discover), any(), any()) } returns
+        TemporalResponse(ConnectorJobOutput().withDiscoverCatalogId(UUID.randomUUID()), createMetadata(true))
+
+      schedulerClient.createSourceCheckConnectionJob(SOURCE_CONNECTION, ACTOR_DEFINITION_VERSION, false, null)
+      schedulerClient.createDiscoverSchemaJob(SOURCE_CONNECTION, ACTOR_DEFINITION_VERSION, false, null, WorkloadPriority.HIGH)
+
+      assertEquals(listOf(PINNED_IMAGE, PINNED_IMAGE), listOf(check.captured.dockerImage, discover.captured.dockerImage))
+      assertEquals(listOf(RUNTIME_IMAGE, RUNTIME_IMAGE), listOf(check.captured.credentialRuntimeImage, discover.captured.credentialRuntimeImage))
+      assertEquals(SELECTION, check.captured.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION])
+      assertEquals(SELECTION, discover.captured.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION])
+      verify(exactly = 0) { oAuthConfigSupplier.injectSourceOAuthParameters(any(), any(), any(), any()) }
+    }
+
+    @Test
     fun testCreateSourceCheckConnectionJob() {
       val jobCheckConnectionConfig =
         JobCheckConnectionConfig()
@@ -458,6 +485,9 @@ internal class DefaultSynchronousSchedulerClientTest {
   }
 
   companion object {
+    private const val RUNTIME_IMAGE = "registry.example/runtime:7.53.0@sha256:aaaa"
+    private const val PINNED_IMAGE = "docker.io/airbyte/source-foo:1.2.3@sha256:bbbb"
+    private val SELECTION = jsonNode(mapOf("pinnedSourceImage" to PINNED_IMAGE, "runtimeImage" to RUNTIME_IMAGE))
     private val LOG_PATH: Path = Path.of("/tmp")
     private const val DOCKER_REPOSITORY = "airbyte/source-foo"
     private const val DOCKER_IMAGE_TAG = "1.2.3"

@@ -9,6 +9,7 @@ import io.airbyte.commons.server.scheduler.DefaultSynchronousSchedulerClient
 import io.airbyte.commons.server.scheduler.SynchronousSchedulerClient
 import io.airbyte.commons.temporal.TemporalClient
 import io.airbyte.config.persistence.ConfigInjector
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.persistence.job.errorreporter.JobErrorReporter
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
@@ -30,6 +31,7 @@ class TemporalBeanFactory {
     configInjector: ConfigInjector,
     contextBuilder: ContextBuilder,
     secretReferenceService: SecretReferenceService,
+    credentialProfiles: CredentialProfileCatalogue,
   ): SynchronousSchedulerClient =
     DefaultSynchronousSchedulerClient(
       temporalClient,
@@ -39,5 +41,6 @@ class TemporalBeanFactory {
       configInjector,
       contextBuilder,
       secretReferenceService,
+      credentialProfiles,
     )
 }

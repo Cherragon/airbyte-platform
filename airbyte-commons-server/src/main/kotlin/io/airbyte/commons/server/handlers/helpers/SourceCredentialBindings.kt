@@ -1,0 +1,64 @@
+/*
+ * Copyright (c) 2020-2026 Airbyte, Inc., all rights reserved.
+ */
+
+package io.airbyte.commons.server.handlers.helpers
+
+import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
+import io.airbyte.api.server.generated.models.SourceCredentialBinding
+import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.data.services.SourceService
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
+import io.airbyte.domain.models.credentials.CredentialBindingRequest
+import io.airbyte.domain.services.credentials.CredentialBindingService
+import jakarta.inject.Singleton
+import java.util.UUID
+
+/** Converts between the API's connected accounts and the references kept in a source's config. */
+@Singleton
+class SourceCredentialBindings(
+  private val credentialBindingService: CredentialBindingService,
+  private val sourceService: SourceService,
+) {
+  /** See [CredentialBindingService.applyBindings]. */
+  fun apply(
+    sourceDefinitionId: UUID,
+    persisted: JsonNode?,
+    incoming: JsonNode,
+    bindings: List<SourceCredentialBinding>?,
+  ): JsonNode =
+    try {
+      credentialBindingService.applyBindings(
+        sourceDefinitionId = sourceDefinitionId,
+        isCustomConnector = !bindings.isNullOrEmpty() && sourceService.getStandardSourceDefinition(sourceDefinitionId).custom,
+        persisted = persisted,
+        incoming = incoming,
+        bindings = bindings.orEmpty().map { CredentialBindingRequest(it.bindingId, it.profile) },
+      )
+    } catch (e: CredentialBindingRejectedException) {
+      throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
+    }
+
+  /** A schema-validation-only projection of the already bound source configuration. */
+  fun configurationForValidation(
+    sourceDefinitionId: UUID,
+    configuration: JsonNode,
+    masked: JsonNode,
+  ): JsonNode =
+    try {
+      credentialBindingService.configurationForValidation(sourceDefinitionId, configuration, masked)
+    } catch (e: CredentialBindingRejectedException) {
+      throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
+    }
+
+  /** The connected accounts a saved config uses, or null if it uses none. */
+  fun describe(configuration: JsonNode?): List<SourceCredentialBinding>? =
+    AccountCredentialReferences
+      .find(configuration)
+      .values
+      .map { SourceCredentialBinding(bindingId = it.bindingId, profile = it.profileId) }
+      .distinct()
+      .ifEmpty { null }
+}

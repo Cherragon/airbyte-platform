@@ -28,6 +28,7 @@ const val CONNECTOR_REGISTRY_PREFIX = "$AIRBYTE_PREFIX.connector-registry"
 const val CONNECTOR_ROLLOUT_PREFIX = "$AIRBYTE_PREFIX.connector-rollout"
 const val CONTAINER_PREFIX = "$AIRBYTE_PREFIX.container"
 const val CONTROL_PLANE_PREFIX = "$AIRBYTE_PREFIX.control-plane"
+const val CREDENTIAL_AUTHORITY_PREFIX = "$AIRBYTE_PREFIX.credential-authority"
 const val DATA_DOG_PREFIX = "$AIRBYTE_PREFIX.datadog"
 const val DATA_PLANE_PREFIX = "$AIRBYTE_PREFIX.data-plane"
 const val DATAPLANE_GROUPS_PREFIX = "$AIRBYTE_PREFIX.dataplane-groups"
@@ -815,6 +816,47 @@ data class AirbytePodSweeperConfig(
 
 interface SecretsManagerConfig {
   fun toEnvVarMap(): Map<String, String>
+}
+
+/**
+ * The external service that owns connected accounts. Off by default.
+ *
+ * The server and workload API consume these settings. Jobs are told where to go.
+ */
+@ConfigurationProperties(CREDENTIAL_AUTHORITY_PREFIX)
+data class AirbyteCredentialAuthorityConfig(
+  /** Whether connection-scoped managed credential admission may be requested. */
+  val enabled: Boolean = false,
+  /** Connection owner’s admission endpoint. */
+  val controlUrl: String = "",
+  val controlToken: String = "",
+  /** PEM certificates to trust at the control address. Blank means the usual public ones. */
+  val controlCaFile: String = "",
+  /** Where jobs collect secrets and tokens. */
+  val dataUrl: String = "",
+  /** PEM certificates that jobs trust at the data address. Blank means the usual public ones. */
+  val caFile: String = "",
+  /** Accepts unencrypted control and data addresses. Only for tests and private networks. */
+  val allowHttp: Boolean = false,
+  /** Replaces the bundled credential profiles. */
+  val profilesFile: String = "",
+  /** Explicit, deployment-owned runtime and source release approvals as JSON. */
+  val runtimeInventory: String = "",
+) {
+  init {
+    if (enabled) {
+      require(controlUrl.startsWith("https://") || (allowHttp && controlUrl.startsWith("http://"))) {
+        "$CREDENTIAL_AUTHORITY_PREFIX.control-url must be an admission endpoint"
+      }
+      require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
+      require(dataUrl.startsWith("https://") || (allowHttp && dataUrl.startsWith("http://"))) {
+        "$CREDENTIAL_AUTHORITY_PREFIX.data-url must be an HTTPS address"
+      }
+    }
+  }
+
+  override fun toString(): String =
+    "AirbyteCredentialAuthorityConfig(enabled=$enabled, controlUrl=$controlUrl, controlToken=${controlToken.mask()}, dataUrl=$dataUrl)"
 }
 
 @ConfigurationProperties(SECRET_PREFIX)

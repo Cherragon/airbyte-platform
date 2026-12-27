@@ -8,6 +8,7 @@ import io.airbyte.api.client.ApiException
 import io.airbyte.commons.temporal.HeartbeatUtils
 import io.airbyte.config.ConnectorJobOutput
 import io.airbyte.config.FailureReason
+import io.airbyte.config.secrets.ACCOUNT_REFUSED_PREFIX
 import io.airbyte.workers.workload.WorkloadConstants.WORKLOAD_CANCELLED_BY_USER_REASON
 import io.airbyte.workers.workload.WorkloadOutputWriter
 import io.airbyte.workload.api.client.WorkloadApiClient
@@ -161,6 +162,8 @@ class WorkloadClient(
                   "destination" -> FailureReason.FailureOrigin.DESTINATION
                   else -> FailureReason.FailureOrigin.AIRBYTE_PLATFORM
                 },
+              ).withFailureType(
+                FailureReason.FailureType.CONFIG_ERROR.takeIf { workload.terminationReason?.startsWith(ACCOUNT_REFUSED_PREFIX) == true },
               ).withInternalMessage(workload.terminationSource)
               .withExternalMessage(
                 workload.terminationReason

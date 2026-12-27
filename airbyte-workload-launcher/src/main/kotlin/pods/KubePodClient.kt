@@ -94,6 +94,8 @@ class KubePodClient(
         orchRuntimeEnvVars = kubeInput.orchestratorRuntimeEnvVars,
         sourceRuntimeEnvVars = kubeInput.sourceRuntimeEnvVars,
         destRuntimeEnvVars = kubeInput.destinationRuntimeEnvVars,
+        sourceCredentialRuntimeImage = kubeInput.sourceCredentialRuntimeImage,
+        runtimeIdentity = kubeInput.runtimeIdentity,
         isFileTransfer = replicationInput.useFileTransfer,
         workspaceId = replicationInput.workspaceId,
         enableAsyncProfiler = enableAsyncProfiler,
@@ -261,6 +263,8 @@ class KubePodClient(
         initContainerReqs = kubeInput.initReqs,
         runtimeEnvVars = kubeInput.runtimeEnvVars,
         workspaceId = kubeInput.workspaceId,
+        credentialRuntimeImage = kubeInput.credentialRuntimeImage,
+        runtimeIdentity = kubeInput.runtimeIdentity,
       )
     try {
       pod = kubePodLauncher.create(pod)

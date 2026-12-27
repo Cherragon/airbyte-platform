@@ -447,6 +447,21 @@ internal class JsonSecretsProcessorTest {
   }
 
   @Test
+  fun `a mask that stands for a whole object with secrets stays as it is`() {
+    val schema =
+      Jsons.deserialize(
+        """
+        {"type":"object","properties":{"authenticationMethod":{"type":"object","oneOf":[
+          {"properties":{"method":{"type":"string","const":"none"}}},
+          {"properties":{"method":{"type":"string","const":"basic"},"password":{"type":"string","airbyte_secret":true}}}]}}}
+        """,
+      )
+    val config = Jsons.jsonNode(mapOf("endpoint" to "http://search:9200", "authenticationMethod" to AirbyteSecretConstants.SECRETS_MASK))
+
+    assertEquals(config, processor.prepareSecretsForOutput(config, schema))
+  }
+
+  @Test
   fun copiesSecretsInNestedNonCombinationNode() {
     val objectMapper = ObjectMapper()
     val source =

@@ -47,6 +47,24 @@ class FileClient(
     }
   }
 
+  /** The trusted copy container runs before this init; hash the original bytes without loading the whole manifest. */
+  fun managedManifestSha256(): String? {
+    val manifest = Path.of(io.airbyte.workers.pod.FileConstants.MANAGED_CONNECTOR_CODE_DIR, "manifest.yaml")
+    if (!Files.isRegularFile(manifest)) return null
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    Files.newInputStream(manifest).use { input ->
+      val buffer = ByteArray(8192)
+      while (true) {
+        val count = input.read(buffer)
+        if (count < 0) break
+        digest.update(buffer, 0, count)
+      }
+    }
+    return java.util.HexFormat
+      .of()
+      .formatHex(digest.digest())
+  }
+
   fun makeNamedPipes(
     sourceDir: String = SOURCE_DIR,
     destDir: String = DEST_DIR,

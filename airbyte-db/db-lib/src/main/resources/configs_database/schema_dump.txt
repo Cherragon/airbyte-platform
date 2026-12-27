@@ -25,6 +25,7 @@ create table "public"."actor" (
   "enable_backfill" boolean not null default false,
   "backfill_start_time" timestamp(6) with time zone,
   "is_draft" boolean not null default false,
+  "configuration_revision" uuid not null default gen_random_uuid(),
   constraint "actor_pkey" primary key ("id")
 );
 create table "public"."actor_catalog" (
@@ -456,6 +457,19 @@ create table "public"."group_member" (
   "created_at" timestamp(6) with time zone not null default current_timestamp,
   constraint "group_member_pkey" primary key ("id"),
   constraint "group_member_group_id_user_id_key" unique ("group_id", "user_id")
+);
+create table "public"."managed_runtime_approval" (
+  "approval_id" varchar(128) not null,
+  "fingerprint" varchar(64) not null,
+  constraint "managed_runtime_approval_pkey" primary key ("approval_id")
+);
+create table "public"."managed_runtime_release" (
+  "release_id" varchar(128) not null,
+  "major" int not null,
+  "version" varchar(64) not null,
+  "repository" varchar(512) not null,
+  "digest" varchar(71) not null,
+  constraint "managed_runtime_release_pkey" primary key ("release_id")
 );
 create table "public"."notification_configuration" (
   "id" uuid not null,

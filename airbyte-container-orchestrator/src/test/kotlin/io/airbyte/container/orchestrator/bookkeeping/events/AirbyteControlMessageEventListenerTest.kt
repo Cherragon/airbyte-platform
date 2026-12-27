@@ -5,12 +5,14 @@
 package io.airbyte.container.orchestrator.bookkeeping.events
 
 import io.airbyte.commons.converters.ConnectorConfigUpdater
+import io.airbyte.commons.json.Jsons
 import io.airbyte.container.orchestrator.bookkeeping.AirbyteMessageOrigin
 import io.airbyte.container.orchestrator.worker.context.ReplicationContext
 import io.airbyte.metrics.MetricAttribute
 import io.airbyte.metrics.MetricClient
 import io.airbyte.metrics.OssMetricsRegistry
 import io.airbyte.metrics.lib.MetricTags
+import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.protocol.models.v0.AirbyteControlConnectorConfigMessage
 import io.airbyte.protocol.models.v0.AirbyteControlMessage
 import io.airbyte.protocol.models.v0.AirbyteMessage
@@ -28,16 +30,18 @@ internal class AirbyteControlMessageEventListenerTest {
   private lateinit var messageEventListener: AirbyteControlMessageEventListener
   private lateinit var connectorConfigUpdater: ConnectorConfigUpdater
   private lateinit var metricClient: MetricClient
+  private val jobConfig = Jsons.jsonNode(mapOf("host" to "db"))
 
   @BeforeEach
   fun setup() {
     connectorConfigUpdater =
       mockk {
         every { updateDestination(any(), any()) } returns Unit
-        every { updateSource(any(), any()) } returns Unit
+        every { updateSource(any(), any(), any()) } returns Unit
       }
     metricClient = mockk(relaxed = true)
-    messageEventListener = AirbyteControlMessageEventListener(connectorConfigUpdater, metricClient)
+    messageEventListener =
+      AirbyteControlMessageEventListener(connectorConfigUpdater, ReplicationInput().withSourceConfiguration(jobConfig), metricClient)
   }
 
   @Test
@@ -109,7 +113,7 @@ internal class AirbyteControlMessageEventListenerTest {
 
     messageEventListener.onApplicationEvent(replicationAirbyteMessageEvent)
 
-    verify(exactly = 1) { connectorConfigUpdater.updateSource(sourceUUID, configObj) }
+    verify(exactly = 1) { connectorConfigUpdater.updateSource(sourceUUID, configObj, jobConfig) }
   }
 
   @Test
@@ -131,7 +135,7 @@ internal class AirbyteControlMessageEventListenerTest {
     messageEventListener.onApplicationEvent(replicationAirbyteMessageEvent)
 
     verify(exactly = 0) { connectorConfigUpdater.updateDestination(any(), any()) }
-    verify(exactly = 0) { connectorConfigUpdater.updateSource(any(), any()) }
+    verify(exactly = 0) { connectorConfigUpdater.updateSource(any(), any(), any()) }
   }
 
   @Test
@@ -218,7 +222,7 @@ internal class AirbyteControlMessageEventListenerTest {
         every { jobId } returns testJobId
       }
 
-    every { connectorConfigUpdater.updateSource(sourceUUID, configObj) } throws RuntimeException("API call failed")
+    every { connectorConfigUpdater.updateSource(sourceUUID, configObj, jobConfig) } throws RuntimeException("API call failed")
 
     val event =
       ReplicationAirbyteMessageEvent(
@@ -230,7 +234,7 @@ internal class AirbyteControlMessageEventListenerTest {
     // Should not throw — failure is caught and logged
     messageEventListener.onApplicationEvent(event)
 
-    verify(exactly = 1) { connectorConfigUpdater.updateSource(sourceUUID, configObj) }
+    verify(exactly = 1) { connectorConfigUpdater.updateSource(sourceUUID, configObj, jobConfig) }
     verify(exactly = 1) {
       metricClient.count(
         metric = OssMetricsRegistry.CONNECTOR_CONFIG_PERSISTENCE_FAILURE,

@@ -15,12 +15,14 @@ import io.airbyte.workers.hydration.SecretHydrationContext
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.jupiter.api.Assertions
-import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import java.util.UUID
 
 class CheckConnectionInputHydratorTest {
-  @Test
-  fun `hydrates from base hydrator and copies expected values over`() {
+  @ParameterizedTest
+  @EnumSource(ActorType::class)
+  fun `hydrates from base hydrator and copies expected values over`(actorType: ActorType) {
     val base: ConnectorSecretsHydrator = mockk()
 
     val hydrator = CheckConnectionInputHydrator(base)
@@ -33,7 +35,7 @@ class CheckConnectionInputHydratorTest {
     val input =
       StandardCheckConnectionInput()
         .withActorContext(ActorContext().withWorkspaceId(workspaceId).withOrganizationId(orgId))
-        .withActorType(ActorType.DESTINATION)
+        .withActorType(actorType)
         .withActorId(UUID.randomUUID())
         .withConnectionConfiguration(unhydratedConfig.value)
 
@@ -43,6 +45,7 @@ class CheckConnectionInputHydratorTest {
         SecretHydrationContext(
           organizationId = orgId,
           workspaceId = workspaceId,
+          isSource = actorType == ActorType.SOURCE,
         ),
       )
     } returns hydratedConfig

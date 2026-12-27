@@ -77,6 +77,19 @@ internal class OAuthConfigSupplierTest {
   }
 
   @Test
+  fun testManagedReferenceNeverUsesWorkspaceOAuthInjection() {
+    val reference =
+      io.airbyte.config.secrets
+        .AccountCredentialReference(UUID.randomUUID(), "gmail.oauth", "value")
+    val config = generateJsonConfig().deepCopy()
+    config.set<JsonNode>("managed", reference.toConfigNode())
+    val actual = oAuthConfigSupplier.injectSourceOAuthParameters(sourceDefinitionId, UUID.randomUUID(), UUID.randomUUID(), clone(config))
+    Assertions.assertEquals(config, actual)
+    verify(exactly = 0) { oAuthService.getSourceOAuthParameterOptional(any(), any()) }
+    assertNoTracking()
+  }
+
+  @Test
   fun testNoOAuthInjectionBecauseEmptyParams() {
     val config: JsonNode = generateJsonConfig()
     val workspaceId = UUID.randomUUID()

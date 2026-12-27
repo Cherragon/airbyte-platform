@@ -5,9 +5,11 @@
 package io.airbyte.server.apis.controllers
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.api.problems.model.generated.ProblemMessageData
 import io.airbyte.api.problems.throwable.generated.BadRequestProblem
 import io.airbyte.api.problems.throwable.generated.ForbiddenProblem
 import io.airbyte.api.problems.throwable.generated.TryAgainLaterConflictProblem
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.api.server.generated.models.CancelCommandRequest
 import io.airbyte.api.server.generated.models.CancelCommandResponse
 import io.airbyte.api.server.generated.models.CheckCommandOutputRequest
@@ -52,6 +54,7 @@ import io.airbyte.config.StreamDescriptor
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.domain.models.auth.AuthorizationResourceNotFoundException
 import io.airbyte.domain.models.auth.WorkspaceAndOrganization
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.services.auth.AuthorizationDataService
 import io.airbyte.domain.services.auth.SavedExecutionAuthorizationDataService
 import io.airbyte.protocol.models.v0.AirbyteCatalog
@@ -1388,5 +1391,26 @@ class CommandApiControllerTest {
 
     assertThrows<BadRequestProblem> { rule.readInput(arrayOf(ConnectCommandOutputRequest(id = " "))) }
     verify { data wasNot Called }
+  }
+
+  @Test
+  fun `a job whose connected account is refused gets a client error with the reason`() {
+    val refused = CredentialBindingRejectedException("Start a new sync.")
+    every { commandService.createCheckCommand(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws refused
+    every { commandService.createDiscoverCommand(any(), any(), any(), any(), any(), any(), any()) } throws refused
+    every { commandService.createReplicateCommand(any(), any(), any(), any(), any(), any(), any()) } throws refused
+
+    listOf(
+      { controller.runCheckCommand(RunCheckCommandRequest(id = TEST_COMMAND_ID, actorId = TEST_ACTOR_ID)) },
+      { controller.runDiscoverCommand(RunDiscoverCommandRequest(id = TEST_COMMAND_ID, actorId = TEST_ACTOR_ID)) },
+      {
+        controller.runReplicateCommand(
+          RunReplicateCommandRequest(id = TEST_COMMAND_ID, connectionId = UUID.randomUUID(), jobId = TEST_JOB_ID, attemptNumber = 0),
+        )
+      },
+    ).forEach { command ->
+      val problem = assertThrows<UnprocessableEntityProblem> { command() }
+      assertEquals("Start a new sync.", (problem.problem.getData() as ProblemMessageData).message)
+    }
   }
 }

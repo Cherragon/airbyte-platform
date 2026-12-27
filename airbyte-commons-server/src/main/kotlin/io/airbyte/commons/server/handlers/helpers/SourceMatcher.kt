@@ -42,6 +42,7 @@ class SourceMatcher(
       sourceId = search.sourceId ?: query.sourceId,
       sourceName = search.sourceName?.takeIf { it.isNotBlank() } ?: query.sourceName,
       workspaceId = search.workspaceId ?: query.workspaceId,
+      credentialBindings = query.credentialBindings,
       icon = query.icon,
       isVersionOverrideApplied = query.isVersionOverrideApplied,
       isEntitled = query.isEntitled,

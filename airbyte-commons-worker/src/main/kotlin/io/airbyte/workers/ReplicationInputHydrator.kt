@@ -31,6 +31,7 @@ import io.airbyte.config.StreamDescriptor
 import io.airbyte.config.helpers.CatalogTransforms.updateCatalogForReset
 import io.airbyte.config.helpers.StateMessageHelper.getState
 import io.airbyte.config.helpers.StateMessageHelper.getTypedState
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
 import io.airbyte.metrics.MetricAttribute
@@ -44,14 +45,17 @@ import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.workers.helper.BackfillHelper
 import io.airbyte.workers.helper.MapperSecretHydrationHelper
 import io.airbyte.workers.helper.ResumableFullRefreshStatsHelper
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.hydration.ConnectorSecretsHydrator
 import io.airbyte.workers.hydration.SecretHydrationContext
+import io.airbyte.workers.hydration.refusedAccountMessage
 import io.airbyte.workers.input.ReplicationInputMapper
 import io.airbyte.workers.models.DeclaredStreamFields
 import io.airbyte.workers.models.JobInput
 import io.airbyte.workers.models.RefreshSchemaActivityOutput
 import io.airbyte.workers.models.ReplicationActivityInput
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.openapitools.client.infrastructure.ClientException
 import secrets.persistence.SecretCoordinateException
 import java.time.Duration
 import java.util.UUID
@@ -79,14 +83,18 @@ class ReplicationInputHydrator(
 
   private fun refreshSecretsReferences(parsed: ReplicationActivityInput) {
     val jobInput =
-      retry {
-        // TODO is this still relevant? Most input computation should be tied to the commands. We should look into how to delete this endpoint.
-        airbyteApiClient.jobsApi.getJobInput(
-          SyncInput(
-            parsed.jobRunConfig!!.jobId.toLong(),
-            parsed.jobRunConfig!!.attemptId.toInt(),
-          ),
-        )
+      try {
+        retry {
+          // TODO is this still relevant? Most input computation should be tied to the commands. We should look into how to delete this endpoint.
+          airbyteApiClient.jobsApi.getJobInput(
+            SyncInput(
+              parsed.jobRunConfig!!.jobId.toLong(),
+              parsed.jobRunConfig!!.attemptId.toInt(),
+            ),
+          )
+        }
+      } catch (e: ClientException) {
+        throw e.refusedAccountMessage()?.let { AccountRefusedException(it, e) } ?: e
       }
 
     if (jobInput != null) {
@@ -94,7 +102,13 @@ class ReplicationInputHydrator(
       if (apiResult.syncInput != null) {
         val syncInput = apiResult.syncInput
 
-        if (syncInput!!.sourceConfiguration != null) {
+        // The server lets this job use only the connected accounts in the input it was created with.
+        val sameAccounts =
+          AccountCredentialReferences.find(syncInput!!.sourceConfiguration) == AccountCredentialReferences.find(parsed.sourceConfiguration)
+        // Managed jobs keep the config and secret coordinates captured with the approved
+        // executable. Refreshing them from a changed source would split grant and use.
+        val managed = parsed.sourceLauncherConfig?.additionalProperties?.containsKey("managedCredentialSelection") == true
+        if (syncInput.sourceConfiguration != null && sameAccounts && !managed) {
           parsed.sourceConfiguration = syncInput.sourceConfiguration
         }
 
@@ -222,7 +236,7 @@ class ReplicationInputHydrator(
     try {
       val sourceConfig =
         InlinedConfigWithSecretRefs(replicationActivityInput.sourceConfiguration!!).toConfigWithRefs()
-      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext)
+      fullSourceConfig = connectorSecretsHydrator.hydrateConfig(sourceConfig, hydrationContext.copy(isSource = true))
     } catch (e: SecretCoordinateException) {
       val attrs =
         mutableListOf(

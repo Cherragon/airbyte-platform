@@ -11,6 +11,7 @@ import io.airbyte.metrics.MetricAttribute
 import io.airbyte.metrics.MetricClient
 import io.airbyte.metrics.OssMetricsRegistry
 import io.airbyte.metrics.lib.MetricTags
+import io.airbyte.persistence.job.models.ReplicationInput
 import io.airbyte.protocol.models.v0.AirbyteControlMessage
 import io.airbyte.protocol.models.v0.AirbyteMessage
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -27,6 +28,7 @@ private val logger = KotlinLogging.logger { }
 @Singleton
 class AirbyteControlMessageEventListener(
   private val connectorConfigUpdater: ConnectorConfigUpdater,
+  private val replicationInput: ReplicationInput,
   private val metricClient: MetricClient,
 ) : ApplicationEventListener<ReplicationAirbyteMessageEvent> {
   override fun onApplicationEvent(event: ReplicationAirbyteMessageEvent): Unit =
@@ -68,7 +70,7 @@ class AirbyteControlMessageEventListener(
     when (msg.type) {
       AirbyteControlMessage.Type.CONNECTOR_CONFIG ->
         try {
-          connectorConfigUpdater.updateSource(ctx.sourceId, msg.connectorConfig.config)
+          connectorConfigUpdater.updateSource(ctx.sourceId, msg.connectorConfig.config, replicationInput.sourceConfiguration)
         } catch (e: Exception) {
           metricClient.count(
             metric = OssMetricsRegistry.CONNECTOR_CONFIG_PERSISTENCE_FAILURE,

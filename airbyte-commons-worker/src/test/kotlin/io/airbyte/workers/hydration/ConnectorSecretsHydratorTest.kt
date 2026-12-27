@@ -5,6 +5,7 @@
 package io.airbyte.workers.hydration
 
 import com.fasterxml.jackson.databind.node.POJONode
+import com.fasterxml.jackson.databind.node.TextNode
 import io.airbyte.api.client.AirbyteApiClient
 import io.airbyte.api.client.generated.SecretsPersistenceConfigApi
 import io.airbyte.api.client.model.generated.ScopeType
@@ -14,12 +15,15 @@ import io.airbyte.api.client.model.generated.SecretPersistenceType
 import io.airbyte.api.client.model.generated.SecretStorageIdRequestBody
 import io.airbyte.api.client.model.generated.SecretStorageRead
 import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.ConfigWithSecretReferences
+import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.SecretCoordinate
 import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.config.secrets.SecretsRepositoryReader
 import io.airbyte.config.secrets.persistence.RuntimeSecretPersistenceFactory
 import io.airbyte.config.secrets.persistence.SecretPersistence
+import io.airbyte.config.secrets.toConfigWithRefs
 import io.airbyte.workers.helper.toConfigModel
 import io.mockk.Called
 import io.mockk.clearAllMocks
@@ -303,4 +307,46 @@ class ConnectorSecretsHydratorTest {
 
   private fun hydratorForRelease(environment: SecretPersistence) =
     ConnectorSecretsHydrator(mockk(), mockk(), true, environment, runtimeSecretPersistenceFactory)
+
+  private val account = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password")
+  private val accountConfig =
+    InlinedConfigWithSecretRefs(Jsons.jsonNode(mapOf("host" to "db", "password" to account.toConfigNode()))).toConfigWithRefs()
+
+  private fun hydratorFor(accountCredentialHydrator: AccountCredentialHydrator?): ConnectorSecretsHydrator {
+    val secretsRepositoryReader: SecretsRepositoryReader = mockk()
+    every { secretsRepositoryReader.hydrateConfig(any(), any<Map<UUID?, SecretPersistence>>()) } answers {
+      val config = firstArg<ConfigWithSecretReferences>()
+      Assertions.assertTrue(config.referencedSecrets.isEmpty(), "A connected account must not be looked up in secret storage")
+      config.originalConfig
+    }
+    return ConnectorSecretsHydrator(
+      secretsRepositoryReader,
+      mockk(),
+      false,
+      environmentSecretPersistence,
+      runtimeSecretPersistenceFactory,
+      accountCredentialHydrator,
+    )
+  }
+
+  @Test
+  fun `a source's connected account is filled in by the credential authority`() {
+    val hydrator = hydratorFor { references -> references.mapValues { TextNode.valueOf(it.value.part + "-value") } }
+
+    val result = hydrator.hydrateConfig(accountConfig, SecretHydrationContext(UUID.randomUUID(), UUID.randomUUID(), isSource = true))
+
+    Assertions.assertEquals(Jsons.jsonNode(mapOf("host" to "db", "password" to "password-value")), result)
+  }
+
+  @Test
+  fun `a connected account never reaches a destination or a process that cannot collect it`() {
+    val context = SecretHydrationContext(UUID.randomUUID(), UUID.randomUUID())
+
+    Assertions.assertThrows(IllegalStateException::class.java) {
+      hydratorFor { error("must not be asked") }.hydrateConfig(accountConfig, context)
+    }
+    Assertions.assertThrows(IllegalStateException::class.java) {
+      hydratorFor(null).hydrateConfig(accountConfig, context.copy(isSource = true))
+    }
+  }
 }

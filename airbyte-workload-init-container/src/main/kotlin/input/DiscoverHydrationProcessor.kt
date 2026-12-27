@@ -4,6 +4,7 @@
 
 package io.airbyte.initContainer.input
 
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.initContainer.hydration.DiscoverCatalogInputHydrator
 import io.airbyte.initContainer.serde.ObjectSerializer
 import io.airbyte.initContainer.system.FileClient
@@ -66,6 +67,10 @@ class DiscoverHydrationProcessor(
       FileConstants.CONNECTION_CONFIGURATION_FILE,
       serializer.serialize(hydrated.connectionConfiguration),
     )
+
+    // Only the connector needs the values of a connected account. The sidecar gets the references.
+    hydrated.connectionConfiguration =
+      AccountCredentialReferences.restoreAll(parsed.discoverCatalogInput.connectionConfiguration, hydrated.connectionConfiguration)
 
     fileClient.writeInputFile(
       FileConstants.SIDECAR_INPUT_FILE,

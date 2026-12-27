@@ -6,13 +6,17 @@ package io.airbyte.workers.temporal.workflows
 
 import io.airbyte.commons.temporal.TemporalConstants
 import io.airbyte.commons.temporal.WorkflowClientWrapped
+import io.airbyte.commons.temporal.scheduling.CheckCommandApiInput
 import io.airbyte.commons.temporal.scheduling.CheckCommandInput
+import io.airbyte.commons.temporal.scheduling.ConnectorCommandInput
 import io.airbyte.commons.temporal.scheduling.ConnectorCommandWorkflow
 import io.airbyte.commons.temporal.scheduling.DiscoverCommandInput
+import io.airbyte.commons.temporal.scheduling.ReplicationCommandApiInput
 import io.airbyte.config.ConnectorJobOutput
 import io.airbyte.config.FailureReason
 import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.StandardDiscoverCatalogInput
+import io.airbyte.config.StandardSyncSummary
 import io.airbyte.micronaut.temporal.TemporalProxyHelper
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.JobRunConfig
@@ -23,6 +27,7 @@ import io.airbyte.workers.commands.DiscoverCommandV2
 import io.airbyte.workers.commands.ReplicationCommand
 import io.airbyte.workers.commands.SpecCommand
 import io.airbyte.workers.commands.SpecCommandV2
+import io.airbyte.workers.temporal.scheduling.SyncCheckConnectionResult
 import io.airbyte.workers.workload.WorkspaceNotFoundException
 import io.micronaut.context.BeanRegistration
 import io.mockk.every
@@ -45,6 +50,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.openapitools.client.infrastructure.ClientError
+import org.openapitools.client.infrastructure.ClientException
 import java.util.UUID
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -288,4 +295,53 @@ class ConnectorCommandWorkflowTest {
     // Verify that cancel was called on the command
     verify(timeout = 5000) { checkCommand.cancel(workloadId) }
   }
+
+  @Test
+  fun `a sync whose account was refused fails for good with the server's explanation`() {
+    every { replicationCommand.start(any(), any()) } throws refusal("Start a new sync.")
+    every { replicationCommand.getAwaitDuration() } returns 1.minutes
+
+    val result = run(ReplicationCommandApiInput(ReplicationCommandApiInput.ReplicationApiInput(UUID.randomUUID(), "1", 0, null)))
+
+    // The connection workflow stops retrying when the first failure is a configuration error.
+    assertEquals(StandardSyncSummary.ReplicationStatus.FAILED, result.replicate.standardSyncSummary.status)
+    val failure = result.replicate.failures.single()
+    assertEquals(FailureReason.FailureType.CONFIG_ERROR, failure.failureType)
+    assertEquals(FailureReason.FailureOrigin.SOURCE, failure.failureOrigin)
+    assertEquals("Start a new sync.", failure.externalMessage)
+    assertFalse(failure.retryable)
+  }
+
+  @Test
+  fun `a check whose account was refused fails with the server's explanation`() {
+    every { checkCommandThroughApi.start(any(), any()) } throws refusal("Reconnect the account.")
+    every { checkCommandThroughApi.getAwaitDuration() } returns 1.minutes
+
+    val result = run(CheckCommandApiInput(CheckCommandApiInput.CheckConnectionApiInput(UUID.randomUUID(), "1", 0)))
+
+    assertTrue(SyncCheckConnectionResult.isOutputFailed(result))
+    assertEquals(FailureReason.FailureType.CONFIG_ERROR, result.failureReason.failureType)
+    assertEquals("Reconnect the account.", result.failureReason.externalMessage)
+  }
+
+  @Test
+  fun `other client errors still fail the workflow`() {
+    // An invalid request is also a 422, but it carries no explanation for the user.
+    for (error in listOf(ClientException("", 404), ClientException("", 422, ClientError<Any>(body = """{"message":"bad"}""", statusCode = 422)))) {
+      every { checkCommandThroughApi.start(any(), any()) } throws error
+      every { checkCommandThroughApi.getAwaitDuration() } returns 1.minutes
+
+      assertThrows<WorkflowFailedException> {
+        run(CheckCommandApiInput(CheckCommandApiInput.CheckConnectionApiInput(UUID.randomUUID(), "1", 0)))
+      }
+    }
+  }
+
+  private fun refusal(message: String) =
+    ClientException("Client error : 422", 422, ClientError<Any>(body = """{"status":422,"data":{"message":"$message"}}""", statusCode = 422))
+
+  private fun run(input: ConnectorCommandInput) =
+    WorkflowClientWrapped(client, mockk(relaxed = true))
+      .newWorkflowStub(ConnectorCommandWorkflow::class.java, WorkflowOptions.newBuilder().setTaskQueue(QUEUE_NAME).build())
+      .run(input)
 }

@@ -51,6 +51,7 @@ import io.airbyte.config.StandardCheckConnectionOutput
 import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.toModel
 import io.airbyte.protocol.models.Jsons
+import io.airbyte.server.apis.reportingRefusedAccounts
 import io.airbyte.server.apis.requireBody
 import io.airbyte.server.auth.CancelCommandRule
 import io.airbyte.server.auth.CheckCommandRule
@@ -315,18 +316,20 @@ class CommandApiController(
     // Record the request with the sanitized config as commandInput (logging/auditing)
     val commandInputRequest = if (sanitizedConfig != null) runCheckCommandRequest.copy(config = sanitizedConfig) else runCheckCommandRequest
 
-    commandService.createCheckCommand(
-      commandId = runCheckCommandRequest.id,
-      actorId = runCheckCommandRequest.actorId,
-      actorDefinitionId = runCheckCommandRequest.actorDefinitionId,
-      workspaceId = runCheckCommandRequest.workspaceId,
-      configuration = sanitizedConfig,
-      jobId = runCheckCommandRequest.jobId,
-      attemptNumber = runCheckCommandRequest.attemptNumber?.toLong(),
-      workloadPriority = priority,
-      signalInput = runCheckCommandRequest.signalInput,
-      commandInput = CommonsJsons.jsonNode(commandInputRequest),
-    )
+    reportingRefusedAccounts {
+      commandService.createCheckCommand(
+        commandId = runCheckCommandRequest.id,
+        actorId = runCheckCommandRequest.actorId,
+        actorDefinitionId = runCheckCommandRequest.actorDefinitionId,
+        workspaceId = runCheckCommandRequest.workspaceId,
+        configuration = sanitizedConfig,
+        jobId = runCheckCommandRequest.jobId,
+        attemptNumber = runCheckCommandRequest.attemptNumber?.toLong(),
+        workloadPriority = priority,
+        signalInput = runCheckCommandRequest.signalInput,
+        commandInput = CommonsJsons.jsonNode(commandInputRequest),
+      )
+    }
 
     return RunCheckCommandResponse(id = runCheckCommandRequest.id)
   }
@@ -359,15 +362,17 @@ class CommandApiController(
   ): RunDiscoverCommandResponse {
     val runDiscoverCommandRequest = runDiscoverCommandRequestBody.requireBody()
     val priority: WorkloadPriority = runDiscoverCommandRequest.priority?.toWorkloadPriority() ?: WorkloadPriority.DEFAULT
-    commandService.createDiscoverCommand(
-      commandId = runDiscoverCommandRequest.id,
-      actorId = runDiscoverCommandRequest.actorId,
-      jobId = runDiscoverCommandRequest.jobId,
-      attemptNumber = runDiscoverCommandRequest.attemptNumber?.toLong(),
-      workloadPriority = priority,
-      signalInput = runDiscoverCommandRequest.signalInput,
-      commandInput = CommonsJsons.jsonNode(runDiscoverCommandRequest),
-    )
+    reportingRefusedAccounts {
+      commandService.createDiscoverCommand(
+        commandId = runDiscoverCommandRequest.id,
+        actorId = runDiscoverCommandRequest.actorId,
+        jobId = runDiscoverCommandRequest.jobId,
+        attemptNumber = runDiscoverCommandRequest.attemptNumber?.toLong(),
+        workloadPriority = priority,
+        signalInput = runDiscoverCommandRequest.signalInput,
+        commandInput = CommonsJsons.jsonNode(runDiscoverCommandRequest),
+      )
+    }
     return RunDiscoverCommandResponse(id = runDiscoverCommandRequest.id)
   }
 
@@ -380,23 +385,25 @@ class CommandApiController(
     @Body runReplicateCommandRequestBody: RunReplicateCommandRequest?,
   ): RunReplicateCommandResponse {
     val runReplicateCommandRequest = runReplicateCommandRequestBody.requireBody()
-    commandService.createReplicateCommand(
-      commandId = runReplicateCommandRequest.id,
-      connectionId = runReplicateCommandRequest.connectionId,
-      appliedCatalogDiff = runReplicateCommandRequest.appliedCatalogDiff?.toDomain(),
-      jobId = runReplicateCommandRequest.jobId,
-      attemptNumber = runReplicateCommandRequest.attemptNumber.toLong(),
-      signalInput = runReplicateCommandRequest.signalInput,
-      commandInput =
-        Jsons.jsonNode(
-          ReplicationCommandApiInput.ReplicationApiInput(
-            connectionId = runReplicateCommandRequest.connectionId,
-            jobId = runReplicateCommandRequest.jobId,
-            attemptId = runReplicateCommandRequest.attemptNumber.toLong(),
-            appliedCatalogDiff = runReplicateCommandRequest.appliedCatalogDiff?.toDomain(),
+    reportingRefusedAccounts {
+      commandService.createReplicateCommand(
+        commandId = runReplicateCommandRequest.id,
+        connectionId = runReplicateCommandRequest.connectionId,
+        appliedCatalogDiff = runReplicateCommandRequest.appliedCatalogDiff?.toDomain(),
+        jobId = runReplicateCommandRequest.jobId,
+        attemptNumber = runReplicateCommandRequest.attemptNumber.toLong(),
+        signalInput = runReplicateCommandRequest.signalInput,
+        commandInput =
+          Jsons.jsonNode(
+            ReplicationCommandApiInput.ReplicationApiInput(
+              connectionId = runReplicateCommandRequest.connectionId,
+              jobId = runReplicateCommandRequest.jobId,
+              attemptId = runReplicateCommandRequest.attemptNumber.toLong(),
+              appliedCatalogDiff = runReplicateCommandRequest.appliedCatalogDiff?.toDomain(),
+            ),
           ),
-        ),
-    )
+      )
+    }
     return RunReplicateCommandResponse(id = runReplicateCommandRequest.id)
   }
 

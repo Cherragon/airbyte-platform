@@ -24,6 +24,7 @@ import io.airbyte.workload.api.domain.LongRunningWorkloadRequest
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadClaimRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.airbyte.workload.api.domain.WorkloadHeartbeatRequest
 import io.airbyte.workload.api.domain.WorkloadLaunchedRequest
@@ -136,6 +137,7 @@ class WorkloadIdRule(
       is WorkloadClaimRequest -> WorkloadIdInput(value.workloadId, value.dataplaneId)
       is WorkloadLaunchedRequest -> WorkloadIdInput(value.workloadId)
       is WorkloadHeartbeatRequest -> WorkloadIdInput(value.workloadId)
+      is WorkloadCredentialsOpenRequest -> WorkloadIdInput(value.workloadId)
       else -> throw BadRequestProblem()
     }
 

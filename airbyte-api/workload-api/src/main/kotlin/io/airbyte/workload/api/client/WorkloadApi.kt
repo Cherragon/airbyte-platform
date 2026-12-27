@@ -13,6 +13,8 @@ import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadClaimRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadDepthResponse
 import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.airbyte.workload.api.domain.WorkloadHeartbeatRequest
@@ -89,6 +91,11 @@ interface WorkloadApi {
   fun dataplaneLogUploadAuthorization(
     @Body dataplaneLogUploadAuthorizationRequest: DataplaneLogUploadAuthorizationRequest,
   ): Call<LogUploadAuthorization>
+
+  @POST("credentials/open")
+  fun workloadCredentialsOpen(
+    @Body workloadCredentialsOpenRequest: WorkloadCredentialsOpenRequest,
+  ): Call<WorkloadCredentialsOpenResponse>
 
   @PUT("heartbeat")
   fun workloadHeartbeat(

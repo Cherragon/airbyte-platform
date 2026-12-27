@@ -808,7 +808,8 @@ object SecretsHelpers {
       config: JsonNode,
       spec: JsonNode,
     ): JsonNode {
-      var configCopy = Jsons.clone(config)
+      // Credentials from the external authority can fill fields that the spec does not declare secret.
+      var configCopy = AccountCredentialReferences.mask(Jsons.clone(config))
       val secretPaths = getSortedSecretPaths(spec)
       secretPaths.forEach { path ->
         getExpandedPaths(configCopy, path).forEach { expandedPath ->

@@ -22,6 +22,7 @@ import io.airbyte.config.FailureReason
 import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.StandardCheckConnectionOutput
 import io.airbyte.config.StandardDiscoverCatalogInput
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.protocol.models.v0.AirbyteCatalog
 import io.airbyte.protocol.models.v0.AirbyteConnectionStatus
 import io.airbyte.protocol.models.v0.AirbyteMessage
@@ -290,10 +291,18 @@ class ConnectorMessageProcessor(
         logger.info { "Optional control message present. Updating..." }
         when (actorType) {
           ActorType.SOURCE ->
-            connectorConfigUpdater.updateSource(
-              actorId,
-              optionalConfigMsg.get().config,
-            )
+            try {
+              connectorConfigUpdater.updateSource(
+                actorId,
+                optionalConfigMsg.get().config,
+                inputConfig,
+              )
+            } catch (e: Exception) {
+              // A source with a connected account cannot be changed by its connector. The result of the job still counts.
+              if (AccountCredentialReferences.find(inputConfig).isEmpty()) throw e
+              logger.warn { "The config update of source $actorId was not saved (${e.javaClass.simpleName})." }
+              return
+            }
 
           ActorType.DESTINATION ->
             connectorConfigUpdater.updateDestination(

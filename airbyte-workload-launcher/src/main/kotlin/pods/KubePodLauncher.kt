@@ -19,11 +19,14 @@ import io.airbyte.workers.exception.KubeCommandType
 import io.airbyte.workers.models.InitContainerConstants
 import io.airbyte.workload.launcher.constants.ContainerConstants
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.FABRIC8_COMPLETED_REASON_VALUE
+import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.INIT_CONTAINER_NAMES
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.KUBECTL_COMPLETED_VALUE
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.KUBECTL_PHASE_FIELD_NAME
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.MAX_DELETION_TIMEOUT
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.VALID_INIT_CONTAINER_EXIT_CODES
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.fabric8.kubernetes.api.model.ContainerState
+import io.fabric8.kubernetes.api.model.ContainerStatus
 import io.fabric8.kubernetes.api.model.DeletionPropagation
 import io.fabric8.kubernetes.api.model.Pod
 import io.fabric8.kubernetes.api.model.PodList
@@ -93,9 +96,7 @@ class KubePodLauncher(
                     return@waitUntilCondition true
                   }
 
-                  p.status.initContainerStatuses.isNotEmpty() &&
-                    p.status.initContainerStatuses[0]
-                      .state.terminated != null
+                  p.decisiveInitStatus()?.state?.terminated != null
                 } ?: false
               },
               waitDuration.toMinutes(),
@@ -108,10 +109,7 @@ class KubePodLauncher(
     handleImagePullErrors(imagePullErrors, pod, failOnImagePullBackoff)
 
     val containerState =
-      initializedPod
-        .status
-        .initContainerStatuses[0]
-        .state
+      initializedPod.decisiveInitStatus()!!.state
 
     if (containerState.terminated == null) {
       throw TimeoutException(
@@ -120,22 +118,13 @@ class KubePodLauncher(
       )
     }
 
-    val initContainerExitCode =
-      initializedPod.status.initContainerStatuses[0]
-        .state.terminated.exitCode
-
-    val terminationReason =
-      initializedPod
-        .status
-        .initContainerStatuses[0]
-        .state
-        .terminated
-        .reason
+    val initContainerExitCode = containerState.terminated.exitCode
+    val terminationReason = containerState.terminated.reason
 
     if (terminationReason != FABRIC8_COMPLETED_REASON_VALUE && !VALID_INIT_CONTAINER_EXIT_CODES.contains(initContainerExitCode)) {
       throw RuntimeException(
         "Init container for Pod: ${pod.fullResourceName} did not complete successfully. " +
-          "Actual termination reason: $terminationReason.",
+          "Actual termination reason: $terminationReason. ${containerState.terminated.message.orEmpty()}".trimEnd(),
       )
     }
   }
@@ -161,11 +150,7 @@ class KubePodLauncher(
                   return@waitUntilCondition true
                 }
 
-                (
-                  p.status.initContainerStatuses.isNotEmpty() &&
-                    p.status.initContainerStatuses[0]
-                      .state.waiting == null
-                )
+                p.decisiveInitStatus()?.let { it.state.waiting == null } ?: false
               },
               waitDuration.toMinutes(),
               TimeUnit.MINUTES,
@@ -177,10 +162,7 @@ class KubePodLauncher(
     handleImagePullErrors(imagePullErrors, pod, failOnImagePullBackoff)
 
     val containerState: ContainerState =
-      initializedPod
-        .status
-        .initContainerStatuses[0]
-        .state
+      initializedPod.decisiveInitStatus()!!.state
 
     if (containerState.running == null) {
       throw RuntimeException(
@@ -304,6 +286,15 @@ class KubePodLauncher(
   }
 
   /**
+   * Init containers run in order, so the first one that failed, or else the last one, decides when they are done.
+   * Only Airbyte's own count. The cluster may add others, such as a sidecar that never ends.
+   */
+  private fun Pod.decisiveInitStatus(): ContainerStatus? {
+    val statuses = status?.initContainerStatuses.orEmpty().filter { it.name in INIT_CONTAINER_NAMES }
+    return statuses.firstOrNull { (it.state?.terminated?.exitCode ?: 0) != 0 } ?: statuses.lastOrNull()
+  }
+
+  /**
    * Checks that the pod's main container(s) are in a terminal state.
    */
   private fun isTerminal(pod: Pod?): Boolean {
@@ -312,13 +303,9 @@ class KubePodLauncher(
       return false
     }
 
-    val hasInitContainerStatus = pod.status.initContainerStatuses.isNotEmpty()
-    if (!hasInitContainerStatus) {
-      return false
-    }
-
     val initContainerExitCode =
-      pod.status.initContainerStatuses[0]
+      pod
+        .decisiveInitStatus()
         ?.state
         ?.terminated
         ?.exitCode
@@ -412,6 +399,7 @@ class KubePodLauncher(
     const val FABRIC8_COMPLETED_REASON_VALUE = "Completed"
     const val KUBECTL_PHASE_FIELD_NAME = "status.phase"
     const val MAX_DELETION_TIMEOUT = 45L
+    val INIT_CONTAINER_NAMES = setOf(CredentialRuntime.COPY_CONTAINER_NAME, ContainerConstants.INIT_CONTAINER_NAME)
 
     val VALID_INIT_CONTAINER_EXIT_CODES =
       setOf(

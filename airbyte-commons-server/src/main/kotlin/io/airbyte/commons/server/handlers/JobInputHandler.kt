@@ -45,6 +45,8 @@ import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.shared.NetworkSecurityTokenKey
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.Context
@@ -82,6 +84,7 @@ open class JobInputHandler(
   private val apiPojoConverters: ApiPojoConverters,
   private val scopedConfigurationService: ScopedConfigurationService,
   private val secretReferenceService: SecretReferenceService,
+  private val credentialProfiles: CredentialProfileCatalogue,
 ) {
   /**
    * Generate a job input.
@@ -96,6 +99,7 @@ open class JobInputHandler(
       val config = getJobSyncConfig(jobId, job.config)
 
       var sourceVersion: ActorDefinitionVersion? = null
+      var sourceCredentialSelection: JsonNode? = null
 
       val connectionId = UUID.fromString(job.scope)
       val standardSync = connectionService.getStandardSync(connectionId)
@@ -119,9 +123,18 @@ open class JobInputHandler(
             source.workspaceId,
             source.sourceId,
           )
-        val sourceConfiguration = getSourceConfiguration(source)
-        val sourceConfigWithInlinedRefs: JsonNode = sourceConfiguration.toInlined().value
-        attemptSyncConfig.sourceConfiguration = sourceConfigWithInlinedRefs
+        sourceCredentialSelection =
+          credentialProfiles.verifyJobSelection(
+            config.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION],
+            source,
+            checkNotNull(sourceVersion),
+            ActorDefinitionVersionHelper.getDockerImageName(checkNotNull(sourceVersion)),
+            pinSourceConfiguration = true,
+          )
+        attemptSyncConfig.sourceConfiguration = sourceCredentialSelection?.let { selection ->
+          val inlined = credentialProfiles.inlinedConfiguration(source, selection)
+          configInjector.injectConfig(inlined, source.sourceDefinitionId)
+        } ?: getSourceConfiguration(source).toInlined().value
       } else if (ConfigType.RESET_CONNECTION == jobConfigType) {
         val resetConnection = job.config.resetConnection
         val resetSourceConfiguration = resetConnection.resetSourceConfiguration
@@ -152,6 +165,7 @@ open class JobInputHandler(
           sourceVersion,
           attemptSyncConfig.sourceConfiguration,
           sourceDefinitionName,
+          sourceCredentialSelection,
         )
 
       val destinationLauncherConfig =
@@ -201,6 +215,9 @@ open class JobInputHandler(
 
       saveAttemptSyncConfig(jobId, attempt, connectionId, attemptSyncConfig)
       return JobInput(jobRunConfig, sourceLauncherConfig, destinationLauncherConfig, syncInput)
+    } catch (e: CredentialBindingRejectedException) {
+      // Trying again cannot help, so callers need to see the refusal itself.
+      throw e
     } catch (e: Exception) {
       throw RetryableException(e)
     }
@@ -304,6 +321,11 @@ open class JobInputHandler(
         .withIsDestinationCustomConnector(refreshConfig.isDestinationCustomConnector)
         .withWebhookOperationConfigs(refreshConfig.webhookOperationConfigs)
         .withWorkspaceId(refreshConfig.workspaceId)
+        .also { sync ->
+          refreshConfig.additionalProperties[CredentialProfileCatalogue.JOB_SELECTION]?.let {
+            sync.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
+          }
+        }
     } else {
       throw IllegalStateException(
         String.format(
@@ -339,6 +361,7 @@ open class JobInputHandler(
     @Nullable sourceVersion: ActorDefinitionVersion?,
     sourceConfiguration: JsonNode,
     sourceDefinitionName: String?,
+    sourceCredentialSelection: JsonNode?,
   ): IntegrationLauncherConfig {
     val configReplacer = ConfigReplacer()
 
@@ -348,11 +371,13 @@ open class JobInputHandler(
         .withAttemptId(attempt.toLong())
         .withConnectionId(connectionId)
         .withWorkspaceId(config.workspaceId)
-        .withDockerImage(config.sourceDockerImage)
+        .withDockerImage(sourceCredentialSelection?.path("pinnedSourceImage")?.textValue() ?: config.sourceDockerImage)
+        .withCredentialRuntimeImage(sourceCredentialSelection?.path("runtimeImage")?.textValue())
         .withConnectorDefinitionName(sourceDefinitionName)
         .withProtocolVersion(config.sourceProtocolVersion)
         .withIsCustomConnector(config.isSourceCustomConnector)
 
+    sourceCredentialSelection?.let { sourceLauncherConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) }
     if (sourceVersion != null) {
       sourceLauncherConfig.allowedHosts = configReplacer.getAllowedHosts(sourceVersion.allowedHosts, sourceConfiguration)
     }

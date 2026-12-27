@@ -58,6 +58,7 @@ import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.helpers.FieldGenerator
 import io.airbyte.config.helpers.StateMessageHelper.getState
 import io.airbyte.config.helpers.StateMessageHelper.getTypedState
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.metrics.MetricClient
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.JobRunConfig
@@ -65,6 +66,7 @@ import io.airbyte.workers.helper.BackfillHelper
 import io.airbyte.workers.helper.CatalogDiffConverter.toDomain
 import io.airbyte.workers.helper.MapperSecretHydrationHelper
 import io.airbyte.workers.helper.ResumableFullRefreshStatsHelper
+import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workers.hydration.ConnectorSecretsHydrator
 import io.airbyte.workers.input.ReplicationInputMapper
 import io.airbyte.workers.models.JobInput
@@ -82,8 +84,11 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import org.openapitools.client.infrastructure.ClientError
+import org.openapitools.client.infrastructure.ClientException
 import java.util.Optional
 import java.util.UUID
 
@@ -229,6 +234,41 @@ internal class ReplicationInputHydratorTest {
         .streams[0]
         .stream.name,
     )
+  }
+
+  @Test
+  fun `a sync keeps the connected account it was approved for when the source changes afterwards`() {
+    mockNonRefresh()
+
+    fun using(account: UUID) = Jsons.jsonNode(mapOf("username" to AccountCredentialReference(account, "postgres.login", "username").toConfigNode()))
+    val queued = using(UUID.randomUUID())
+    mockJobInputForSecretRefresh(currentSourceConfiguration = using(UUID.randomUUID()))
+    val input = getDefaultReplicationActivityInputForTest(false).also { it.sourceConfiguration = queued }
+
+    replicationInputHydrator.getHydratedReplicationInput(input)
+
+    assertEquals(queued, input.sourceConfiguration)
+  }
+
+  @Test
+  fun `a managed sync keeps the configuration it was approved with even when the account is the same`() {
+    mockNonRefresh()
+
+    val account = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode()
+
+    fun using(host: String) = Jsons.jsonNode(mapOf("username" to account, "host" to host))
+    mockJobInputForSecretRefresh(currentSourceConfiguration = using("changed"))
+
+    fun hydrate(managed: Boolean): ReplicationActivityInput {
+      val launcher = IntegrationLauncherConfig()
+      if (managed) launcher.setAdditionalProperty("managedCredentialSelection", Jsons.emptyObject())
+      return getDefaultReplicationActivityInputForTest(false)
+        .copy(sourceConfiguration = using("queued"), sourceLauncherConfig = launcher)
+        .also { replicationInputHydrator.getHydratedReplicationInput(it) }
+    }
+
+    assertEquals(using("queued"), hydrate(managed = true).sourceConfiguration)
+    assertEquals(using("changed"), hydrate(managed = false).sourceConfiguration)
   }
 
   @Test
@@ -987,7 +1027,36 @@ internal class ReplicationInputHydratorTest {
       .containsExactlyInAnyOrderElementsOf(expectedRequest.streamMetadata)
   }
 
-  private fun mockJobInputForSecretRefresh() {
+  @Test
+  fun `a sync whose account changed while it was queued is refused with the server's explanation`() {
+    every { jobsApi.getJobInput(any()) } throws unprocessable("""{"status":422,"data":{"message":"Start a new sync."}}""")
+
+    val refusal =
+      assertThrows<AccountRefusedException> {
+        replicationInputHydrator.getHydratedReplicationInput(getDefaultReplicationActivityInputForTest(supportsRefresh = false))
+      }
+
+    assertEquals("Start a new sync.", refusal.message)
+    verify(exactly = 0) { connectorSecretsHydrator.hydrateConfig(any(), any()) }
+  }
+
+  @Test
+  fun `other client errors are not reported as a refused account`() {
+    // An invalid request is also a 422, but it carries no explanation for the user.
+    for (error in listOf(ClientException("", 404), unprocessable("""{"message":"bad"}"""))) {
+      every { jobsApi.getJobInput(any()) } throws error
+
+      val thrown =
+        assertThrows<ClientException> {
+          replicationInputHydrator.getHydratedReplicationInput(getDefaultReplicationActivityInputForTest(supportsRefresh = false))
+        }
+      assertEquals(error, thrown)
+    }
+  }
+
+  private fun unprocessable(body: String) = ClientException("Client error : 422", 422, ClientError<Any>(body = body, statusCode = 422))
+
+  private fun mockJobInputForSecretRefresh(currentSourceConfiguration: JsonNode = emptyObject()) {
     every { jobsApi.getJobInput(any()) } returns
       mockk<JobInput> {
         every { destinationLauncherConfig } returns
@@ -1003,7 +1072,7 @@ internal class ReplicationInputHydratorTest {
         every { syncInput } returns
           mockk<StandardSyncInput>(relaxed = true) {
             every { namespaceDefinition } returns JobSyncConfig.NamespaceDefinitionType.CUSTOMFORMAT
-            every { sourceConfiguration } returns Jsons.jsonNode(emptyMap<String, Any>())
+            every { sourceConfiguration } returns currentSourceConfiguration
             every { destinationConfiguration } returns Jsons.jsonNode(emptyMap<String, Any>())
           }
         every { jobRunConfig } returns mockk<JobRunConfig>(relaxed = true)

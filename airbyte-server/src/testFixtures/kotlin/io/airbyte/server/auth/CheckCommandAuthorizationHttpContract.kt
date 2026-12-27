@@ -276,6 +276,7 @@ abstract class CheckCommandAuthorizationHttpContract {
             workspaceService = workspaces,
             secretSanitizer = mockk(),
             configurationUpdate = mockk(),
+            sourceCredentialBindings = mockk(),
             sourceService = mockk(),
             destinationService = mockk(),
             actorDefinitionVersionHelper = mockk(),

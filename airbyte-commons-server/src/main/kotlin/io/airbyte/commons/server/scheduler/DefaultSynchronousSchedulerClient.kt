@@ -32,6 +32,7 @@ import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.persistence.job.errorreporter.ConnectorJobReportingContext
 import io.airbyte.persistence.job.errorreporter.JobErrorReporter
@@ -58,6 +59,7 @@ class DefaultSynchronousSchedulerClient(
   private val configInjector: ConfigInjector,
   private val contextBuilder: ContextBuilder,
   private val secretReferenceService: SecretReferenceService,
+  private val credentialProfiles: CredentialProfileCatalogue,
 ) : SynchronousSchedulerClient {
   override fun createSourceCheckConnectionJob(
     source: SourceConnection,
@@ -66,13 +68,18 @@ class DefaultSynchronousSchedulerClient(
     resourceRequirements: ResourceRequirements?,
   ): SynchronousResponse<StandardCheckConnectionOutput> {
     val dockerImage = getDockerImageName(sourceVersion)
+    val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
     val configWithOauthParams =
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        source.sourceDefinitionId,
-        source.sourceId,
-        source.workspaceId,
-        source.configuration,
-      )
+      if (selection != null) {
+        source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
+      } else {
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          source.sourceDefinitionId,
+          source.sourceId,
+          source.workspaceId,
+          source.configuration,
+        )
+      }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
 
     val sourceConfig =
@@ -91,7 +98,9 @@ class DefaultSynchronousSchedulerClient(
         .withActorType(ActorType.SOURCE)
         .withActorId(source.sourceId)
         .withConnectionConfiguration(sourceConfig)
-        .withDockerImage(dockerImage)
+        .withDockerImage(selection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+        .withCredentialRuntimeImage(selection?.path("runtimeImage")?.textValue())
+        .also { launcher -> selection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withIsCustomConnector(isCustomConnector)
         .withResourceRequirements(resourceRequirements)
@@ -175,13 +184,18 @@ class DefaultSynchronousSchedulerClient(
     priority: WorkloadPriority?,
   ): SynchronousResponse<UUID> {
     val dockerImage = getDockerImageName(sourceVersion)
+    val selection = credentialProfiles.jobSelection(source, sourceVersion, dockerImage)
     val configWithOauthParams =
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        source.sourceDefinitionId,
-        source.sourceId,
-        source.workspaceId,
-        source.configuration,
-      )
+      if (selection != null) {
+        source.configuration.deepCopy<com.fasterxml.jackson.databind.JsonNode>()
+      } else {
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          source.sourceDefinitionId,
+          source.sourceId,
+          source.workspaceId,
+          source.configuration,
+        )
+      }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
 
     val sourceConfig =
@@ -194,7 +208,9 @@ class DefaultSynchronousSchedulerClient(
     val jobDiscoverCatalogConfig =
       JobDiscoverCatalogConfig()
         .withConnectionConfiguration(sourceConfig)
-        .withDockerImage(dockerImage)
+        .withDockerImage(selection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+        .withCredentialRuntimeImage(selection?.path("runtimeImage")?.textValue())
+        .also { launcher -> selection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
         .withProtocolVersion(Version(sourceVersion.protocolVersion))
         .withSourceId(source.sourceId.toString())
         .withConfigHash(Jsons.serialize(source.configuration).toByteArray(Charsets.UTF_8).md5())

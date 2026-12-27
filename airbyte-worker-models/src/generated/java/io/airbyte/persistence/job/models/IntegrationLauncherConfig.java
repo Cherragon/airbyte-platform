@@ -33,6 +33,7 @@ import java.util.UUID;
   "connectionId",
   "workspaceId",
   "dockerImage",
+  "credentialRuntimeImage",
   "connectorDefinitionName",
   "protocolVersion",
   "isCustomConnector",
@@ -69,6 +70,13 @@ public class IntegrationLauncherConfig {
    */
   @JsonProperty("dockerImage")
   private String dockerImage;
+  /**
+   * Image to run the connector's manifest on, for a source that renews tokens through a connected
+   * account. dockerImage still says which connector and version it is.
+   *
+   */
+  @JsonProperty("credentialRuntimeImage")
+  private String credentialRuntimeImage;
   /**
    * Resolved connector definition name for metric attribution when the runtime docker image is a
    * shared base image.
@@ -194,6 +202,21 @@ public class IntegrationLauncherConfig {
 
   public IntegrationLauncherConfig withDockerImage(String dockerImage) {
     this.dockerImage = dockerImage;
+    return this;
+  }
+
+  @JsonProperty("credentialRuntimeImage")
+  public String getCredentialRuntimeImage() {
+    return credentialRuntimeImage;
+  }
+
+  @JsonProperty("credentialRuntimeImage")
+  public void setCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
+  }
+
+  public IntegrationLauncherConfig withCredentialRuntimeImage(String credentialRuntimeImage) {
+    this.credentialRuntimeImage = credentialRuntimeImage;
     return this;
   }
 
@@ -341,6 +364,10 @@ public class IntegrationLauncherConfig {
     sb.append('=');
     sb.append(((this.dockerImage == null) ? "<null>" : this.dockerImage));
     sb.append(',');
+    sb.append("credentialRuntimeImage");
+    sb.append('=');
+    sb.append(((this.credentialRuntimeImage == null) ? "<null>" : this.credentialRuntimeImage));
+    sb.append(',');
     sb.append("connectorDefinitionName");
     sb.append('=');
     sb.append(((this.connectorDefinitionName == null) ? "<null>" : this.connectorDefinitionName));
@@ -389,6 +416,7 @@ public class IntegrationLauncherConfig {
     result = ((result * 31) + ((this.jobId == null) ? 0 : this.jobId.hashCode()));
     result = ((result * 31) + ((this.additionalEnvironmentVariables == null) ? 0 : this.additionalEnvironmentVariables.hashCode()));
     result = ((result * 31) + ((this.dockerImage == null) ? 0 : this.dockerImage.hashCode()));
+    result = ((result * 31) + ((this.credentialRuntimeImage == null) ? 0 : this.credentialRuntimeImage.hashCode()));
     result = ((result * 31) + ((this.connectorDefinitionName == null) ? 0 : this.connectorDefinitionName.hashCode()));
     result = ((result * 31) + ((this.connectionId == null) ? 0 : this.connectionId.hashCode()));
     result = ((result * 31) + ((this.additionalLabels == null) ? 0 : this.additionalLabels.hashCode()));
@@ -410,7 +438,8 @@ public class IntegrationLauncherConfig {
     }
     return (Objects.equals(this.isCustomConnector, rhs.isCustomConnector)) && (Objects.equals(this.allowedHosts, rhs.allowedHosts))
         && Objects.equals(this.jobId, rhs.jobId) && (Objects.equals(this.additionalEnvironmentVariables, rhs.additionalEnvironmentVariables))
-        && Objects.equals(this.dockerImage, rhs.dockerImage) && (Objects.equals(this.connectionId, rhs.connectionId))
+        && Objects.equals(this.dockerImage, rhs.dockerImage)
+        && Objects.equals(this.credentialRuntimeImage, rhs.credentialRuntimeImage) && (Objects.equals(this.connectionId, rhs.connectionId))
         && Objects.equals(this.connectorDefinitionName, rhs.connectorDefinitionName)
         && (Objects.equals(this.additionalLabels, rhs.additionalLabels)) && (Objects.equals(this.protocolVersion, rhs.protocolVersion))
         && (this.additionalProperties == rhs.additionalProperties || this.additionalProperties.equals(rhs.additionalProperties))

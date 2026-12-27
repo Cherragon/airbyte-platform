@@ -7,6 +7,7 @@ package io.airbyte.initContainer.input
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.WorkloadType
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.initContainer.hydration.CheckConnectionInputHydrator
 import io.airbyte.initContainer.serde.ObjectSerializer
 import io.airbyte.initContainer.system.FileClient
@@ -25,7 +26,9 @@ import io.mockk.junit5.MockKExtension
 import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -99,6 +102,26 @@ class CheckHydrationProcessorTest {
     assertEquals(mode.name, Jsons.deserialize(Jsons.serialize(sidecarInput.captured))["logDeliveryMode"]?.asText())
     verify { fileClient.writeInputFile(FileConstants.CONNECTION_CONFIGURATION_FILE, serializedConfig) }
     verify { fileClient.writeInputFile(FileConstants.SIDECAR_INPUT_FILE, serializedInput) }
+  }
+
+  @Test
+  fun `only the connector gets the values of a connected account`() {
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val references = Jsons.jsonNode(mapOf("host" to "db", "password" to reference))
+    val values = Jsons.jsonNode(mapOf("host" to "db", "password" to "hunter2"))
+    val unhydrated = StandardCheckConnectionInput().withConnectionConfiguration(references)
+    val files = mutableMapOf<String, String>()
+    every { deserializer.toCheckConnectionInput(any()) } returns CheckConnectionInput(JobRunConfig(), IntegrationLauncherConfig(), unhydrated)
+    every { inputHydrator.getHydratedStandardCheckInput(unhydrated) } returns StandardCheckConnectionInput().withConnectionConfiguration(values)
+    every { serializer.serialize(any<Any>()) } answers { Jsons.serialize(firstArg<Any>()) }
+    every { fileClient.writeInputFile(any(), any()) } answers { files[firstArg()] = secondArg() }
+
+    processor.process(Fixtures.workload)
+
+    assertEquals(values, Jsons.deserialize(files.getValue(FileConstants.CONNECTION_CONFIGURATION_FILE)))
+    val sidecarInput = files.getValue(FileConstants.SIDECAR_INPUT_FILE)
+    assertFalse(sidecarInput.contains("hunter2"))
+    assertEquals(references, Jsons.deserialize(sidecarInput).at("/checkConnectionInput/connectionConfiguration"))
   }
 
   object Fixtures {

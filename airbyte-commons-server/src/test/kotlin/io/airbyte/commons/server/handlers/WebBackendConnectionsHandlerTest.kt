@@ -69,6 +69,7 @@ import io.airbyte.commons.server.handlers.helpers.ActorDefinitionHandlerHelper
 import io.airbyte.commons.server.handlers.helpers.ApplySchemaChangeHelper
 import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
+import io.airbyte.commons.server.handlers.helpers.passThroughCredentialBindings
 import io.airbyte.commons.server.helpers.CatalogConfigDiffHelper
 import io.airbyte.commons.server.helpers.ConnectionHelpers
 import io.airbyte.commons.server.helpers.ConnectionHelpers.generateApiCatalogWithTwoFields
@@ -273,6 +274,7 @@ internal class WebBackendConnectionsHandlerTest {
         secretStorageService,
         secretReferenceService,
         currentUserService,
+        passThroughCredentialBindings(),
       )
 
     wbHandler =
@@ -312,8 +314,7 @@ internal class WebBackendConnectionsHandlerTest {
         .withName("marketo")
         .withIconUrl(ICON_URL)
     val source = generateSource(sourceDefinition.sourceDefinitionId)
-    // the web backend still returns the Java models
-    sourceRead = Jsons.convertValue(SourceHelpers.getSourceRead(source, sourceDefinition), SourceRead::class.java)
+    sourceRead = SourceHelpers.getSourceRead(source, sourceDefinition)
 
     val destinationDefinition =
       StandardDestinationDefinition()

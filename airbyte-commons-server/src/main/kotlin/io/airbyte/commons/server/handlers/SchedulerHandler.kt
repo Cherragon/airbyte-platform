@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.server.handlers
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.api.problems.model.generated.ProblemManualSyncTooFrequentData
 import io.airbyte.api.problems.throwable.generated.ActorNotReadyProblem
 import io.airbyte.api.problems.throwable.generated.BadRequestProblem
@@ -41,6 +42,7 @@ import io.airbyte.commons.server.handlers.helpers.CatalogConverter
 import io.airbyte.commons.server.handlers.helpers.ConnectionScheduleHelper
 import io.airbyte.commons.server.handlers.helpers.ConnectionTimelineEventHelper
 import io.airbyte.commons.server.handlers.helpers.JobCreationAndStatusUpdateHelper
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.server.helpers.SecretSanitizer
 import io.airbyte.commons.server.scheduler.EventRunner
 import io.airbyte.commons.server.scheduler.SynchronousResponse
@@ -62,6 +64,7 @@ import io.airbyte.config.WorkloadPriority.Companion.fromValue
 import io.airbyte.config.helpers.ResourceRequirementsUtils.getResourceRequirementsForJobType
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.StreamResetPersistence
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.configWithTextualSecretPlaceholders
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.CatalogService
@@ -129,6 +132,7 @@ open class SchedulerHandler
     private val dataWorkerUsageService: DataWorkerUsageService,
     private val connectionScheduleHelper: ConnectionScheduleHelper,
     private val jobService: JobService,
+    private val sourceCredentialBindings: SourceCredentialBindings,
   ) {
     private val jobCreationAndStatusUpdateHelper =
       JobCreationAndStatusUpdateHelper(
@@ -157,7 +161,13 @@ open class SchedulerHandler
       if (source.isDraft == true) {
         jsonSchemaValidator.ensure(
           sourceVersion.spec.connectionSpecification,
-          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification),
+          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification).let { masked ->
+            if (AccountCredentialReferences.find(source.configuration).isEmpty()) {
+              masked
+            } else {
+              sourceCredentialBindings.configurationForValidation(source.sourceDefinitionId, source.configuration, masked)
+            }
+          },
         )
       }
       val response = synchronousSchedulerClient.createSourceCheckConnectionJob(source, sourceVersion, isCustomConnector, resourceRequirements)
@@ -172,10 +182,18 @@ open class SchedulerHandler
       val sourceVersion =
         actorDefinitionVersionHelper.getSourceVersion(sourceDef, sourceConfig.workspaceId, sourceConfig.sourceId)
       // split out secrets
+      val boundConfiguration = withCredentialBindings(sourceConfig)
+      if (boundConfiguration.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
+        throw io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem(
+          io.airbyte.api.problems.model.generated
+            .ProblemMessageData()
+            .message("Check the persisted delegated source by its source ID."),
+        )
+      }
       val partialConfig =
         secretSanitizer.sanitizePartialConfig(
           sourceConfig.workspaceId,
-          sourceConfig.connectionConfiguration,
+          boundConfiguration,
           sourceVersion.spec,
         )
 
@@ -200,6 +218,19 @@ open class SchedulerHandler
       )
     }
 
+    private fun withCredentialBindings(sourceConfig: SourceCoreConfig): JsonNode =
+      sourceCredentialBindings.apply(
+        sourceDefinitionId = sourceConfig.sourceDefinitionId,
+        // The ID may be of a source that has not been saved yet, or that belongs to someone else.
+        persisted =
+          sourceConfig.sourceId
+            ?.let { sourceService.getSourceConnectionIfExists(it).orElse(null) }
+            ?.takeIf { it.workspaceId == sourceConfig.workspaceId && it.sourceDefinitionId == sourceConfig.sourceDefinitionId }
+            ?.configuration,
+        incoming = sourceConfig.connectionConfiguration,
+        bindings = sourceConfig.credentialBindings,
+      )
+
     fun checkSourceConnectionFromSourceIdForUpdate(sourceUpdate: SourceUpdate): CheckConnectionRead {
       val updatedSource =
         configurationUpdate.source(sourceUpdate.sourceId, sourceUpdate.name, sourceUpdate.connectionConfiguration)
@@ -208,16 +239,30 @@ open class SchedulerHandler
       val sourceVersion =
         actorDefinitionVersionHelper.getSourceVersion(sourceDef, updatedSource.workspaceId, updatedSource.sourceId)
 
+      val updatedConfiguration =
+        sourceCredentialBindings.apply(
+          sourceDefinitionId = updatedSource.sourceDefinitionId,
+          persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration,
+          incoming = updatedSource.configuration,
+          bindings = sourceUpdate.credentialBindings,
+        )
+
       // validate the provided updated config
       jsonSchemaValidator.ensure(
         sourceVersion.spec.connectionSpecification,
-        sourceUpdate.connectionConfiguration,
+        if (sourceUpdate.credentialBindings.isNullOrEmpty()) {
+          sourceUpdate.connectionConfiguration
+        } else {
+          configWithTextualSecretPlaceholders(updatedConfiguration, sourceVersion.spec.connectionSpecification)
+        },
       )
 
       val sourceCoreConfig =
         SourceCoreConfig(
           sourceId = updatedSource.sourceId,
+          // Without the accounts applied: the test applies them itself, and refuses references it did not add.
           connectionConfiguration = updatedSource.configuration,
+          credentialBindings = sourceUpdate.credentialBindings,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           workspaceId = updatedSource.workspaceId,
         )
@@ -338,7 +383,8 @@ open class SchedulerHandler
       val sourceDef = sourceService.getStandardSourceDefinition(source.sourceDefinitionId)
       val sourceVersion = actorDefinitionVersionHelper.getSourceVersion(sourceDef, source.workspaceId, sourceId)
 
-      val skipCacheCheck = req.disableCache == true
+      // A connected account can change what the source may read without changing the source's config.
+      val skipCacheCheck = req.disableCache == true || AccountCredentialReferences.find(source.configuration).isNotEmpty()
       // Skip cache check and run discover.
       if (skipCacheCheck) {
         return runDiscoverJobDiffAndConditionallyDisable(source, sourceDef, sourceVersion, req.priority, req.connectionId)
@@ -449,7 +495,7 @@ open class SchedulerHandler
       val partialConfig =
         secretSanitizer.sanitizePartialConfig(
           sourceCreate.workspaceId,
-          sourceCreate.connectionConfiguration,
+          withCredentialBindings(sourceCreate),
           sourceVersion.spec,
         )
 

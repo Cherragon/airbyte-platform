@@ -11,6 +11,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.analytics.TrackingClient
 import io.airbyte.api.client.model.generated.ActorType
 import io.airbyte.api.client.model.generated.WorkspaceOverrideOauthParamsRequestBody
+import io.airbyte.api.problems.model.generated.ProblemMessageData
+import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.api.server.generated.models.ActorTypeEnum
 import io.airbyte.api.server.generated.models.CompleteDestinationOAuthRequest
 import io.airbyte.api.server.generated.models.CompleteOAuthResponse
@@ -39,6 +41,7 @@ import io.airbyte.config.ScopeType
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.SourceOAuthParameter
 import io.airbyte.config.persistence.ActorDefinitionVersionHelper
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.SecretCoordinate.AirbyteManagedSecretCoordinate
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers.processConfigSecrets
 import io.airbyte.config.secrets.SecretsRepositoryWriter
@@ -174,7 +177,7 @@ open class OAuthHandler(
           secretReferenceService.getHydratedConfiguration(
             sourceConnection.sourceId,
             SecretReferenceScopeType.ACTOR,
-            sourceConnection.configuration,
+            withoutAccountReferences(sourceConnection.configuration),
             WorkspaceId(workspaceId),
           )
         oAuthInputConfigurationForConsent =
@@ -425,7 +428,7 @@ open class OAuthHandler(
           secretReferenceService.getHydratedConfiguration(
             sourceConnection.sourceId,
             SecretReferenceScopeType.ACTOR,
-            sourceConnection.configuration,
+            withoutAccountReferences(sourceConnection.configuration),
             WorkspaceId(workspaceId),
           )
         oAuthInputConfigurationForConsent =
@@ -606,6 +609,11 @@ open class OAuthHandler(
     } catch (e: ConfigNotFoundException) {
       throw ConfigNotFoundException(e.type, e.configId)
     }
+    if (AccountCredentialReferences.find(sourceConnection.configuration).isNotEmpty()) {
+      throw UnprocessableEntityProblem(
+        ProblemMessageData().message("This source uses a connected account. Disconnect the account in the service that holds it."),
+      )
+    }
     val sourceOAuthParamConfig = getSourceOAuthParameterConfigWithSecrets(workspaceId, sourceConnection.sourceDefinitionId)
     val hydratedSourceConfig =
       secretReferenceService.getHydratedConfiguration(
@@ -716,6 +724,10 @@ open class OAuthHandler(
     // spec.advancedAuth.oauthConfigSpecification.getCompleteOauthServerInputSpecification()
     oAuthService.writeDestinationOAuthParam(param)
   }
+
+  /** A new sign-in replaces the connected account, so its fields count as empty. */
+  private fun withoutAccountReferences(configuration: JsonNode): JsonNode =
+    AccountCredentialReferences.remove(configuration, AccountCredentialReferences.find(configuration).keys)
 
   private fun getOAuthInputConfigurationForConsent(
     spec: ConnectorSpecification,

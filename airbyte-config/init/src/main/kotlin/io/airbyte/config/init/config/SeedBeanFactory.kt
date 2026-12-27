@@ -13,6 +13,7 @@ import io.airbyte.config.specs.LocalDefinitionsProvider
 import io.airbyte.config.specs.RemoteDefinitionsProvider
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.micronaut.runtime.AirbyteConnectorRegistryConfig
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -69,6 +70,7 @@ class SeedBeanFactory {
     actorDefinitionService: ActorDefinitionService,
     airbyteCompatibleConnectorsValidator: AirbyteCompatibleConnectorsValidator,
     featureFlagClient: FeatureFlagClient,
+    managedInventory: ManagedRuntimeInventory,
   ): DeclarativeSourceUpdater =
     DeclarativeSourceUpdater(
       declarativeManifestImageVersionsProvider,
@@ -76,6 +78,7 @@ class SeedBeanFactory {
       actorDefinitionService,
       airbyteCompatibleConnectorsValidator,
       featureFlagClient,
+      managedInventory,
     )
 
   @Singleton
@@ -86,6 +89,7 @@ class SeedBeanFactory {
     actorDefinitionService: ActorDefinitionService,
     airbyteCompatibleConnectorsValidator: AirbyteCompatibleConnectorsValidator,
     featureFlagClient: FeatureFlagClient,
+    managedInventory: ManagedRuntimeInventory,
   ): DeclarativeSourceUpdater =
     DeclarativeSourceUpdater(
       declarativeManifestImageVersionsProvider,
@@ -93,6 +97,7 @@ class SeedBeanFactory {
       actorDefinitionService,
       airbyteCompatibleConnectorsValidator,
       featureFlagClient,
+      managedInventory,
     )
 
   @Singleton

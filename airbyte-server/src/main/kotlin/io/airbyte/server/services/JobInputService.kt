@@ -11,6 +11,7 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.md5
 import io.airbyte.commons.server.errors.ConflictException
 import io.airbyte.commons.server.handlers.helpers.ContextBuilder
+import io.airbyte.commons.server.handlers.helpers.SourceCredentialBindings
 import io.airbyte.commons.temporal.scheduling.DiscoverCommandInput
 import io.airbyte.commons.version.Version
 import io.airbyte.config.ActorContext
@@ -51,6 +52,7 @@ import io.airbyte.data.services.shared.NetworkSecurityTokenKey
 import io.airbyte.db.instance.configs.jooq.generated.enums.ActorType
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.domain.services.credentials.CredentialProfileCatalogue
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.Context
@@ -93,6 +95,8 @@ class JobInputService(
   private val replicationFeatureFlags: ReplicationFeatureFlags,
   private val featureFlagClient: FeatureFlagClient,
   private val attemptService: AttemptService,
+  private val credentialProfiles: CredentialProfileCatalogue,
+  private val sourceCredentialBindings: SourceCredentialBindings,
 ) {
   fun getSpecInput(
     dockerImage: String,
@@ -230,6 +234,17 @@ class JobInputService(
         configuration != null -> configuration
         actorInfo.storedConfiguration != null -> actorInfo.storedConfiguration
         else -> throw IllegalArgumentException("No configuration provided and no stored configuration available")
+      }.let {
+        if (configuration == null || actorInfo.actorType != ActorType.source) {
+          it
+        } else {
+          sourceCredentialBindings.apply(
+            sourceDefinitionId = actorInfo.actorDefinitionId,
+            persisted = actorInfo.storedConfiguration,
+            incoming = it,
+            bindings = null,
+          )
+        }
       }
 
     // Get definition metadata
@@ -300,6 +315,34 @@ class JobInputService(
       actorId = actorInfo.actorId,
       workspaceId = actorInfo.workspaceId,
       configuration = configWithOAuth,
+      credentialSelection =
+        if (actorInfo.actorType == ActorType.source) {
+          credentialProfiles.jobSelection(
+            if (configWithOAuth.has(io.airbyte.config.secrets.AccountCredentialReferences.ADMISSION_CONTEXT)) {
+              val saved =
+                sourceService.getSourceConnection(
+                  actorInfo.actorId ?: throw io.airbyte.domain.models.credentials.CredentialBindingRejectedException(
+                    "Provision the delegated source before checking it.",
+                  ),
+                )
+              if (saved.configuration != configWithOAuth) {
+                throw io.airbyte.domain.models.credentials
+                  .CredentialBindingRejectedException("The delegated source configuration changed.")
+              }
+              saved
+            } else {
+              SourceConnection()
+                .withSourceId(actorInfo.actorId)
+                .withWorkspaceId(actorInfo.workspaceId)
+                .withSourceDefinitionId(actorInfo.actorDefinitionId)
+                .withConfiguration(configWithOAuth)
+            },
+            definitionVersion,
+            ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
+          )
+        } else {
+          null
+        },
       dockerImage = ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
       protocolVersion = Version(definitionVersion.protocolVersion),
       isCustomConnector =
@@ -346,11 +389,33 @@ class JobInputService(
 
     val (currentJob: Job, currentAttempt: Attempt) = getCurrentJobAndAttempt(jobId, attemptNumber)
 
+    val sourceImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion)
+    val sourceCredentialSelection =
+      when (currentJob.config.configType) {
+        JobConfig.ConfigType.SYNC, JobConfig.ConfigType.REFRESH -> {
+          val properties =
+            if (currentJob.config.configType == JobConfig.ConfigType.SYNC) {
+              currentJob.config.sync.additionalProperties
+            } else {
+              currentJob.config.refresh.additionalProperties
+            }
+          credentialProfiles.verifyJobSelection(
+            properties[CredentialProfileCatalogue.JOB_SELECTION],
+            source,
+            sourceDefinitionVersion,
+            sourceImage,
+            pinSourceConfiguration = true,
+          )
+        }
+        else -> null
+      }
+
     val sourceIntegrationLauncherConfig =
       getIntegrationLauncherConfig(
         jobId = currentJob.id.toString(),
         workspaceId = source.workspaceId,
-        dockerImage = ActorDefinitionVersionHelper.getDockerImageName(sourceDefinitionVersion),
+        dockerImage = sourceImage,
+        credentialSelection = sourceCredentialSelection,
         protocolVersion = Version(sourceDefinitionVersion.protocolVersion),
         isCustomConnector = sourceDefinition.custom,
         attemptId = attemptNumber,
@@ -386,7 +451,19 @@ class JobInputService(
     return ReplicationActivityInput(
       sourceId = connection.sourceId,
       destinationId = connection.destinationId,
-      sourceConfiguration = source.configuration,
+      sourceConfiguration =
+        if (currentJob.config.configType in setOf(JobConfig.ConfigType.RESET_CONNECTION, JobConfig.ConfigType.CLEAR) &&
+          io.airbyte.config.secrets.AccountCredentialReferences
+            .find(source.configuration)
+            .isNotEmpty()
+        ) {
+          Jsons.emptyObject()
+        } else if (sourceCredentialSelection == null) {
+          source.configuration
+        } else {
+          val inlined = credentialProfiles.inlinedConfiguration(source, sourceCredentialSelection)
+          configInjector.injectConfig(inlined, source.sourceDefinitionId)
+        },
       destinationConfiguration = destination.configuration,
       jobRunConfig =
         JobRunConfig()
@@ -645,6 +722,7 @@ class JobInputService(
     actorContext: ActorContext,
     jobId: String?,
     attemptId: Long?,
+    credentialSelection: JsonNode? = null,
   ): CheckConnectionInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
 
@@ -679,6 +757,7 @@ class JobInputService(
           allowedHosts = allowedHosts,
           connectionId = null,
           connectorDefinitionName = null,
+          credentialSelection = credentialSelection,
         ),
       checkConnectionInput =
         StandardCheckConnectionInput()
@@ -701,17 +780,20 @@ class JobInputService(
     allowedHosts: AllowedHosts?,
     connectionId: UUID?,
     connectorDefinitionName: String?,
+    credentialSelection: JsonNode? = null,
   ): IntegrationLauncherConfig =
     IntegrationLauncherConfig()
       .withJobId(jobId)
       .withWorkspaceId(workspaceId)
-      .withDockerImage(dockerImage)
+      .withDockerImage(credentialSelection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+      .withCredentialRuntimeImage(credentialSelection?.path("runtimeImage")?.textValue())
       .withProtocolVersion(protocolVersion)
       .withIsCustomConnector(isCustomConnector)
       .withAttemptId(attemptId)
       .withAllowedHosts(allowedHosts)
       .withConnectionId(connectionId)
       .withConnectorDefinitionName(connectorDefinitionName)
+      .also { launcher -> credentialSelection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
 
   private fun buildJobDiscoverConfig(
     actorType: ConfigActorType,
@@ -730,6 +812,7 @@ class JobInputService(
     jobId: String,
     attemptId: Long,
     isManual: Boolean,
+    credentialSelection: JsonNode? = null,
   ): DiscoverCommandInput.DiscoverCatalogInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
 
@@ -756,7 +839,9 @@ class JobInputService(
         IntegrationLauncherConfig()
           .withJobId(jobId)
           .withWorkspaceId(workspaceId)
-          .withDockerImage(dockerImage)
+          .withDockerImage(credentialSelection?.path("pinnedSourceImage")?.textValue() ?: dockerImage)
+          .withCredentialRuntimeImage(credentialSelection?.path("runtimeImage")?.textValue())
+          .also { launcher -> credentialSelection?.let { launcher.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it) } }
           .withProtocolVersion(protocolVersion)
           .withIsCustomConnector(isCustomConnector)
           .withAttemptId(attemptId)
@@ -798,6 +883,7 @@ class JobInputService(
       actorId = source.sourceId,
       workspaceId = source.workspaceId,
       configuration = configWithOauthParams,
+      credentialSelection = credentialProfiles.jobSelection(source, sourceDefinitionVersion, dockerImage),
       hashedConfiguration = hashedConfiguration,
       dockerImage = dockerImage,
       dockerTag = sourceDefinitionVersion.dockerImageTag,

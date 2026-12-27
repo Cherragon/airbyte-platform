@@ -25,6 +25,7 @@ import io.airbyte.config.StandardCheckConnectionInput
 import io.airbyte.config.StandardCheckConnectionOutput
 import io.airbyte.config.StandardDiscoverCatalogInput
 import io.airbyte.config.helpers.FieldGenerator
+import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.protocol.models.v0.AirbyteCatalog
 import io.airbyte.protocol.models.v0.AirbyteConnectionStatus
 import io.airbyte.protocol.models.v0.AirbyteControlConnectorConfigMessage
@@ -48,11 +49,13 @@ import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
@@ -316,6 +319,7 @@ class ConnectorMessageProcessorTest {
       connectorConfigUpdater.updateSource(
         actorId,
         controlMessageConfig.config,
+        inputConfig,
       )
     } returns Unit
 
@@ -325,10 +329,33 @@ class ConnectorMessageProcessorTest {
       connectorConfigUpdater.updateSource(
         actorId,
         controlMessageConfig.config,
+        inputConfig,
       )
     }
 
     assertTrue(jobOutput.connectorConfigurationUpdated)
+  }
+
+  @Test
+  fun `a refused update only fails a source without a connected account`() {
+    val controlMessageConfig = AirbyteControlConnectorConfigMessage().withConfig(Config().withAdditionalProperty("config", "config"))
+    val (actorId, actorType, messageByType, inputConfig, jobOutput) =
+      getConnectorUpdateInputWithRandomInputConfig(ActorType.SOURCE, controlMessageConfig)
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    every { connectorConfigUpdater.updateSource(any(), any(), any()) } throws IllegalStateException("refused")
+
+    connectorMessageProcessor.updateConfigFromControlMessage(
+      actorId,
+      actorType,
+      messageByType,
+      Jsons.jsonNode(mapOf("password" to reference)),
+      jobOutput,
+    )
+
+    assertNotEquals(true, jobOutput.connectorConfigurationUpdated)
+    assertThrows<IllegalStateException> {
+      connectorMessageProcessor.updateConfigFromControlMessage(actorId, actorType, messageByType, inputConfig, jobOutput)
+    }
   }
 
   @Test

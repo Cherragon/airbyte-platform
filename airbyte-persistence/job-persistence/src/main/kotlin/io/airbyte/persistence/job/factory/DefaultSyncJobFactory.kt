@@ -11,6 +11,7 @@ import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.ConfigInjector
 import io.airbyte.config.persistence.ConfigNotFoundException
 import io.airbyte.config.persistence.domain.StreamRefresh
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.DestinationService
@@ -119,14 +120,6 @@ class DefaultSyncJobFactory(
     val workspace = workspaceService.getStandardWorkspaceNoSecrets(workspaceId, true)
     val sourceConnection = sourceService.getSourceConnection(standardSync.sourceId)
     val destinationConnection = destinationService.getDestinationConnection(standardSync.destinationId)
-    val sourceConfiguration =
-      oAuthConfigSupplier.injectSourceOAuthParameters(
-        sourceConnection.sourceDefinitionId,
-        sourceConnection.sourceId,
-        sourceConnection.workspaceId,
-        sourceConnection.configuration,
-      )
-    sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
     val destinationConfiguration =
       oAuthConfigSupplier.injectDestinationOAuthParameters(
         destinationConnection.destinationDefinitionId,
@@ -147,6 +140,19 @@ class DefaultSyncJobFactory(
       actorDefinitionVersionHelper.getSourceVersion(sourceDefinition, workspaceId, standardSync.sourceId)
     val destinationVersion =
       actorDefinitionVersionHelper.getDestinationVersion(destinationDefinition, workspaceId, standardSync.destinationId)
+
+    // The immutable managed selection is based on the stored source, not on
+    // mutable OAuth/config injections applied while preparing a workload.
+    if (AccountCredentialReferences.find(sourceConnection.configuration).isEmpty()) {
+      val sourceConfiguration =
+        oAuthConfigSupplier.injectSourceOAuthParameters(
+          sourceConnection.sourceDefinitionId,
+          sourceConnection.sourceId,
+          sourceConnection.workspaceId,
+          sourceConnection.configuration,
+        )
+      sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
+    }
 
     val sourceImageName = sourceVersion.dockerRepository + ":" + sourceVersion.dockerImageTag
     val destinationImageName = destinationVersion.dockerRepository + ":" + destinationVersion.dockerImageTag

@@ -6,6 +6,7 @@ package io.airbyte.config.init
 
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.featureflag.ANONYMOUS
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.RunDeclarativeSourcesUpdater
@@ -26,11 +27,13 @@ class DeclarativeSourceUpdater(
   private val actorDefinitionService: ActorDefinitionService,
   private val airbyteCompatibleConnectorsValidator: AirbyteCompatibleConnectorsValidator,
   private val featureFlagClient: FeatureFlagClient,
+  private val managedInventory: ManagedRuntimeInventory? = null,
 ) {
   companion object {
   }
 
   fun apply() {
+    managedInventory?.register()
     if (!featureFlagClient.boolVariation(RunDeclarativeSourcesUpdater, Workspace(ANONYMOUS))) {
       log.info { "Declarative sources update feature flag is disabled. Skipping updating declarative sources." }
       return

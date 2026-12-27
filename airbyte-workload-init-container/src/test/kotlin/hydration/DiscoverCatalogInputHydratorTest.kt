@@ -6,6 +6,7 @@ package io.airbyte.initContainer.hydration
 
 import com.fasterxml.jackson.databind.node.POJONode
 import io.airbyte.config.ActorContext
+import io.airbyte.config.ActorType
 import io.airbyte.config.StandardDiscoverCatalogInput
 import io.airbyte.config.secrets.InlinedConfigWithSecretRefs
 import io.airbyte.config.secrets.toConfigWithRefs
@@ -33,7 +34,7 @@ class DiscoverCatalogInputHydratorTest {
     val workspaceId = UUID.randomUUID()
     val input =
       StandardDiscoverCatalogInput()
-        .withActorContext(ActorContext().withWorkspaceId(workspaceId).withOrganizationId(orgId))
+        .withActorContext(ActorContext().withWorkspaceId(workspaceId).withOrganizationId(orgId).withActorType(ActorType.SOURCE))
         .withConfigHash(UUID.randomUUID().toString())
         .withConnectorVersion("1.0.0")
         .withSourceId(UUID.randomUUID().toString())
@@ -46,6 +47,7 @@ class DiscoverCatalogInputHydratorTest {
         SecretHydrationContext(
           organizationId = orgId,
           workspaceId = workspaceId,
+          isSource = true,
         ),
       )
     } returns hydratedConfig

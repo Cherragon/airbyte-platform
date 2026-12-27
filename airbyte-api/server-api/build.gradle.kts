@@ -92,7 +92,8 @@ val genFirstTagSpec =
             addImplicitResolver(Tag.YAML, YAML, "!&*")
           }
         }
-      val yaml = Yaml(Constructor(), Representer(), DumperOptions().apply { defaultFlowStyle = DumperOptions.FlowStyle.BLOCK }, resolver)
+      val dumperOptions = DumperOptions().apply { defaultFlowStyle = DumperOptions.FlowStyle.BLOCK }
+      val yaml = Yaml(Constructor(org.yaml.snakeyaml.LoaderOptions()), Representer(dumperOptions), dumperOptions, resolver)
       val spec = file(specFile).reader().use { yaml.load<MutableMap<String, Any?>>(it) }
       @Suppress("UNCHECKED_CAST")
       val paths = spec["paths"] as Map<String, Map<String, Any?>>

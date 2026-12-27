@@ -5,6 +5,7 @@
 package io.airbyte.workload.api.client
 
 import com.fasterxml.jackson.core.JsonProcessingException
+import com.fasterxml.jackson.databind.ObjectMapper
 import dev.failsafe.RetryPolicy
 import dev.failsafe.RetryPolicyBuilder
 import dev.failsafe.retrofit.FailsafeCall
@@ -21,6 +22,8 @@ import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCancelRequest
 import io.airbyte.workload.api.domain.WorkloadClaimRequest
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadDepthResponse
 import io.airbyte.workload.api.domain.WorkloadFailureRequest
 import io.airbyte.workload.api.domain.WorkloadHeartbeatRequest
@@ -42,6 +45,8 @@ import retrofit2.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 private val logger = KotlinLogging.logger {}
@@ -50,10 +55,21 @@ class WorkloadApiClient internal constructor(
   private val metricClient: MetricClient,
   private val api: WorkloadApi,
   private val retryConfig: RetryPolicyConfig,
+  private val credentialsOpenRetryConfig: RetryPolicyConfig = CREDENTIALS_OPEN_RETRIES,
 ) {
   private val retryPolicies = ConcurrentHashMap<KClass<*>, RetryPolicy<Response<Any>>>()
   private val logUploadAuthorizationRetryPolicy by lazy { logUploadAuthorizationRetryPolicy(LOG_UPLOAD_AUTHORIZATION_ROUTE) }
   private val dataplaneLogUploadAuthorizationRetryPolicy by lazy { logUploadAuthorizationRetryPolicy(DATAPLANE_LOG_UPLOAD_AUTHORIZATION_ROUTE) }
+
+  private val problemReader = ObjectMapper()
+  private val credentialsOpenRetryPolicy: RetryPolicy<Response<WorkloadCredentialsOpenResponse>> by lazy {
+    createRetryPolicy(
+      retryConfig = credentialsOpenRetryConfig,
+      exceptions = listOf(IOException::class.java),
+      abortExceptions = listOf(JsonProcessingException::class.java),
+      retryableResult = { response -> response.code() in 500..599 },
+    )
+  }
 
   private fun logUploadAuthorizationRetryPolicy(route: String): RetryPolicy<Response<LogUploadAuthorization>> =
     createRetryPolicy(
@@ -90,6 +106,22 @@ class WorkloadApiClient internal constructor(
     api
       .dataplaneLogUploadAuthorization(DataplaneLogUploadAuthorizationRequest(dataplaneId))
       .bodyOrNull(dataplaneLogUploadAuthorizationRetryPolicy, nullableSuccessCode = 204)
+
+  /** Safe to retry, because asking again with the same digests returns the same access. */
+  fun workloadCredentialsOpen(workloadCredentialsOpenRequest: WorkloadCredentialsOpenRequest): WorkloadCredentialsOpenResponse {
+    val call = api.workloadCredentialsOpen(workloadCredentialsOpenRequest)
+    val response = FailsafeCall.with(credentialsOpenRetryPolicy).compose(call).execute()
+    return response.body()
+      ?: throw ApiException(
+        statusCode = response.code(),
+        url = call.request().url.toString(),
+        message = response.problemMessage() ?: response.message(),
+      )
+  }
+
+  /** The message that a problem response (RFC 9457) carries for the user. */
+  private fun Response<*>.problemMessage(): String? =
+    runCatching { problemReader.readTree(errorBody()?.string()).at("/data/message").textValue() }.getOrNull()
 
   fun workloadHeartbeat(workloadHeartbeatRequest: WorkloadHeartbeatRequest) = api.workloadHeartbeat(workloadHeartbeatRequest).unit()
 
@@ -211,6 +243,7 @@ class WorkloadApiClient internal constructor(
    * TODO(cole): Extract this out when we start using more retrofit clients.
    */
   private fun <T> createRetryPolicy(
+    retryConfig: RetryPolicyConfig = this.retryConfig,
     exceptions: List<Class<out Exception>> = retryConfig.exceptions,
     abortExceptions: List<Class<out Exception>> = emptyList(),
     retryableResult: ((Response<T>) -> Boolean)? = null,
@@ -270,15 +303,25 @@ class WorkloadApiClient internal constructor(
     }
     retryableResult?.let { policy.handleResultIf(it) }
 
-    retryConfig.maxDelay?.let {
-      policy.withDelay(retryConfig.delay.toJavaDuration(), it.toJavaDuration())
-    } ?: run {
+    if (retryConfig.maxBackoff != null) {
+      policy.withBackoff(retryConfig.delay.toJavaDuration(), retryConfig.maxBackoff.toJavaDuration())
+    } else if (retryConfig.maxDelay != null) {
+      policy.withDelay(retryConfig.delay.toJavaDuration(), retryConfig.maxDelay.toJavaDuration())
+    } else {
       policy.withDelay(retryConfig.delay.toJavaDuration())
     }
+    retryConfig.maxDuration?.let { policy.withMaxDuration(it.toJavaDuration()) }
 
     return policy.build()
   }
 }
+
+/**
+ * Pauses of 2, 4, 8, 16, 30, 30 and 30 seconds, which is long enough for the owner of the accounts to restart.
+ * The launcher waits 15 minutes for the init container. The last try starts within 5, and a try takes 5 at most.
+ */
+internal val CREDENTIALS_OPEN_RETRIES =
+  RetryPolicyConfig(delay = 2.seconds, maxBackoff = 30.seconds, maxDuration = 5.minutes, maxRetries = 7)
 
 private const val LOG_UPLOAD_AUTHORIZATION_ROUTE = "/api/v1/workload/{workloadId}/log-upload-authorization"
 private const val DATAPLANE_LOG_UPLOAD_AUTHORIZATION_ROUTE = "/api/v1/workload/dataplane/log-upload-authorization"
