@@ -489,7 +489,6 @@ class WorkloadHandlerImplTest {
         ),
         featureFlagClient = mockk(relaxed = true),
         dataplaneGroupService = mockk(),
-
       )
     val offsetDateTime = workloadHandlerImpl.offsetDateTime()
     Thread.sleep(10)
@@ -569,7 +568,6 @@ class WorkloadHandlerImplTest {
           ),
           featureFlagClient = mockk(relaxed = true),
           dataplaneGroupService = dataplaneGroupService,
-
         ),
       )
 

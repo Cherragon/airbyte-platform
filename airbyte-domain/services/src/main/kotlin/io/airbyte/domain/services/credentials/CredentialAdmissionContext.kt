@@ -7,8 +7,8 @@ package io.airbyte.domain.services.credentials
 import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReferences
-import io.airbyte.domain.models.credentials.CredentialScope
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
+import io.airbyte.domain.models.credentials.CredentialScope
 import java.util.UUID
 
 /** Correlation supplied by the owner of the connection. It is never an authorization grant. */
@@ -49,10 +49,11 @@ internal data class CredentialAdmissionContext(
       if (!node.isObject || node.fieldNames().asSequence().any { it !in fields }) rejected()
       val groups = node.path("groups")
       if (!groups.isObject || groups.isEmpty) rejected()
-      val parsed = groups.fields().asSequence().associate { (group, id) ->
-        if (!GROUP.matches(group)) rejected()
-        group to uuid(id)
-      }
+      val parsed =
+        groups.fields().asSequence().associate { (group, id) ->
+          if (!GROUP.matches(group)) rejected()
+          group to uuid(id)
+        }
       if (parsed.values.toSet().size != parsed.size) rejected()
       val expected = node.path("expected_material")
       if (!expected.isMissingNode && !expected.isObject) rejected()

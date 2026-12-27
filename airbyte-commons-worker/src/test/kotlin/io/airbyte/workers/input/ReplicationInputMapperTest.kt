@@ -6,6 +6,7 @@ package io.airbyte.workers.input
 
 import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
+import io.airbyte.commons.temporal.converter.AirbyteTemporalDataConverter
 import io.airbyte.config.ConnectionContext
 import io.airbyte.config.JobSyncConfig
 import io.airbyte.config.SyncResourceRequirements
@@ -62,6 +63,42 @@ class ReplicationInputMapperTest {
     val replicationInput = mapper.toReplicationInput(replicationActivityInputSimpleFileTransfer)
 
     assertEquals(false, replicationInput.useFileTransfer)
+  }
+
+  /** The connection owner reads the stored workload and compares each of these keys, so a dropped null refuses the job. */
+  @Test
+  fun `a managed selection reaches the stored workload with its nulls`() {
+    val selection =
+      Jsons.jsonNode(
+        mapOf(
+          "version" to 3,
+          "pinnedSourceImage" to "source@sha256",
+          "runtimeImage" to null,
+          "runtimeReleaseId" to null,
+          "runtimeVersion" to null,
+          "manifestSha256" to null,
+          "authenticators" to null,
+          "credentialAdmission" to mapOf("expected_material" to emptyMap<String, Any>()),
+        ),
+      )
+    val input = newActivityInput(Jsons.jsonNode(mapOf("password" to mapOf("_secret" to "account:id/profile#password"))))
+    input.sourceLauncherConfig!!.setAdditionalProperty("managedCredentialSelection", selection)
+
+    // The activity input travels through Temporal, and the workload holds what the mapper makes of it.
+    val converter = AirbyteTemporalDataConverter()
+    val received =
+      converter.fromPayload(
+        converter.toPayload(input).get(),
+        ReplicationActivityInput::class.java,
+        ReplicationActivityInput::class.java,
+      )
+    val stored = Jsons.deserialize(Jsons.serialize(ReplicationInputMapper().toReplicationInput(received)))
+
+    assertEquals(selection, stored.path("sourceLauncherConfig").path("managedCredentialSelection"))
+    assertEquals(input.sourceConfiguration, stored.path("sourceConfiguration"))
+    assertEquals(input.sourceId.toString(), stored.path("sourceId").textValue())
+    assertEquals(input.connectionId.toString(), stored.path("connectionId").textValue())
+    assertEquals(input.workspaceId.toString(), stored.path("workspaceId").textValue())
   }
 
   companion object {

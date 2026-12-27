@@ -19,9 +19,6 @@ enum class CredentialRefusal(
   /** The account, or the permission to use it, is no longer as it was described. */
   CHANGED("The connected account changed in the meantime. Try again."),
 
-  /** The authority knows the account, but someone must complete its details or change a limit first. */
-  NOT_READY("The account service cannot allow this yet. Check the account's details and the access limits there, then try again."),
-
   /** The authority does not accept the request itself. */
   INVALID("The credential authority did not accept the request."),
 }

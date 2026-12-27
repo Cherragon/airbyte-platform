@@ -185,7 +185,9 @@ open class SchedulerHandler
       val boundConfiguration = withCredentialBindings(sourceConfig)
       if (boundConfiguration.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
         throw io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem(
-          io.airbyte.api.problems.model.generated.ProblemMessageData().message("Check the persisted delegated source by its source ID."),
+          io.airbyte.api.problems.model.generated
+            .ProblemMessageData()
+            .message("Check the persisted delegated source by its source ID."),
         )
       }
       val partialConfig =

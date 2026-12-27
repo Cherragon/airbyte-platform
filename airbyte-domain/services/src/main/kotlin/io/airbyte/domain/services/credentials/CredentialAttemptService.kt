@@ -88,14 +88,15 @@ class CredentialAttemptService(
     if (profiles.values.count { it.mode == CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
       throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
     }
-    if (profiles.values.any { it.mode == CredentialDeliveryMode.FIXED_TOKEN }) {
-      throw CredentialBindingRejectedException("Fixed tokens are not enabled for delegated admission.")
-    }
     val expectedManifest = selection.path("manifestSha256").textValue()
     if (expectedManifest != job.observedManifestSha256) {
       throw CredentialBindingRejectedException("The copied manifest does not match the approved workload release.")
     }
-    val expectedChecks = profiles.values.filter { it.expectedMaterialFields.isNotEmpty() }.map { it.id }.toSet()
+    val expectedChecks =
+      profiles.values
+        .filter { it.expectedMaterialFields.isNotEmpty() }
+        .map { it.id }
+        .toSet()
     if (context.expectedMaterial.keys != expectedChecks ||
       profiles.values.any { profile ->
         context.expectedMaterial[profile.id].orEmpty().keys != profile.expectedMaterialFields.values.toSet() ||
@@ -140,7 +141,6 @@ class CredentialAttemptService(
         mode = profile.mode,
         account = context.account,
         expiresAt = receipt.expiresAt,
-        jobEndsBy = receipt.expiresAt,
         materialFieldTypes =
           if (profile.mode == CredentialDeliveryMode.MATERIAL) {
             profile.secretFields.keys.associateWith { profile.materialFieldTypes[it] ?: CredentialMaterialType.STRING }

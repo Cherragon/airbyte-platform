@@ -15,9 +15,6 @@ enum class CredentialDeliveryMode {
 
   /** The connector asks the authority for an access token, and again whenever it expires. */
   RENEWABLE_TOKEN,
-
-  /** One access token that outlives the job is written into the connector's token field. */
-  FIXED_TOKEN,
 }
 
 /** The tenant and workspace of the owner’s specific connection; not a grant. */
@@ -65,8 +62,6 @@ data class OpenedCredentialAttempt(
   val mode: CredentialDeliveryMode,
   val account: CredentialScope,
   val expiresAt: OffsetDateTime,
-  /** The latest the job can still be running. A token that is not renewed must last until then. */
-  val jobEndsBy: OffsetDateTime,
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
   val scope: JsonNode? = null,
   val expectedMaterial: Map<String, JsonNode> = emptyMap(),

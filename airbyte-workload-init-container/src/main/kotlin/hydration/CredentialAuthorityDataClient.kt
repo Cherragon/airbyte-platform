@@ -15,7 +15,6 @@ import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import jakarta.inject.Singleton
 import java.io.IOException
 import java.net.URI
-import java.net.URLEncoder
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
@@ -30,14 +29,9 @@ private const val MAX_TRIES = 6
 /** The authority may ask for a longer wait than the client would choose by itself. */
 private const val MAX_WAIT_SECONDS = 120L
 
-/** Collects secrets and tokens from the credential authority for a job that has been given access. */
+/** Collects secrets from the credential authority for a job that has been given access. Connectors ask for tokens themselves. */
 @Singleton
 open class CredentialAuthorityDataClient {
-  data class AccessToken(
-    val value: String,
-    val expiresIn: Duration,
-  )
-
   /**
    * Returns the credential's parts by name. Parts without a value are left out.
    *
@@ -51,7 +45,7 @@ open class CredentialAuthorityDataClient {
   ): Map<String, JsonNode> {
     val jsonObject = attempt.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT
     val request = identity(attempt, secret).let { if (jsonObject) it + ("value_format" to "json_object") else it }
-    val response = send(authority, attempt, "/v1/credentials/resolve", "application/json", Jsons.serialize(request))
+    val response = send(authority, attempt, Jsons.serialize(request))
     val value = response.path("value")
     if (jsonObject && (response.path("kind").textValue() != "api_key" || !value.isObject)) {
       throw AccountCredentialException("The credential authority returned an invalid JSON object credential.")
@@ -59,28 +53,6 @@ open class CredentialAuthorityDataClient {
     val parts = (if (value.isObject) value.fields().asSequence().associate { it.key to it.value } else emptyMap()).toMutableMap()
     parts["value"] = value
     return parts.filterValues { !it.isNull && !it.isMissingNode && (!it.isTextual || it.asText().isNotBlank()) }
-  }
-
-  open fun token(
-    authority: WorkloadCredentialsOpenResponse,
-    attempt: WorkloadCredentialAttempt,
-    secret: String,
-  ): AccessToken {
-    val form =
-      (mapOf("grant_type" to "client_credentials") + identity(attempt, secret))
-        .map { (name, value) -> "$name=${URLEncoder.encode(value, Charsets.UTF_8)}" }
-        .joinToString("&")
-    val body = send(authority, attempt, TOKEN_PATH, "application/x-www-form-urlencoded", form)
-    val token =
-      body.path("access_token").textValue()?.takeIf { it.isNotEmpty() }
-        ?: throw AccountCredentialException("The credential authority returned no access token.")
-    val lifetime = body.path("expires_in")
-    if (!body.path("token_type").asText().equals("Bearer", ignoreCase = true) ||
-      !lifetime.isIntegralNumber || !lifetime.canConvertToLong() || lifetime.asLong() <= 0
-    ) {
-      throw AccountCredentialException("The credential authority returned an invalid token lifetime or type.")
-    }
-    return AccessToken(token, Duration.ofSeconds(lifetime.asLong().coerceAtMost(Duration.ofDays(365).seconds)))
   }
 
   protected open fun pause(duration: Duration) = Thread.sleep(duration)
@@ -99,11 +71,9 @@ open class CredentialAuthorityDataClient {
   private fun send(
     authority: WorkloadCredentialsOpenResponse,
     credentialAttempt: WorkloadCredentialAttempt,
-    path: String,
-    contentType: String,
     body: String,
   ): JsonNode {
-    val uri = URI.create(authority.authorityUrl + path)
+    val uri = URI.create(authority.authorityUrl + RESOLVE_PATH)
     if (uri.scheme != "https" && !(uri.scheme == "http" && authority.allowHttp)) {
       throw AccountCredentialException("The credential authority must be reached over HTTPS.")
     }
@@ -125,7 +95,7 @@ open class CredentialAuthorityDataClient {
         HttpRequest
           .newBuilder(uri)
           .timeout(minOf(remaining, REQUEST_TIMEOUT))
-          .header("Content-Type", contentType)
+          .header("Content-Type", "application/json")
           .header("Accept", "application/json")
           .POST(HttpRequest.BodyPublishers.ofString(body))
           .build()
@@ -185,6 +155,7 @@ open class CredentialAuthorityDataClient {
 
   companion object {
     const val TOKEN_PATH = "/v1/credentials/token"
+    private const val RESOLVE_PATH = "/v1/credentials/resolve"
     private const val BAD_REQUEST = 400
     private const val UNAUTHORIZED = 401
     private const val FORBIDDEN = 403

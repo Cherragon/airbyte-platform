@@ -840,8 +840,6 @@ data class AirbyteCredentialAuthorityConfig(
   val allowHttp: Boolean = false,
   /** Replaces the bundled credential profiles. */
   val profilesFile: String = "",
-  /** Removed global selector. Reject legacy deployments instead of silently adopting it. */
-  val runtimeImage: String = "",
   /** Explicit, deployment-owned runtime and source release approvals as JSON. */
   val runtimeInventory: String = "",
 ) {
@@ -851,9 +849,6 @@ data class AirbyteCredentialAuthorityConfig(
         "$CREDENTIAL_AUTHORITY_PREFIX.control-url must be an admission endpoint"
       }
       require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
-      require(runtimeImage.isBlank()) {
-        "$CREDENTIAL_AUTHORITY_PREFIX.runtime-image is no longer supported; use exact runtime-inventory approvals"
-      }
       require(dataUrl.startsWith("https://") || (allowHttp && dataUrl.startsWith("http://"))) {
         "$CREDENTIAL_AUTHORITY_PREFIX.data-url must be an HTTPS address"
       }

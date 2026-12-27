@@ -12,6 +12,7 @@ import io.airbyte.config.RefreshConfig
 import io.airbyte.config.SourceConnection
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialMaterialValueFormat
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
@@ -20,6 +21,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 class CredentialProfileCatalogueTest {
@@ -61,6 +64,24 @@ class CredentialProfileCatalogueTest {
   fun `the bundled profiles load`() {
     assertEquals(CredentialDeliveryMode.MATERIAL, catalogue.find("postgres.login")?.mode)
     assertEquals(CredentialDeliveryMode.RENEWABLE_TOKEN, catalogue.find("gmail.oauth")?.mode)
+  }
+
+  @Test
+  fun `the joint proof uses the bundled profiles and one service key of each form`() {
+    val joint =
+      CredentialProfileCatalogue
+        .parse(Files.readString(Path.of("../../tools/credential-fixture/joint/profiles.yaml")))
+        .associateBy { it.id }
+    val bundled = CredentialProfileCatalogue.parse(checkNotNull(javaClass.getResource("/credential-profiles.yaml")).readText())
+
+    // The digest of a profile is part of its approval, so a copy that differs would be another profile.
+    assertEquals(bundled, bundled.map { joint[it.id] })
+    val text = joint.getValue("bigquery.service-account")
+    assertEquals(mapOf("/credentials_json" to CredentialMaterialType.JSON_STRING), text.materialFieldTypes)
+    assertEquals(CredentialMaterialValueFormat.NATIVE, text.materialValueFormat())
+    val document = joint.getValue("okta.private-key")
+    assertEquals(mapOf("/credentials" to CredentialMaterialType.OBJECT), document.materialFieldTypes)
+    assertEquals(CredentialMaterialValueFormat.JSON_OBJECT, document.materialValueFormat())
   }
 
   @Test
@@ -164,6 +185,11 @@ class CredentialProfileCatalogueTest {
 
       val stored = Jsons.deserialize(Jsons.serialize(job), JobConfig::class.java)
       for (properties in listOf(stored.sync.additionalProperties, stored.refresh.additionalProperties)) {
+        // The connection owner compares every key, so a value that does not apply must stay an explicit null.
+        val kept = Jsons.jsonNode(properties[CredentialProfileCatalogue.JOB_SELECTION])
+        for (key in listOf("runtimeImage", "runtimeReleaseId", "runtimeVersion", "manifestSha256", "authenticators")) {
+          assertEquals(definition == POSTGRES, checkNotNull(kept.get(key)) { "$key was dropped" }.isNull, key)
+        }
         assertEquals(
           selection,
           catalogue.verifyJobSelection(properties[CredentialProfileCatalogue.JOB_SELECTION], source, version, image, true),
@@ -253,13 +279,6 @@ class CredentialProfileCatalogueTest {
     val selection = withoutRuntime.jobSelection(source, version, image)
     assertEquals(3, selection?.path("version")?.asInt())
     assertNull(withoutRuntime.verifyJobSelection(selection, source, version, image)?.path("runtimeImage")?.textValue())
-  }
-
-  @Test
-  fun `the shared image must be pinned and say its version`() {
-    listOf("example/runtime:7.53.0", "example/runtime@sha256:${"a".repeat(64)}", "example/runtime:latest@sha256:${"a".repeat(64)}").forEach {
-      assertThrows<IllegalArgumentException>(it) { ENABLED.copy(runtimeImage = it) }
-    }
   }
 
   @Test

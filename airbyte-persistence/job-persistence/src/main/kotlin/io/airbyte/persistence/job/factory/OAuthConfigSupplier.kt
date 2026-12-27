@@ -145,7 +145,10 @@ class OAuthConfigSupplier(
   ): JsonNode {
     // Both command and synchronous paths can call this method. A managed reference
     // must never be replaced by Airbyte's workspace OAuth parameters.
-    if (io.airbyte.config.secrets.AccountCredentialReferences.find(sourceConnectorConfig).isNotEmpty()) {
+    if (io.airbyte.config.secrets.AccountCredentialReferences
+        .find(sourceConnectorConfig)
+        .isNotEmpty()
+    ) {
       return sourceConnectorConfig
     }
     try {

@@ -30,11 +30,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
-import java.time.OffsetDateTime
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import java.time.OffsetDateTime
+import java.util.UUID
 
 class WorkloadCredentialServiceTest {
   private val handler: WorkloadHandler = mockk()
@@ -67,7 +67,6 @@ class WorkloadCredentialServiceTest {
         mode = CredentialDeliveryMode.MATERIAL,
         account = CredentialScope(UUID.randomUUID(), UUID.randomUUID()),
         expiresAt = deadline,
-        jobEndsBy = deadline,
         materialFieldTypes = mapOf("/key" to CredentialMaterialType.OBJECT),
         materialValueFormat = CredentialMaterialValueFormat.JSON_OBJECT,
       )

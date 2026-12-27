@@ -27,7 +27,6 @@ import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.inject.Singleton
 import java.security.MessageDigest
 import java.security.SecureRandom
-import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.temporal.ChronoUnit
 import java.util.Base64
@@ -105,7 +104,10 @@ class WorkloadCredentialHydrator(
     if (attemptsByCredential.size != opened.attempts.size || attemptsByCredential.keys != secrets.keys) {
       throw AccountCredentialException("The credential authority did not return exactly the requested accounts.")
     }
-    if (opened.attempts.map { it.attemptId }.toSet().size != opened.attempts.size ||
+    if (opened.attempts
+        .map { it.attemptId }
+        .toSet()
+        .size != opened.attempts.size ||
       opened.attempts.any { it.attemptId == UUID(0, 0) || !it.expiresAt.isAfter(OffsetDateTime.now()) }
     ) {
       throw AccountCredentialException("The credential admission receipt is invalid or expired.")
@@ -185,7 +187,9 @@ class WorkloadCredentialHydrator(
 
   private fun open(credentials: List<WorkloadCredentialRequest>): WorkloadCredentialsOpenResponse =
     try {
-      workloadApiClient.workloadCredentialsOpen(WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials, fileClient.managedManifestSha256()))
+      workloadApiClient.workloadCredentialsOpen(
+        WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials, fileClient.managedManifestSha256()),
+      )
     } catch (e: ApiException) {
       if (e.statusCode == UNPROCESSABLE) throw AccountRefusedException(e.message, e)
       throw e
@@ -203,18 +207,6 @@ class WorkloadCredentialHydrator(
           throw AccountCredentialException("Resolved credentials do not match the authorized public source identity.")
         }
         parts::get
-      }
-      WorkloadCredentialMode.FIXED_TOKEN -> {
-        val startedAt = OffsetDateTime.now()
-        val token = authorityClient.token(opened, attempt, secret)
-        val expiresIn = token.expiresIn
-        val tokenExpiresAt = startedAt.plus(expiresIn)
-        if (!tokenExpiresAt.isAfter(OffsetDateTime.now()) || tokenExpiresAt.isBefore(attempt.jobEndsBy)) {
-          throw AccountCredentialException(
-            "The access token for connected account ${attempt.bindingId} expires in ${expiresIn.pretty()}, which is before this job could end.",
-          )
-        }
-        { TextNode.valueOf(token.value) }
       }
       WorkloadCredentialMode.RENEWABLE_TOKEN -> {
         { TextNode.valueOf(MANAGED_CREDENTIAL_PLACEHOLDER) }
@@ -255,6 +247,4 @@ class WorkloadCredentialHydrator(
       directory,
     )
   }
-
-  private fun Duration.pretty(): String = if (toMinutes() > 0) "${toMinutes()} minutes" else "$seconds seconds"
 }

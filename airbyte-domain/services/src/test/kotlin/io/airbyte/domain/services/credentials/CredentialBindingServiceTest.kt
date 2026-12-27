@@ -45,8 +45,23 @@ class CredentialBindingServiceTest {
   @Test
   fun `public identity is pinned and secrets become references`() {
     val stored = service.applyBindings(POSTGRES, false, null, config(), listOf(binding))
-    assertEquals(setOf("/username", "/password"), AccountCredentialReferences.find(stored).keys.map { it.toString() }.toSet())
-    assertEquals("reader", CredentialAdmissionContext.read(stored).expectedMaterial.getValue(binding.profileId).getValue("username").asText())
+    assertEquals(
+      setOf("/username", "/password"),
+      AccountCredentialReferences
+        .find(stored)
+        .keys
+        .map { it.toString() }
+        .toSet(),
+    )
+    assertEquals(
+      "reader",
+      CredentialAdmissionContext
+        .read(stored)
+        .expectedMaterial
+        .getValue(binding.profileId)
+        .getValue("username")
+        .asText(),
+    )
     assertFalse(AccountCredentialReferences.mask(stored).has(AccountCredentialReferences.ADMISSION_CONTEXT))
     assertEquals(stored, service.applyBindings(POSTGRES, false, stored, stored, emptyList()))
     val changed = stored.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>().put("host", "other")
@@ -76,7 +91,9 @@ class CredentialBindingServiceTest {
   }
 
   @Test
-  fun `an approved object reference has a validation-only example without changing storage or readback`(@TempDir directory: Path) {
+  fun `an approved object reference has a validation-only example without changing storage or readback`(
+    @TempDir directory: Path,
+  ) {
     val yaml =
       """
       - id: fixture.key
@@ -110,17 +127,28 @@ class CredentialBindingServiceTest {
     val projected = service.configurationForValidation(POSTGRES, stored, masked)
     assertEquals(json("""{"key":{"type":"service_account","project_id":"fixture"}}"""), projected)
     assertEquals("**********", masked.path("key").textValue())
-    assertEquals(setOf("/key"), AccountCredentialReferences.find(stored).keys.map { it.toString() }.toSet())
+    assertEquals(
+      setOf("/key"),
+      AccountCredentialReferences
+        .find(stored)
+        .keys
+        .map { it.toString() }
+        .toSet(),
+    )
     assertEquals(stored, service.applyBindings(POSTGRES, false, stored, stored, emptyList()))
     assertFalse(stored.toString().contains("service_account"))
 
     assertThrows<CredentialBindingRejectedException> {
       service.configurationForValidation(GMAIL, stored, masked)
     }
-    val shifted = AccountCredentialReferences.replace(
-      stored,
-      mapOf(com.fasterxml.jackson.core.JsonPointer.compile("/other") to stored.path("key")),
-    )
+    val shifted =
+      AccountCredentialReferences.replace(
+        stored,
+        mapOf(
+          com.fasterxml.jackson.core.JsonPointer
+            .compile("/other") to stored.path("key"),
+        ),
+      )
     assertThrows<CredentialBindingRejectedException> {
       service.configurationForValidation(POSTGRES, shifted, AccountCredentialReferences.mask(shifted))
     }

@@ -101,15 +101,16 @@ class CredentialAuthorityDataClientTest {
   @Test
   fun `object projection rejects wrong kinds and shapes without falling back`() {
     val attempt = ATTEMPT.copy(materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
-    val invalid = listOf(
-      """{"kind":"api_key","value":"synthetic-secret"}""",
-      """{"kind":"api_key","value":"{}"}""",
-      """{"kind":"api_key","value":[]}""",
-      """{"kind":"api_key","value":null}""",
-      """{"kind":"api_key"}""",
-      """{"kind":"username_password","value":{"password":"synthetic-secret"}}""",
-      """{"value":{}}""",
-    )
+    val invalid =
+      listOf(
+        """{"kind":"api_key","value":"synthetic-secret"}""",
+        """{"kind":"api_key","value":"{}"}""",
+        """{"kind":"api_key","value":[]}""",
+        """{"kind":"api_key","value":null}""",
+        """{"kind":"api_key"}""",
+        """{"kind":"username_password","value":{"password":"synthetic-secret"}}""",
+        """{"value":{}}""",
+      )
     invalid.forEach { body ->
       replies.clear()
       replies += Reply(200, body)
@@ -122,18 +123,6 @@ class CredentialAuthorityDataClientTest {
     assertEquals(invalid.size + 1, requests.size)
     assertTrue(requests.all { Jsons.deserialize(it.second).path("value_format").textValue() == "json_object" })
     assertTrue(waits.isEmpty())
-  }
-
-  @Test
-  fun `reads a token`() {
-    replies += Reply(200, """{"access_token": "token", "token_type": "Bearer", "expires_in": 3600}""")
-
-    assertEquals(CredentialAuthorityDataClient.AccessToken("token", Duration.ofHours(1)), client.token(authority(), ATTEMPT, "s/e"))
-    assertEquals(
-      "grant_type=client_credentials&client_id=${ATTEMPT.attemptId}&client_secret=s%2Fe" +
-        "&tenant_id=${ATTEMPT.tenantId}&workspace_id=${ATTEMPT.accountWorkspaceId}",
-      requests.single().second,
-    )
   }
 
   @Test
@@ -218,18 +207,6 @@ class CredentialAuthorityDataClientTest {
   }
 
   @Test
-  fun `invalid token lifetimes cannot become long lived tokens`() {
-    for (lifetime in listOf("null", "-1", "0", "1.5", "true", "\"3600\"", "999999999999999999999")) {
-      replies.clear()
-      replies += Reply(200, """{"access_token":"secret","token_type":"Bearer","expires_in":$lifetime}""")
-      assertThrows<AccountCredentialException> { client.token(authority(), ATTEMPT, "secret") }
-    }
-    replies.clear()
-    replies += Reply(200, """{"access_token":"secret","token_type":"Bearer"}""")
-    assertThrows<AccountCredentialException> { client.token(authority(), ATTEMPT, "secret") }
-  }
-
-  @Test
   fun `an expired attempt cannot collect material`() {
     val expired = ATTEMPT.copy(expiresAt = OffsetDateTime.now().minusSeconds(1))
     assertThrows<AccountRefusedException> { client.resolve(authority(), expired, "secret") }
@@ -266,7 +243,6 @@ class CredentialAuthorityDataClientTest {
         tenantId = UUID.randomUUID(),
         accountWorkspaceId = UUID.randomUUID(),
         expiresAt = OffsetDateTime.now().plusMinutes(15),
-        jobEndsBy = OffsetDateTime.now().plusMinutes(15),
       )
   }
 }

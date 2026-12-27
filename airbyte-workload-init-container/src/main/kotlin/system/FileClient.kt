@@ -60,7 +60,9 @@ class FileClient(
         digest.update(buffer, 0, count)
       }
     }
-    return java.util.HexFormat.of().formatHex(digest.digest())
+    return java.util.HexFormat
+      .of()
+      .formatHex(digest.digest())
   }
 
   fun makeNamedPipes(

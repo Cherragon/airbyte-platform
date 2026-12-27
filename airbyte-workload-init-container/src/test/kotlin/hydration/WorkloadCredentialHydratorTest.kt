@@ -4,6 +4,10 @@
 
 package io.airbyte.initContainer.hydration
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
 import com.fasterxml.jackson.core.JsonPointer
 import com.fasterxml.jackson.databind.node.TextNode
 import io.airbyte.api.client.ApiException
@@ -28,8 +32,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.slf4j.LoggerFactory
 import java.security.MessageDigest
-import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.Base64
 import java.util.HexFormat
@@ -77,12 +81,42 @@ class WorkloadCredentialHydratorTest {
   }
 
   @Test
+  fun `neither a credential nor a launch secret is logged or put in an error`() {
+    val root = LoggerFactory.getLogger(Logger.ROOT_LOGGER_NAME) as Logger
+    val level = root.level
+    val logged = ListAppender<ILoggingEvent>().apply { start() }
+    root.level = Level.DEBUG
+    root.addAppender(logged)
+    val launchSecrets = mutableListOf<String>()
+    val errors =
+      try {
+        opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/key" to "OBJECT"))
+        // The same value once as approved and once in a form that is refused.
+        every { authority.resolve(any(), any(), capture(launchSecrets)) } returnsMany
+          listOf(mapOf("value" to Jsons.jsonNode(mapOf("private_key" to "hunter2"))), mapOf("value" to TextNode.valueOf("hunter2")))
+        hydrator().valuesFor(references("fixture.service_account", "/key" to "value"))
+        listOf(assertThrows<AccountCredentialException> { hydrator().valuesFor(references("fixture.service_account", "/key" to "value")) })
+      } finally {
+        root.detachAppender(logged)
+        root.level = level
+      }
+
+    // The mocks log the calls they get, which the real client does not.
+    val lines = logged.list.filterNot { it.loggerName.startsWith("io.mockk") }.map { "${it.loggerName}: ${it.formattedMessage}" }
+    val text = (lines + errors.map { it.stackTraceToString() }).joinToString("\n")
+    assertTrue("Opened access to 1 connected account(s)." in text)
+    assertEquals(2, launchSecrets.size)
+    (launchSecrets + "hunter2").forEach { secret -> assertEquals(emptyList<String>(), text.lines().filter { secret in it }) }
+  }
+
+  @Test
   fun `public username must agree with material before it can reach the source`() {
     val original = opens(WorkloadCredentialMode.MATERIAL)
-    val attempt = original.attempts.single().copy(
-      profileId = "postgres.login",
-      expectedMaterial = mapOf("username" to TextNode.valueOf("reader")),
-    )
+    val attempt =
+      original.attempts.single().copy(
+        profileId = "postgres.login",
+        expectedMaterial = mapOf("username" to TextNode.valueOf("reader")),
+      )
     every { workloadApi.workloadCredentialsOpen(any()) } returns original.copy(attempts = listOf(attempt))
     every { authority.resolve(any(), any(), any()) } returns
       mapOf("username" to TextNode.valueOf("wrong-user"), "password" to TextNode.valueOf("password"))
@@ -135,24 +169,6 @@ class WorkloadCredentialHydratorTest {
   }
 
   @Test
-  fun `a token that cannot be renewed must outlive the job`() {
-    opens(WorkloadCredentialMode.FIXED_TOKEN)
-    val references = references("example.token", "/token" to "value")
-    every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofDays(30))
-    assertEquals(
-      "token",
-      hydrator()
-        .valuesFor(references)
-        .values
-        .single()
-        .asText(),
-    )
-
-    every { authority.token(any(), any(), any()) } returns CredentialAuthorityDataClient.AccessToken("token", Duration.ofMinutes(5))
-    assertThrows<AccountCredentialException> { hydrator().valuesFor(references) }
-  }
-
-  @Test
   fun `a structured credential is overlaid in the exact approved format`() {
     val value = Jsons.deserialize("""{"type":"service_account","project_id":"fixture"}""")
     opens(
@@ -190,12 +206,11 @@ class WorkloadCredentialHydratorTest {
 
   @Test
   fun `an object projection cannot be attached to a token or a text-only receipt`() {
-    for (mode in listOf(WorkloadCredentialMode.MATERIAL, WorkloadCredentialMode.RENEWABLE_TOKEN, WorkloadCredentialMode.FIXED_TOKEN)) {
+    for (mode in listOf(WorkloadCredentialMode.MATERIAL, WorkloadCredentialMode.RENEWABLE_TOKEN)) {
       opens(mode, materialFieldTypes = mapOf("/value" to "STRING"), materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
       assertThrows<AccountCredentialException> { hydrator().valuesFor(references("fixture.invalid", "/value" to "value")) }
     }
     verify(exactly = 0) { authority.resolve(any(), any(), any()) }
-    verify(exactly = 0) { authority.token(any(), any(), any()) }
     assertTrue(files.isEmpty())
   }
 
@@ -253,7 +268,6 @@ class WorkloadCredentialHydratorTest {
               tenantId = UUID(1, 1),
               accountWorkspaceId = UUID(2, 2),
               expiresAt = now.plusHours(1),
-              jobEndsBy = now.plusHours(1),
               scope =
                 if (mode == WorkloadCredentialMode.RENEWABLE_TOKEN) {
                   Jsons.jsonNode(
@@ -270,13 +284,14 @@ class WorkloadCredentialHydratorTest {
                       "credential_ref" to bindingId.toString(),
                       "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
                       "mode" to "delegated_token",
-                      "admission" to mapOf(
-                        "operation_id" to UUID(7, 7).toString(),
-                        "connection_id" to UUID(8, 8).toString(),
-                        "attempt_id" to attemptId.toString(),
-                        "tenant_id" to UUID(1, 1).toString(),
-                        "workspace_id" to UUID(2, 2).toString(),
-                      ),
+                      "admission" to
+                        mapOf(
+                          "operation_id" to UUID(7, 7).toString(),
+                          "connection_id" to UUID(8, 8).toString(),
+                          "attempt_id" to attemptId.toString(),
+                          "tenant_id" to UUID(1, 1).toString(),
+                          "workspace_id" to UUID(2, 2).toString(),
+                        ),
                     ),
                   )
                 } else {

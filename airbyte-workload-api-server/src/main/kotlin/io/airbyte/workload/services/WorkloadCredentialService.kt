@@ -90,7 +90,6 @@ class WorkloadCredentialService(
       tenantId = account.tenantId,
       accountWorkspaceId = account.workspaceId,
       expiresAt = expiresAt,
-      jobEndsBy = jobEndsBy,
       materialFieldTypes = materialFieldTypes.mapValues { it.value.name },
       scope = scope,
       expectedMaterial = expectedMaterial,

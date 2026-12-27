@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 
 internal class ManagedRuntimeRepositoriesTest : AbstractConfigRepositoryTest() {
-
   @AfterEach
   fun cleanUp() {
     jooqDslContext.execute(

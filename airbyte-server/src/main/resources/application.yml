@@ -275,7 +275,6 @@ airbyte:
     ca-file: ${CREDENTIAL_AUTHORITY_CA_FILE:}
     allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}
     profiles-file: ${CREDENTIAL_AUTHORITY_PROFILES_FILE:}
-    runtime-image: ${CREDENTIAL_AUTHORITY_RUNTIME_IMAGE:}
     runtime-inventory: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY:}
   secret:
     persistence: ${SECRET_PERSISTENCE:TESTING_CONFIG_DB_TABLE}

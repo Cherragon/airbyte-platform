@@ -79,7 +79,6 @@ spec:
         {{- include "airbyte.storage.envs" . | nindent 8 }}
         {{- include "airbyte.temporal.envs" . | nindent 8 }}
         {{- include "airbyte.workloadApiServer.envs" . | nindent 8 }}
-        {{- include "airbyte.worker.syncJobMaxTimeoutDays.env" . | nindent 8 }}
         {{- include "airbyte.datadog.envs" .Values.workloadApiServer.datadog | nindent 8 }}
 
         {{- if (eq .Values.global.edition "cloud") }}

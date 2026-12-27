@@ -128,7 +128,10 @@ internal class SecretsRepositoryWriterTest {
           credentialValidationProjection = { masked ->
             AccountCredentialReferences.replace(
               masked,
-              mapOf(com.fasterxml.jackson.core.JsonPointer.compile("/key") to Jsons.deserialize("""{"type":"service_account"}""")),
+              mapOf(
+                com.fasterxml.jackson.core.JsonPointer
+                  .compile("/key") to Jsons.deserialize("""{"type":"service_account"}"""),
+              ),
             )
           },
         )

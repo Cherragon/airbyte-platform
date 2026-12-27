@@ -7,22 +7,31 @@ package io.airbyte.domain.services.credentials
 import com.sun.net.httpserver.HttpServer
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialOperation
+import io.airbyte.domain.models.credentials.CredentialRefusal
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.net.InetSocketAddress
+import java.net.ServerSocket
 import java.time.OffsetDateTime
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicReference
 
 class DelegatedCredentialAdmissionTest {
+  private data class Received(
+    val method: String,
+    val authorization: String?,
+    val body: String,
+  )
+
   private val connection = UUID(9, 9)
   private val operation = UUID(10, 10)
   private val attempt = UUID(11, 11)
@@ -66,6 +75,82 @@ class DelegatedCredentialAdmissionTest {
     }
   }
 
+  /** Answers every request with [status], and returns what the owner received. */
+  private fun withOwner(
+    status: Int,
+    block: (DelegatedCredentialAdmission) -> Unit,
+  ): List<Received> {
+    val received = mutableListOf<Received>()
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/") { exchange ->
+      received +=
+        Received(exchange.requestMethod, exchange.requestHeaders.getFirst("Authorization"), exchange.requestBody.bufferedReader().readText())
+      exchange.responseHeaders.add("Location", "/elsewhere")
+      exchange.sendResponseHeaders(status, -1)
+      exchange.close()
+    }
+    server.start()
+    try {
+      block(DelegatedCredentialAdmission(settings.copy(controlUrl = "http://127.0.0.1:${server.address.port}/admit", allowHttp = true)))
+    } finally {
+      server.stop(0)
+    }
+    return received
+  }
+
+  @Test
+  fun `every answer that is not an outage is final and is asked for once`() {
+    val refusals =
+      mapOf(
+        307 to CredentialRefusal.INVALID,
+        400 to CredentialRefusal.INVALID,
+        401 to CredentialRefusal.INVALID,
+        403 to CredentialRefusal.DENIED,
+        404 to CredentialRefusal.DENIED,
+        409 to CredentialRefusal.CHANGED,
+        413 to CredentialRefusal.INVALID,
+        422 to CredentialRefusal.INVALID,
+        429 to CredentialRefusal.INVALID,
+      )
+    for ((status, refusal) in refusals) {
+      val received =
+        withOwner(status) { owner ->
+          val error =
+            assertThrows<CredentialAuthorityRefusedException>("HTTP $status") {
+              owner.admit(job, context, mapOf("login" to "ff".repeat(32)), json("{}"))
+            }
+          assertEquals(refusal, error.refusal, "HTTP $status")
+        }
+      assertEquals(1, received.size, "HTTP $status")
+    }
+  }
+
+  @Test
+  fun `an outage is reported as one, and asking again sends the identical request`() {
+    for (status in listOf(500, 502, 503, 504)) {
+      val received =
+        withOwner(status) { owner ->
+          repeat(2) {
+            assertThrows<CredentialAuthorityUnavailableException> {
+              owner.admit(job, context, mapOf("login" to "0f".repeat(32)), json("""{"version":1,"runtime_image":null}"""))
+            }
+          }
+        }
+      assertEquals(2, received.size)
+      assertEquals(received[0], received[1])
+      assertEquals("POST", received[0].method)
+      assertEquals("Bearer token", received[0].authorization)
+      assertTrue(json(received[0].body).path("runtime_evidence").get("runtime_image").isNull)
+    }
+  }
+
+  @Test
+  fun `an owner that cannot be reached is an outage`() {
+    val closed = ServerSocket(0).use { it.localPort }
+    val owner = DelegatedCredentialAdmission(settings.copy(controlUrl = "http://127.0.0.1:$closed/admit", allowHttp = true))
+    assertThrows<CredentialAuthorityUnavailableException> { owner.admit(job, context, mapOf("login" to "ff".repeat(32)), json("{}")) }
+  }
+
   @Test
   fun `wrong scope operation and partial groups are refused`() {
     val admission = DelegatedCredentialAdmission(settings)
@@ -93,8 +178,23 @@ class DelegatedCredentialAdmissionTest {
       )
     val bindings = listOf(CredentialBindingRequest(BINDING, "postgres.login"))
     val stored = service.applyBindings(POSTGRES, false, null, incoming, bindings)
-    assertEquals(BINDING, AccountCredentialReferences.find(stored).values.first().bindingId)
-    assertEquals("reader", CredentialAdmissionContext.read(stored).expectedMaterial.getValue("postgres.login").getValue("username").asText())
+    assertEquals(
+      BINDING,
+      AccountCredentialReferences
+        .find(stored)
+        .values
+        .first()
+        .bindingId,
+    )
+    assertEquals(
+      "reader",
+      CredentialAdmissionContext
+        .read(stored)
+        .expectedMaterial
+        .getValue("postgres.login")
+        .getValue("username")
+        .asText(),
+    )
     assertFalse(AccountCredentialReferences.mask(stored).has(AccountCredentialReferences.ADMISSION_CONTEXT))
     assertTrue(stored.has(AccountCredentialReferences.ADMISSION_CONTEXT))
     assertThrows<CredentialBindingRejectedException> {

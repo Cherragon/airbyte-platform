@@ -36,9 +36,6 @@ data class WorkloadCredentialAttempt(
   var accountWorkspaceId: UUID = UUID(0, 0),
   @Schema(required = true)
   var expiresAt: OffsetDateTime = OffsetDateTime.MIN,
-  /** The latest the job can still be running. */
-  @Schema(required = true)
-  var jobEndsBy: OffsetDateTime = OffsetDateTime.MIN,
   /** Platform-approved JSON representation by connector configuration pointer. */
   var materialFieldTypes: Map<String, String> = emptyMap(),
   var scope: JsonNode? = null,
@@ -55,5 +52,4 @@ enum class WorkloadCredentialValueFormat {
 enum class WorkloadCredentialMode {
   MATERIAL,
   RENEWABLE_TOKEN,
-  FIXED_TOKEN,
 }

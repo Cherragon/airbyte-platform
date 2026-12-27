@@ -57,6 +57,7 @@ dependencies {
   testImplementation(libs.bundles.micronaut.test)
   testImplementation(libs.mockk)
   testImplementation(libs.bundles.junit)
+  testImplementation(libs.bundles.logback)
   testImplementation(libs.assertj.core)
   testImplementation(libs.retrofit.mock)
 }

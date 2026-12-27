@@ -14,6 +14,7 @@ import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableExcept
 import io.airbyte.domain.models.credentials.CredentialJob
 import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
+import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.inject.Singleton
 import java.io.IOException
 import java.net.URI
@@ -26,6 +27,8 @@ import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.HexFormat
 import java.util.UUID
+
+private val logger = KotlinLogging.logger {}
 
 /** The connection owner admits the whole workload. There are deliberately no describe, open-one or settle methods. */
 @Singleton
@@ -57,8 +60,10 @@ class DelegatedCredentialAdmission(
   ): Receipt {
     check(config.enabled)
     val endpoint = URI.create(config.controlUrl)
-    require(endpoint.host != null && endpoint.userInfo == null && endpoint.fragment == null && endpoint.query == null &&
-      (endpoint.scheme == "https" || (config.allowHttp && endpoint.scheme == "http")))
+    require(
+      endpoint.host != null && endpoint.userInfo == null && endpoint.fragment == null && endpoint.query == null &&
+        (endpoint.scheme == "https" || (config.allowHttp && endpoint.scheme == "http")),
+    )
     val body =
       Jsons.serialize(
         mapOf(
@@ -91,19 +96,28 @@ class DelegatedCredentialAdmission(
     return response.body().use { stream ->
       when (response.statusCode()) {
         in 200..299 -> {
-          val bytes = try {
-            stream.readNBytes(MAX_RESPONSE + 1)
-          } catch (_: IOException) {
-            throw unavailable()
-          }
+          val bytes =
+            try {
+              stream.readNBytes(MAX_RESPONSE + 1)
+            } catch (_: IOException) {
+              throw unavailable()
+            }
           if (bytes.size > MAX_RESPONSE) throw unavailable()
           val document = runCatching { mapper.readTree(bytes) }.getOrNull() ?: throw unavailable()
           parse(document, job, context, digests.keys)
         }
-        401, 429, in 500..599 -> throw unavailable()
-        403, 404 -> throw CredentialAuthorityRefusedException(CredentialRefusal.DENIED)
-        409 -> throw CredentialAuthorityRefusedException(CredentialRefusal.CHANGED)
-        else -> throw CredentialAuthorityRefusedException(CredentialRefusal.INVALID)
+        // Only here can the owner have admitted the workload without us knowing, so only the same request may follow.
+        in 500..599 -> throw unavailable()
+        else -> {
+          logger.warn { "The connection owner refused workload ${job.workloadId} with HTTP ${response.statusCode()}." }
+          throw CredentialAuthorityRefusedException(
+            when (response.statusCode()) {
+              403, 404 -> CredentialRefusal.DENIED
+              409 -> CredentialRefusal.CHANGED
+              else -> CredentialRefusal.INVALID
+            },
+          )
+        }
       }
     }
   }
@@ -117,7 +131,9 @@ class DelegatedCredentialAdmission(
     // The identity is fixed by the workload, not by the receipt. No aliases or partial group grants.
     if (!node.isObject || node.fieldNames().asSequence().toSet() != setOf("operation_id", "expires_at", "groups") ||
       node.path("operation_id").textValue() != job.operationId.toString()
-    ) throw unavailable()
+    ) {
+      throw unavailable()
+    }
     val expiry = runCatching { OffsetDateTime.parse(node.path("expires_at").textValue()) }.getOrElse { throw unavailable() }
     if (!expiry.isAfter(OffsetDateTime.now())) throw CredentialAuthorityRefusedException(CredentialRefusal.DENIED)
     val received = node.path("groups")
@@ -127,7 +143,9 @@ class DelegatedCredentialAdmission(
         if (!receipt.isObject || receipt.fieldNames().asSequence().toSet() != setOf("attempt_id", "tenant_id", "workspace_id") ||
           receipt.path("tenant_id").textValue() != context.account.tenantId.toString() ||
           receipt.path("workspace_id").textValue() != context.account.workspaceId.toString()
-        ) throw unavailable()
+        ) {
+          throw unavailable()
+        }
         val value = receipt.path("attempt_id").textValue()
         val attempt = runCatching { UUID.fromString(value) }.getOrElse { throw unavailable() }
         if (attempt == UUID(0, 0) || attempt.toString() != value) throw unavailable()

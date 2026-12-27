@@ -4,6 +4,7 @@
 
 package io.airbyte.domain.services.credentials
 
+import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.secrets.AccountCredentialReferences
@@ -15,9 +16,11 @@ import io.airbyte.domain.models.credentials.CredentialMaterialValueFormat
 import io.airbyte.domain.models.credentials.CredentialOperation
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.time.OffsetDateTime
@@ -26,10 +29,11 @@ import java.util.UUID
 class CredentialAttemptServiceTest {
   private val catalogue = catalogue()
   private val delegated = mockk<DelegatedCredentialAdmission>()
-  private val definitions = mockk<ActorDefinitionService> {
-    every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
-    every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
-  }
+  private val definitions =
+    mockk<ActorDefinitionService> {
+      every { getActorDefinitionVersion(credentialVersion(POSTGRES).versionId) } returns credentialVersion(POSTGRES)
+      every { getActorDefinitionVersion(credentialVersion(GMAIL).versionId) } returns credentialVersion(GMAIL)
+    }
   private val sources = mockk<io.airbyte.data.services.SourceService>()
   private val service = CredentialAttemptService(ENABLED, catalogue, definitions, sources, delegated)
   private val digest = "a".repeat(64)
@@ -54,6 +58,44 @@ class CredentialAttemptServiceTest {
     assertNull(opened.scope)
     assertEquals(CredentialMaterialValueFormat.NATIVE, opened.materialValueFormat)
     verify { delegated.admit(job, match { it.connectionId == UUID(9, 9) }, mapOf("login" to digest), any()) }
+  }
+
+  @Test
+  fun `the evidence for an original image names every field and leaves the runtime null`() {
+    val evidence = slot<JsonNode>()
+    every { delegated.admit(any(), any(), any(), capture(evidence)) } returns
+      DelegatedCredentialAdmission.Receipt(expiry, mapOf("login" to attemptId))
+
+    service.open(sync(), listOf(loginRequest))
+
+    val sent = json(Jsons.serialize(evidence.captured))
+    val version = credentialVersion(POSTGRES)
+    assertEquals(
+      setOf(
+        "version",
+        "source_id",
+        "definition_version_id",
+        "source_image",
+        "runtime_image",
+        "runtime_release_id",
+        "runtime_version",
+        "spec_sha256",
+        "manifest_sha256",
+        "profile_revisions",
+        "approvals",
+        "authenticators",
+      ),
+      sent.fieldNames().asSequence().toSet(),
+    )
+    assertEquals(1, sent.path("version").intValue())
+    assertEquals(SOURCE.toString(), sent.path("source_id").textValue())
+    assertEquals(version.versionId.toString(), sent.path("definition_version_id").textValue())
+    assertEquals("docker.io/airbyte/source-postgres:3@sha256:${"b".repeat(64)}", sent.path("source_image").textValue())
+    assertEquals(SPEC_HASH, sent.path("spec_sha256").textValue())
+    assertEquals(json("""{"postgres.login":"pg-3"}"""), sent.path("approvals"))
+    for (key in listOf("runtime_image", "runtime_release_id", "runtime_version", "manifest_sha256", "authenticators")) {
+      assertTrue(sent.get(key).isNull, key)
+    }
   }
 
   @Test
@@ -122,16 +164,23 @@ class CredentialAttemptServiceTest {
     assertRejected(job.copy(inputPayload = job.inputPayload.replace("\"source\"", "\"destination\"")), gmailRequest)
   }
 
+  private fun assertRejected(
+    job: CredentialJob,
+    request: CredentialAttemptRequest,
+  ) = assertThrows<CredentialBindingRejectedException> { service.open(job, listOf(request)) }
 
-  private fun assertRejected(job: CredentialJob, request: CredentialAttemptRequest) =
-    assertThrows<CredentialBindingRejectedException> { service.open(job, listOf(request)) }
-
-  private fun withContext(config: com.fasterxml.jackson.databind.JsonNode, definition: UUID): com.fasterxml.jackson.databind.JsonNode =
+  private fun withContext(
+    config: JsonNode,
+    definition: UUID,
+  ): JsonNode =
     config.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>().also {
-      it.set<com.fasterxml.jackson.databind.JsonNode>(
+      it.set<JsonNode>(
         AccountCredentialReferences.ADMISSION_CONTEXT,
         CredentialAdmissionContext(
-          ACCOUNT, UUID(9, 9), definition, mapOf("login" to BINDING),
+          ACCOUNT,
+          UUID(9, 9),
+          definition,
+          mapOf("login" to BINDING),
           if (definition == POSTGRES) mapOf("postgres.login" to mapOf("username" to json("\"reader\""))) else emptyMap(),
         ).toNode(),
       )
@@ -179,7 +228,7 @@ class CredentialAttemptServiceTest {
   }
 
   private fun launcher(
-    configuration: com.fasterxml.jackson.databind.JsonNode,
+    configuration: JsonNode,
     definition: UUID,
     runtimeImage: String?,
     custom: String,
@@ -217,5 +266,4 @@ class CredentialAttemptServiceTest {
     operation: CredentialOperation,
     payload: String,
   ) = CredentialJob("workload", UUID.randomUUID(), WORKSPACE, operation, payload, if (payload.contains("gmail.oauth")) "d".repeat(64) else null)
-
 }
