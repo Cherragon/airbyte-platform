@@ -54,10 +54,11 @@ class SourceCredentialBindings(
     }
 
   /** The connected accounts a saved config uses, or null if it uses none. */
-  fun describe(configuration: JsonNode?): List<SourceCredentialBinding> =
+  fun describe(configuration: JsonNode?): List<SourceCredentialBinding>? =
     AccountCredentialReferences
       .find(configuration)
       .values
       .map { SourceCredentialBinding(bindingId = it.bindingId, profile = it.profileId) }
       .distinct()
+      .ifEmpty { null }
 }

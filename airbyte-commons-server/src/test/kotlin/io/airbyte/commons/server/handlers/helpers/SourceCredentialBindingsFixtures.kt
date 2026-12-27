@@ -11,6 +11,6 @@ import io.mockk.mockk
 fun passThroughCredentialBindings(): SourceCredentialBindings =
   mockk {
     every { apply(any(), any(), any(), any()) } answers { arg(2) }
-    every { describe(any()) } returns emptyList()
+    every { describe(any()) } returns null
     every { configurationForValidation(any(), any(), any()) } answers { thirdArg() }
   }

@@ -19,10 +19,13 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.time.Duration
 import java.time.OffsetDateTime
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicReference
 
 class DelegatedCredentialAdmissionTest {
@@ -104,7 +107,6 @@ class DelegatedCredentialAdmissionTest {
       mapOf(
         307 to CredentialRefusal.INVALID,
         400 to CredentialRefusal.INVALID,
-        401 to CredentialRefusal.INVALID,
         403 to CredentialRefusal.DENIED,
         404 to CredentialRefusal.DENIED,
         409 to CredentialRefusal.CHANGED,
@@ -146,6 +148,39 @@ class DelegatedCredentialAdmissionTest {
       assertEquals("POST", received[0].method)
       assertEquals("Bearer token", received[0].authorization)
       assertEquals(evidence, json(received[0].body).path("runtime_evidence"))
+    }
+  }
+
+  @Test
+  fun `a token that the owner does not accept is not the fault of the account`() {
+    val received =
+      withOwner(401) { owner ->
+        assertThrows<CredentialAuthorityUnavailableException> { owner.admit(job, context, mapOf("login" to "ff".repeat(32)), json("{}")) }
+      }
+    assertEquals(1, received.size)
+  }
+
+  @Test
+  fun `an owner that stops half way through its answer is an outage`() {
+    val done = CountDownLatch(1)
+    val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+    server.createContext("/admit") { exchange ->
+      exchange.sendResponseHeaders(200, 100)
+      exchange.responseBody.write('{'.code)
+      exchange.responseBody.flush()
+      done.await()
+      exchange.close()
+    }
+    server.start()
+    try {
+      val owner = DelegatedCredentialAdmission(settings.copy(controlUrl = "http://127.0.0.1:${server.address.port}/admit", allowHttp = true))
+      owner.timeout = Duration.ofSeconds(1)
+      assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+        assertThrows<CredentialAuthorityUnavailableException> { owner.admit(job, context, mapOf("login" to "ff".repeat(32)), json("{}")) }
+      }
+    } finally {
+      done.countDown()
+      server.stop(0)
     }
   }
 

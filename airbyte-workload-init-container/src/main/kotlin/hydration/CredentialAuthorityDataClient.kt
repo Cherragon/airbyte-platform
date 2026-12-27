@@ -5,6 +5,7 @@
 package io.airbyte.initContainer.hydration
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.commons.io.readWithin
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.TrustedCertificates
 import io.airbyte.workers.hydration.AccountCredentialException
@@ -25,6 +26,7 @@ import java.time.format.DateTimeFormatter
 private val CONNECT_TIMEOUT = Duration.ofSeconds(5)
 private val REQUEST_TIMEOUT = Duration.ofSeconds(15)
 private const val MAX_TRIES = 6
+private const val MAX_RESPONSE = 1024 * 1024
 
 /** The authority may ask for a longer wait than the client would choose by itself. */
 private const val MAX_WAIT_SECONDS = 120L
@@ -32,6 +34,9 @@ private const val MAX_WAIT_SECONDS = 120L
 /** Collects secrets from the credential authority for a job that has been given access. Connectors ask for tokens themselves. */
 @Singleton
 open class CredentialAuthorityDataClient {
+  /** For one whole exchange, the body of the answer included. */
+  protected open val requestTimeout: Duration = REQUEST_TIMEOUT
+
   /**
    * Returns the credential's parts by name. Parts without a value are left out.
    *
@@ -91,23 +96,26 @@ open class CredentialAuthorityDataClient {
       var retryAfter: Long? = null
       val remaining = Duration.between(OffsetDateTime.now(), credentialAttempt.expiresAt)
       if (remaining.isNegative || remaining.isZero) throw AccountRefusedException("The credential attempt has expired.")
+      val timeout = minOf(remaining, requestTimeout)
+      val deadline = OffsetDateTime.now().plus(timeout)
       val request =
         HttpRequest
           .newBuilder(uri)
-          .timeout(minOf(remaining, REQUEST_TIMEOUT))
+          .timeout(timeout)
           .header("Content-Type", "application/json")
           .header("Accept", "application/json")
           .POST(HttpRequest.BodyPublishers.ofString(body))
           .build()
       try {
-        val response = client.send(request, HttpResponse.BodyHandlers.ofString())
+        val response = client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+        val answer = response.body().use { it.readWithin(Duration.between(OffsetDateTime.now(), deadline), MAX_RESPONSE) }.decodeToString()
         if (!OffsetDateTime.now().isBefore(credentialAttempt.expiresAt)) {
           throw AccountRefusedException("The credential attempt has expired.")
         }
         when (response.statusCode()) {
           in 200..299 -> {
             // Parser errors may include chunks of the response body, including secret material.
-            return runCatching { Jsons.deserialize(response.body()) }.getOrNull()?.takeIf { it.isObject }
+            return runCatching { Jsons.deserialize(answer) }.getOrNull()?.takeIf { it.isObject }
               ?: throw AccountCredentialException("The credential authority returned an invalid response.")
           }
           TOO_MANY_REQUESTS, in 500..599 -> {
@@ -116,7 +124,7 @@ open class CredentialAuthorityDataClient {
           }
           // The bodies are left out of the messages, because the authority may echo what was sent.
           BAD_REQUEST, UNAUTHORIZED, FORBIDDEN ->
-            when (errorCode(response)) {
+            when (errorCode(answer)) {
               "access_denied" ->
                 throw AccountRefusedException("The account service refused access. Reconnect the account there, then try again.")
               "invalid_client" -> throw AccountCredentialException("This job's access to the connected account has ended. Run it again.")
@@ -141,11 +149,11 @@ open class CredentialAuthorityDataClient {
     throw AccountCredentialException("The credential authority is not available.", lastFailure)
   }
 
-  private fun errorCode(response: HttpResponse<String>): String? =
-    runCatching { Jsons.deserialize(response.body()).path("error").textValue() }.getOrNull()
+  private fun errorCode(answer: String): String? =
+    runCatching { Jsons.deserialize(answer).path("error").textValue() }.getOrNull()
 
   /** In seconds. The header holds either a number of them or a date. */
-  private fun retryAfter(response: HttpResponse<String>): Long? {
+  private fun retryAfter(response: HttpResponse<*>): Long? {
     val value = response.headers().firstValue("Retry-After").orElse(null) ?: return null
     return value.toLongOrNull()
       ?: runCatching {

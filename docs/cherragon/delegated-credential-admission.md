@@ -51,7 +51,8 @@ owner against its authorized configuration and actual saved workload. The
 root metadata is removed from the connector specification validation and
 connector input, not the persisted workload or job selection. A delegated
 source cannot be edited/rebound in place: provision another authorized
-source. Use persisted source ID for CHECK and DISCOVER. The owner approves
+source. When its connector sends a changed configuration during a job, the change is
+logged without its content and not saved, and the job continues. Use persisted source ID for CHECK and DISCOVER. The owner approves
 the original release and its profile; perform CHECK/DISCOVER/READ through
 its existing dispatch and settlement lifecycle.
 
@@ -91,11 +92,15 @@ evidence is not the old adapted manifest's canonical JSON hash.
 Response: `operation_id` (the actual workload auto ID), `expires_at`
 (authoritative offset timestamp), and `groups` — the exact requested groups,
 each with `attempt_id`, `tenant_id`, `workspace_id`. Refuse mismatched,
-duplicate, incomplete, expired or wrong-scope receipts. Every answer other than
-200 and 5xx is final: 403 and 404 are a denial, 409 a changed connection, and the
-rest (401, 429 and redirects included) an invalid request. A 5xx or an unreachable
-owner is an outage, which the initializer retries up to five times with the exact
-same request. Init process restart loses its secret and
+duplicate, incomplete, expired or wrong-scope receipts. Any status from 200 to 299
+carries a receipt. 403 and 404 are a denial, 409 a changed connection, and the rest
+(429 and redirects included) an invalid request; these are final, and the job tells its
+user that the account could not be used. A 5xx, an unreachable owner and one that does not
+finish its answer within 30 seconds are an outage. A 401 means that the token of this
+installation is wrong, which is a failure of the platform and not of the account. The
+initializer repeats the exact same request after an outage or a 401, with growing pauses of
+two minutes in all, so the owner can restart. After that the job fails as a platform error.
+Init process restart loses its secret and
 cannot change a prior admission's digest; the owner must fail closed and
 relaunch a new authorized workload. No durable launch secrets.
 

@@ -16,6 +16,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.UUID
@@ -54,7 +55,7 @@ class SourceCredentialBindingsTest {
       Jsons.jsonNode(mapOf("username" to mapOf("_secret" to "$reference#username"), "password" to mapOf("_secret" to "$reference#password")))
 
     assertEquals(listOf(binding), bindings.describe(saved))
-    assertEquals(emptyList<SourceCredentialBinding>(), bindings.describe(config))
+    assertNull(bindings.describe(config))
   }
 
   private fun apply(requested: List<SourceCredentialBinding>?) = bindings.apply(UUID.randomUUID(), null, config, requested)

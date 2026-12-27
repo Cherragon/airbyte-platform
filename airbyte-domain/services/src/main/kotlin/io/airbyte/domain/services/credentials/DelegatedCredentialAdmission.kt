@@ -7,6 +7,7 @@ package io.airbyte.domain.services.credentials
 import com.fasterxml.jackson.core.JsonParser
 import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.ObjectMapper
+import io.airbyte.commons.io.readWithin
 import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.security.TrustedCertificates
 import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
@@ -39,6 +40,9 @@ class DelegatedCredentialAdmission(
     val expiresAt: OffsetDateTime,
     val attempts: Map<String, UUID>,
   )
+
+  /** For the whole exchange, the body of the answer included. */
+  internal var timeout: Duration = Duration.ofSeconds(30)
 
   private val client: HttpClient by lazy {
     HttpClient
@@ -78,12 +82,13 @@ class DelegatedCredentialAdmission(
     val request =
       HttpRequest
         .newBuilder(endpoint)
-        .timeout(Duration.ofSeconds(30))
+        .timeout(timeout)
         .header("Authorization", "Bearer ${config.controlToken}")
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(body))
         .build()
+    val deadline = OffsetDateTime.now().plus(timeout)
     val response =
       try {
         client.send(request, HttpResponse.BodyHandlers.ofInputStream())
@@ -98,16 +103,20 @@ class DelegatedCredentialAdmission(
         in 200..299 -> {
           val bytes =
             try {
-              stream.readNBytes(MAX_RESPONSE + 1)
+              stream.readWithin(Duration.between(OffsetDateTime.now(), deadline), MAX_RESPONSE)
             } catch (_: IOException) {
               throw unavailable()
             }
-          if (bytes.size > MAX_RESPONSE) throw unavailable()
           val document = runCatching { mapper.readTree(bytes) }.getOrNull() ?: throw unavailable()
           parse(document, job, context, digests.keys)
         }
         // Only here can the owner have admitted the workload without us knowing, so only the same request may follow.
         in 500..599 -> throw unavailable()
+        // The token of this installation is wrong, or is just being replaced. The owner of the account cannot help.
+        401 -> {
+          logger.error { "The connection owner answered HTTP 401. Check this installation's control token for the credential authority." }
+          throw CredentialAuthorityUnavailableException("The connection owner does not accept this Airbyte installation.")
+        }
         else -> {
           logger.warn { "The connection owner refused workload ${job.workloadId} with HTTP ${response.statusCode()}." }
           throw CredentialAuthorityRefusedException(

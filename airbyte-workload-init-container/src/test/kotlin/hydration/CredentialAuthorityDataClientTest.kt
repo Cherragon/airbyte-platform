@@ -20,19 +20,26 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.assertTimeoutPreemptively
 import java.net.InetSocketAddress
 import java.time.Duration
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 class CredentialAuthorityDataClientTest {
   private data class Reply(
     val status: Int,
     val body: String,
     val retryAfter: String? = null,
+    val stopsHalfWay: Boolean = false,
   )
+
+  private val done = CountDownLatch(1)
+  private val threads = Executors.newCachedThreadPool()
 
   private val replies = ArrayDeque<Reply>()
   private val requests = mutableListOf<Pair<String, String>>()
@@ -42,21 +49,37 @@ class CredentialAuthorityDataClientTest {
         requests += exchange.requestURI.path to exchange.requestBody.readBytes().decodeToString()
         val reply = if (replies.size > 1) replies.removeFirst() else replies.first()
         reply.retryAfter?.let { exchange.responseHeaders.add("Retry-After", it) }
+        if (reply.stopsHalfWay) {
+          exchange.sendResponseHeaders(reply.status, reply.body.length + 1L)
+          exchange.responseBody.write(reply.body.toByteArray())
+          exchange.responseBody.flush()
+          done.await()
+          exchange.close()
+          return@createContext
+        }
         exchange.sendResponseHeaders(reply.status, reply.body.length.toLong())
         exchange.responseBody.use { it.write(reply.body.toByteArray()) }
       }
+      executor = threads
       start()
     }
+  private var timeout = Duration.ofSeconds(15)
   private val waits = mutableListOf<Long>()
   private val client =
     object : CredentialAuthorityDataClient() {
+      override val requestTimeout: Duration get() = timeout
+
       override fun pause(duration: Duration) {
         waits += duration.seconds
       }
     }
 
   @AfterEach
-  fun stop() = server.stop(0)
+  fun stop() {
+    done.countDown()
+    server.stop(0)
+    threads.shutdownNow()
+  }
 
   @Test
   fun `reads a login and a single value`() {
@@ -133,6 +156,18 @@ class CredentialAuthorityDataClientTest {
 
     assertEquals(mapOf("value" to TextNode.valueOf("key")), resolve())
     assertEquals(listOf(1L, 7L), waits)
+  }
+
+  @Test
+  fun `an authority that stops half way through its answer is asked again`() {
+    timeout = Duration.ofSeconds(1)
+    replies += Reply(200, """{"value": """, stopsHalfWay = true)
+    replies += Reply(200, """{"value": "key"}""")
+
+    assertTimeoutPreemptively(Duration.ofSeconds(20)) {
+      assertEquals(mapOf("value" to TextNode.valueOf("key")), resolve())
+    }
+    assertEquals(listOf(1L), waits)
   }
 
   @Test

@@ -18,6 +18,10 @@ import kotlin.time.Duration.Companion.seconds
 data class RetryPolicyConfig(
   val delay: Duration = 2.seconds,
   val maxDelay: Duration? = null,
+  /** When set, each pause is twice as long as the one before, but never longer than this. */
+  val maxBackoff: Duration? = null,
+  /** No further try starts after this, however many are left. */
+  val maxDuration: Duration? = null,
   val maxRetries: Int = 5,
   val jitterFactor: Double = 0.25,
   val exceptions: List<Class<out Exception>> =

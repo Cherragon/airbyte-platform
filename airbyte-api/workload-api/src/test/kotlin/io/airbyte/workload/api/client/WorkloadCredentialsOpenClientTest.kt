@@ -21,6 +21,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.jackson.JacksonConverterFactory
 import retrofit2.create
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 class WorkloadCredentialsOpenClientTest {
   private lateinit var server: MockWebServer
@@ -45,6 +46,8 @@ class WorkloadCredentialsOpenClientTest {
         metricClient = MetricClient(meterRegistry),
         api = api,
         retryConfig = RetryPolicyConfig(delay = 1.milliseconds, maxRetries = 1, jitterFactor = 0.0),
+        credentialsOpenRetryConfig =
+          RetryPolicyConfig(delay = 1.milliseconds, maxBackoff = 4.milliseconds, maxRetries = 7, jitterFactor = 0.0),
       )
   }
 
@@ -56,11 +59,17 @@ class WorkloadCredentialsOpenClientTest {
 
   @Test
   fun `an outage is retried`() {
-    server.enqueue(MockResponse().setResponseCode(503))
+    repeat(7) { server.enqueue(MockResponse().setResponseCode(503)) }
     server.enqueue(jsonResponse(200, """{"authorityUrl": "https://authority", "allowHttp": false, "attempts": []}"""))
 
     assertEquals("https://authority", client.workloadCredentialsOpen(request).authorityUrl)
-    assertEquals(2, server.requestCount)
+    assertEquals(8, server.requestCount)
+  }
+
+  @Test
+  fun `the pauses cover a restart of two minutes`() {
+    val pauses = generateSequence(CREDENTIALS_OPEN_RETRIES.delay) { minOf(it * 2, CREDENTIALS_OPEN_RETRIES.maxBackoff!!) }
+    assertEquals(120.seconds, pauses.take(CREDENTIALS_OPEN_RETRIES.maxRetries).reduce { total, pause -> total + pause })
   }
 
   @Test

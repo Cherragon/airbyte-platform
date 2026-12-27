@@ -22,7 +22,7 @@ data class CredentialProfile(
   /** The authority's credential kind, such as `username_password` or `bearer_token`. */
   val kind: String,
   val mode: CredentialDeliveryMode,
-  /** Scopes the connected account must have. Extra scopes are allowed. */
+  /** For information only: what the connector needs. Airbyte does not compare them with the scopes of an account. */
   val requiredScopes: Set<String> = emptySet(),
   /** Objects emptied first, so a previously chosen login leaves nothing behind. */
   val resetFields: List<String> = emptyList(),

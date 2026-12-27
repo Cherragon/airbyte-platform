@@ -147,7 +147,6 @@ class WorkloadHandlerImpl(
     dataplaneVersion: String?,
   ): Boolean = workloadService.claimWorkload(workloadId, dataplaneId, deadline, dataplaneVersion) != null
 
-  /** Does not hold up the request. If this is lost, the periodic clean-up ends the access. */
   override fun cancelWorkload(
     workloadId: String,
     source: String?,

@@ -1,7 +1,7 @@
 # Joint proof: Airbyte with a real Contexts and Account
 
 How to run this fork in its own local cluster against a real Contexts admission URL and a real Account
-data URL. Nothing here has been started yet. `tools/credential-fixture/joint/up.sh` does each step, and
+data URL. `tools/credential-fixture/joint/up.sh` does each step, and
 `tools/credential-fixture/e2e` remains the proof against the fixture.
 
 It is isolated: its own kind cluster (`cherragon-abf11-joint`), kubeconfig and secrets in a work directory,
@@ -16,7 +16,7 @@ listener of Account are.
 | Platform images | all tagged `$PLATFORM_TAG` (`abf11-<short sha>`), listed below |
 | Shared runtime | `RUNTIME_IMAGE`, `RUNTIME_VERSION`, `RUNTIME_DIGEST`, see below |
 | Contexts | its branch for original connectors, with HTTPS in front of the admission route |
-| Account | a build with `value_format: json_object` (Cherragon/cherragon-accounts#148), needed only for the JSON object connector |
+| Account | a build with `value_format: json_object` (Cherragon/cherragon-accounts#148). Both service-key connectors need it: the JSON object one for the format, the JSON string one because older versions refuse API keys over 512 bytes |
 | kind | v0.27.0, named by `KIND` when it is not on the path |
 
 Do not run a Gradle build and this cluster at the same time on a computer with 34 GB.
@@ -153,6 +153,19 @@ An approval in Contexts repeats values from this inventory, one entry in `profil
 * `id`, `provider`, `kind`, `mode`, `secret_fields`, `reset_fields`, `constant_fields`, `detail_fields`, `allowed_values`
   and `expected_material_fields` are copied from the profile. Contexts refuses unknown fields, so leave out
   `requiredScopes`, `materialFieldTypes` and `materialValidationValues`. The revision covers them.
+
+The file holds `releases` and `connectors` only. Airbyte refuses to start with any other key, so an inventory
+from before, with `"builder": []`, has to be measured again. `requiredScopes` in a profile is information for the reader:
+Airbyte does not check the scopes of an account.
+
+## Migrations
+
+This fork adds two migrations of the configuration database, `2.1.0.054` and `2.1.0.055`.
+
+* `055` adds a column with a different value in each row, so PostgreSQL rewrites the `actor` table and locks it meanwhile.
+  This takes a moment on a large installation.
+* The upstream project continues the same numbering. If it has used these numbers at the next sync, ours have to change
+  before the merge. A database that already ran them must then be handled by hand, because Flyway knows them by number.
 
 ## Connectors and profiles
 

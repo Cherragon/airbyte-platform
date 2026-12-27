@@ -134,13 +134,30 @@ class KubePodLauncherTest {
     val running = ContainerStateBuilder().withNewRunning().endRunning().build()
     val waiting = ContainerStateBuilder().withNewWaiting().endWaiting().build()
 
-    kubePodLauncher.waitForPodInitComplete(podWithInitStates(done, done), Duration.ofMinutes(1))
-    assertThrows<TimeoutException> { kubePodLauncher.waitForPodInitComplete(podWithInitStates(done, running), Duration.ofMinutes(1)) }
-    val error = assertThrows<RuntimeException> { kubePodLauncher.waitForPodInitComplete(podWithInitStates(failed, waiting), Duration.ofMinutes(1)) }
+    kubePodLauncher.waitForPodInitComplete(podWithInitStates("connector-code" to done, "init" to done), Duration.ofMinutes(1))
+    val oneRunning = podWithInitStates("connector-code" to done, "init" to running)
+    assertThrows<TimeoutException> { kubePodLauncher.waitForPodInitComplete(oneRunning, Duration.ofMinutes(1)) }
+    val oneFailed = podWithInitStates("connector-code" to failed, "init" to waiting)
+    val error = assertThrows<RuntimeException> { kubePodLauncher.waitForPodInitComplete(oneFailed, Duration.ofMinutes(1)) }
     assertTrue(error.message!!.endsWith("Error. too old"), error.message)
   }
 
-  private fun podWithInitStates(vararg states: ContainerState): Pod {
+  @Test
+  fun `init containers that the cluster adds do not count`() {
+    val done =
+      ContainerStateBuilder()
+        .withNewTerminated()
+        .withExitCode(0)
+        .withReason("Completed")
+        .endTerminated()
+        .build()
+    val running = ContainerStateBuilder().withNewRunning().endRunning().build()
+
+    kubePodLauncher.waitForPodInitComplete(podWithInitStates("init" to done, "istio-proxy" to running), Duration.ofMinutes(1))
+    kubePodLauncher.waitForPodInitComplete(podWithInitStates("istio-proxy" to running, "init" to done), Duration.ofMinutes(1))
+  }
+
+  private fun podWithInitStates(vararg states: Pair<String, ContainerState>): Pod {
     val pod =
       PodBuilder()
         .withNewMetadata()
@@ -148,7 +165,7 @@ class KubePodLauncherTest {
         .withNamespace("namespace")
         .endMetadata()
         .withNewStatus()
-        .withInitContainerStatuses(states.map { ContainerStatusBuilder().withState(it).build() })
+        .withInitContainerStatuses(states.map { (name, state) -> ContainerStatusBuilder().withName(name).withState(state).build() })
         .endStatus()
         .build()
     every { kubernetesClient.resource(pod) } returns mockk { every { waitUntilCondition(any(), any(), any()) } returns pod }

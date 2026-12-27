@@ -19,10 +19,12 @@ import io.airbyte.workers.exception.KubeCommandType
 import io.airbyte.workers.models.InitContainerConstants
 import io.airbyte.workload.launcher.constants.ContainerConstants
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.FABRIC8_COMPLETED_REASON_VALUE
+import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.INIT_CONTAINER_NAMES
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.KUBECTL_COMPLETED_VALUE
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.KUBECTL_PHASE_FIELD_NAME
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.MAX_DELETION_TIMEOUT
 import io.airbyte.workload.launcher.pods.KubePodLauncher.Constants.VALID_INIT_CONTAINER_EXIT_CODES
+import io.airbyte.workload.launcher.pods.factories.CredentialRuntime
 import io.fabric8.kubernetes.api.model.ContainerState
 import io.fabric8.kubernetes.api.model.ContainerStatus
 import io.fabric8.kubernetes.api.model.DeletionPropagation
@@ -283,9 +285,12 @@ class KubePodLauncher(
     )
   }
 
-  /** Init containers run in order, so the first one that failed, or else the last one, decides when they are done. */
+  /**
+   * Init containers run in order, so the first one that failed, or else the last one, decides when they are done.
+   * Only Airbyte's own count. The cluster may add others, such as a sidecar that never ends.
+   */
   private fun Pod.decisiveInitStatus(): ContainerStatus? {
-    val statuses = status?.initContainerStatuses.orEmpty()
+    val statuses = status?.initContainerStatuses.orEmpty().filter { it.name in INIT_CONTAINER_NAMES }
     return statuses.firstOrNull { (it.state?.terminated?.exitCode ?: 0) != 0 } ?: statuses.lastOrNull()
   }
 
@@ -394,6 +399,7 @@ class KubePodLauncher(
     const val FABRIC8_COMPLETED_REASON_VALUE = "Completed"
     const val KUBECTL_PHASE_FIELD_NAME = "status.phase"
     const val MAX_DELETION_TIMEOUT = 45L
+    val INIT_CONTAINER_NAMES = setOf(CredentialRuntime.COPY_CONTAINER_NAME, ContainerConstants.INIT_CONTAINER_NAME)
 
     val VALID_INIT_CONTAINER_EXIT_CODES =
       setOf(

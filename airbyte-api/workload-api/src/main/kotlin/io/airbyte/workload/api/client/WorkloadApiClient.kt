@@ -45,6 +45,8 @@ import retrofit2.Response
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.toJavaDuration
 
 private val logger = KotlinLogging.logger {}
@@ -53,6 +55,7 @@ class WorkloadApiClient internal constructor(
   private val metricClient: MetricClient,
   private val api: WorkloadApi,
   private val retryConfig: RetryPolicyConfig,
+  private val credentialsOpenRetryConfig: RetryPolicyConfig = CREDENTIALS_OPEN_RETRIES,
 ) {
   private val retryPolicies = ConcurrentHashMap<KClass<*>, RetryPolicy<Response<Any>>>()
   private val logUploadAuthorizationRetryPolicy by lazy { logUploadAuthorizationRetryPolicy(LOG_UPLOAD_AUTHORIZATION_ROUTE) }
@@ -61,6 +64,7 @@ class WorkloadApiClient internal constructor(
   private val problemReader = ObjectMapper()
   private val credentialsOpenRetryPolicy: RetryPolicy<Response<WorkloadCredentialsOpenResponse>> by lazy {
     createRetryPolicy(
+      retryConfig = credentialsOpenRetryConfig,
       exceptions = listOf(IOException::class.java),
       abortExceptions = listOf(JsonProcessingException::class.java),
       retryableResult = { response -> response.code() in 500..599 },
@@ -239,6 +243,7 @@ class WorkloadApiClient internal constructor(
    * TODO(cole): Extract this out when we start using more retrofit clients.
    */
   private fun <T> createRetryPolicy(
+    retryConfig: RetryPolicyConfig = this.retryConfig,
     exceptions: List<Class<out Exception>> = retryConfig.exceptions,
     abortExceptions: List<Class<out Exception>> = emptyList(),
     retryableResult: ((Response<T>) -> Boolean)? = null,
@@ -298,15 +303,25 @@ class WorkloadApiClient internal constructor(
     }
     retryableResult?.let { policy.handleResultIf(it) }
 
-    retryConfig.maxDelay?.let {
-      policy.withDelay(retryConfig.delay.toJavaDuration(), it.toJavaDuration())
-    } ?: run {
+    if (retryConfig.maxBackoff != null) {
+      policy.withBackoff(retryConfig.delay.toJavaDuration(), retryConfig.maxBackoff.toJavaDuration())
+    } else if (retryConfig.maxDelay != null) {
+      policy.withDelay(retryConfig.delay.toJavaDuration(), retryConfig.maxDelay.toJavaDuration())
+    } else {
       policy.withDelay(retryConfig.delay.toJavaDuration())
     }
+    retryConfig.maxDuration?.let { policy.withMaxDuration(it.toJavaDuration()) }
 
     return policy.build()
   }
 }
+
+/**
+ * Pauses of 2, 4, 8, 16, 30, 30 and 30 seconds, which is long enough for the owner of the accounts to restart.
+ * The launcher waits 15 minutes for the init container. The last try starts within 5, and a try takes 5 at most.
+ */
+internal val CREDENTIALS_OPEN_RETRIES =
+  RetryPolicyConfig(delay = 2.seconds, maxBackoff = 30.seconds, maxDuration = 5.minutes, maxRetries = 7)
 
 private const val LOG_UPLOAD_AUTHORIZATION_ROUTE = "/api/v1/workload/{workloadId}/log-upload-authorization"
 private const val DATAPLANE_LOG_UPLOAD_AUTHORIZATION_ROUTE = "/api/v1/workload/dataplane/log-upload-authorization"
