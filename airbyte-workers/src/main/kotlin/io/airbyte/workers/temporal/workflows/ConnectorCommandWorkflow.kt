@@ -21,6 +21,7 @@ import io.airbyte.config.ConnectorJobOutput
 import io.airbyte.config.FailureReason
 import io.airbyte.config.Metadata
 import io.airbyte.config.SignalInput
+import io.airbyte.config.StandardSyncOutput
 import io.airbyte.metrics.MetricAttribute
 import io.airbyte.metrics.MetricClient
 import io.airbyte.metrics.OssMetricsRegistry
@@ -42,8 +43,10 @@ import io.airbyte.workers.models.DiscoverSourceApiInput
 import io.airbyte.workers.models.ReplicationApiInput
 import io.airbyte.workers.models.SpecApiInput
 import io.airbyte.workers.models.SpecInput
+import io.airbyte.workers.temporal.sync.SyncOutputProvider
 import io.airbyte.workers.workload.WorkspaceNotFoundException
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.micronaut.http.HttpStatus
 import io.opentelemetry.instrumentation.annotations.WithSpan
 import io.temporal.activity.Activity
 import io.temporal.activity.ActivityExecutionContext
@@ -54,6 +57,8 @@ import io.temporal.failure.ApplicationFailure
 import io.temporal.failure.CanceledFailure
 import io.temporal.workflow.Workflow
 import jakarta.inject.Singleton
+import org.openapitools.client.infrastructure.ClientError
+import org.openapitools.client.infrastructure.ClientException
 import java.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.toJavaDuration
@@ -147,21 +152,38 @@ class ConnectorCommandActivityImpl(
       ReplicationApiInput(connectionId, jobId, attemptId, appliedCatalogDiff)
 
     val logger = KotlinLogging.logger {}
+
+    const val ACCOUNT_REFUSED_FAILURE_TYPE = "CONNECTED_ACCOUNT_REFUSED"
   }
 
   @WithSpan
   override fun startCommand(activityInput: ConnectorCommandActivityInput): String =
     withInstrumentation(activityInput) {
-      when (activityInput.input) {
-        is CheckCommandInput -> checkCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is DiscoverCommandInput -> discoverCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is SpecCommandInput -> specCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is SpecCommandApiInput -> specCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is CheckCommandApiInput -> checkCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is DiscoverCommandApiInput -> discoverCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
-        is ReplicationCommandApiInput -> replicationCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      try {
+        start(activityInput)
+      } catch (e: ClientException) {
+        throw refusedAccount(e) ?: e
       }
     }
+
+  private fun start(activityInput: ConnectorCommandActivityInput): String =
+    when (activityInput.input) {
+      is CheckCommandInput -> checkCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is DiscoverCommandInput -> discoverCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is SpecCommandInput -> specCommand.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is SpecCommandApiInput -> specCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is CheckCommandApiInput -> checkCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is DiscoverCommandApiInput -> discoverCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+      is ReplicationCommandApiInput -> replicationCommandApi.start(activityInput.input.input.toWorkerModels(), activityInput.signalPayload)
+    }
+
+  /** The server refuses to run a job with an account that changed since it was queued. Trying again cannot help, so this is final. */
+  private fun refusedAccount(e: ClientException): ApplicationFailure? {
+    if (e.statusCode != HttpStatus.UNPROCESSABLE_ENTITY.code) return null
+    val problem = ((e.response as? ClientError<*>)?.body as? String)?.let { Jsons.tryDeserialize(it).orElse(null) }
+    val message = problem?.path("data")?.path("message")?.textValue() ?: return null
+    return ApplicationFailure.newNonRetryableFailure(message, ACCOUNT_REFUSED_FAILURE_TYPE)
+  }
 
   @WithSpan
   override fun isCommandTerminal(activityInput: ConnectorCommandActivityInput): Boolean =
@@ -305,6 +327,9 @@ open class ConnectorCommandWorkflowImpl : ConnectorCommandWorkflow {
         // Return structured output instead of failing the workflow
         return createWorkspaceNotFoundOutput(input, e)
       }
+      (e.cause as? ApplicationFailure)
+        ?.takeIf { it.type == ConnectorCommandActivityImpl.ACCOUNT_REFUSED_FAILURE_TYPE }
+        ?.let { return createAccountRefusedOutput(input, it) }
 
       // Handle activity cancellation (when an activity is executing during cancellation)
       when (e.cause) {
@@ -379,5 +404,34 @@ open class ConnectorCommandWorkflowImpl : ConnectorCommandWorkflow {
 
     return ConnectorJobOutput()
       .withFailureReason(failureReason)
+  }
+
+  /** Ends the job with the server's explanation, as a problem that the user has to solve. */
+  private fun createAccountRefusedOutput(
+    input: ConnectorCommandInput,
+    refusal: ApplicationFailure,
+  ): ConnectorJobOutput {
+    val failureReason =
+      FailureReason()
+        .withFailureOrigin(FailureReason.FailureOrigin.SOURCE)
+        .withFailureType(FailureReason.FailureType.CONFIG_ERROR)
+        .withInternalMessage(refusal.originalMessage)
+        .withExternalMessage(refusal.originalMessage)
+        .withRetryable(false)
+        .withTimestamp(System.currentTimeMillis())
+    val output = ConnectorJobOutput().withFailureReason(failureReason)
+    return when (input) {
+      is CheckCommandInput, is CheckCommandApiInput -> output.withOutputType(ConnectorJobOutput.OutputType.CHECK_CONNECTION)
+      is DiscoverCommandInput, is DiscoverCommandApiInput -> output.withOutputType(ConnectorJobOutput.OutputType.DISCOVER_CATALOG_ID)
+      is SpecCommandInput, is SpecCommandApiInput -> output.withOutputType(ConnectorJobOutput.OutputType.SPEC)
+      is ReplicationCommandApiInput ->
+        output
+          .withOutputType(ConnectorJobOutput.OutputType.REPLICATE)
+          .withReplicate(
+            StandardSyncOutput()
+              .withStandardSyncSummary(SyncOutputProvider.EMPTY_FAILED_SYNC)
+              .withFailures(listOf(failureReason)),
+          )
+    }
   }
 }

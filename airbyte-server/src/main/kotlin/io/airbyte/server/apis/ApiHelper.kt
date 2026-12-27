@@ -46,7 +46,7 @@ internal fun <T> execute(call: Callable<T>): T {
         e,
       )
       is OperationNotAllowedException -> throw e
-      is CredentialBindingRejectedException -> throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
+      is CredentialBindingRejectedException -> throw e.toProblem()
       is InactiveUserAccessException -> throw ConflictException(e.message, e)
       is IOException -> throw RuntimeException(e)
       is DataAccessException -> throw ConflictException("Failed to access database. Check the server logs for more information", e)
@@ -57,6 +57,16 @@ internal fun <T> execute(call: Callable<T>): T {
     }
   }
 }
+
+/** Reports a refused connected account as the client error that it is, so that callers do not retry it like a server failure. */
+internal inline fun <T> reportingRefusedAccounts(call: () -> T): T =
+  try {
+    call()
+  } catch (e: CredentialBindingRejectedException) {
+    throw e.toProblem()
+  }
+
+internal fun CredentialBindingRejectedException.toProblem() = UnprocessableEntityProblem(ProblemMessageData().message(message))
 
 /**
  * Request bodies that the spec does not mark as required are nullable in the generated Kotlin interfaces.

@@ -18,6 +18,8 @@ global:
     CREDENTIAL_AUTHORITY_CA_FILE: /etc/credential-authority/ca.pem
     CREDENTIAL_AUTHORITY_PROFILES_FILE: /etc/credential-authority/profiles.yaml
 server: &trust
+  # On a busy computer the services need over a minute to start, which the chart's defaults do not allow.
+  livenessProbe: { initialDelaySeconds: 180 }
   extraVolumes:
     - name: credential-authority-ca
       configMap: { name: credential-authority-ca }
@@ -27,5 +29,7 @@ server: &trust
       readOnly: true
 workloadApiServer: *trust
 cron: *trust
+workloadLauncher:
+  livenessProbe: { initialDelaySeconds: 180, timeoutSeconds: 10 }
 manifestServer:
   enabled: false

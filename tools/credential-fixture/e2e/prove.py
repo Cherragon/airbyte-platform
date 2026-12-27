@@ -4,6 +4,8 @@
 Usage: prove.py <work-dir> [versions] [unmanaged] [postgres] [refresh] [fencing] [gmail] [outage] [disconnected] [revoked] [secrets]
 
 Uses the cluster made by up.sh with the same work directory. With no names it runs every scenario.
+To save time, one run may do `postgres refresh` while another does `gmail outage disconnected revoked`,
+because they use different accounts. The others must run alone, and `secrets` last.
 `versions` only selects the connector releases, so that inventory.py can measure and approve them.
 """
 
@@ -27,6 +29,7 @@ SOURCE_POSTGRES, SOURCE_GMAIL = "decd338e-5647-4c0b-adf4-da0e75f5a750", "f7833da
 DESTINATION_POSTGRES = "25c5221d-dce2-4163-ade9-739ef790f503"
 MASK = "**********"
 PROVIDER_TOKEN_URLS = ["https://oauth2.googleapis.com/token", "https://accounts.google.com/o/oauth2/token"]
+LAUNCHER = "deploy/airbyte-workload-launcher"
 DB = "example-db.fixture.svc.cluster.local"
 
 
@@ -179,11 +182,11 @@ def saved_config(source_id):
     return json.loads(sql(f"SELECT configuration FROM actor WHERE id = '{source_id}'", "airbyte", "airbyte-db-0", "airbyte", "db-airbyte"))
 
 
-def all_attempts_end():
+def all_attempts_end(account):
     deadline = time.time() + 150
     while time.time() < deadline:
         attempts = fixture("/test/attempts")["attempts"]
-        active = [a for key, a in attempts.items() if a["status"] == "active" and key not in EARLIER]
+        active = [a for key, a in attempts.items() if a["status"] == "active" and a["binding_id"] == account and key not in EARLIER]
         if not active:
             break
         time.sleep(5)
@@ -226,36 +229,72 @@ def refresh(airbyte):
     airbyte.refresh(connection)
     rows = sql("SELECT count(*), count(DISTINCT id) FROM refresh_out.orders")
     check(rows == "1000|1000", "all 1000 rows are there once after the refresh", rows)
-    all_attempts_end()
+    all_attempts_end(POSTGRES_ACCOUNT)
+
+
+def workloads(job_id):
+    """How far each of a job's steps has got, by type."""
+    query = f"SELECT type, status FROM workload WHERE id LIKE '%\\_{job_id}\\_0\\_%' ORDER BY created_at"
+    return [tuple(row.split("|")) for row in sql(query, "airbyte", "airbyte-db-0", "airbyte", "db-airbyte").splitlines()]
+
+
+def wait_for_workloads(job_id, reached, what):
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        found = workloads(job_id)
+        if reached(found):
+            return
+        time.sleep(0.5)
+    check(False, what, found)
+
+
+def pause_launcher():
+    kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=0")
+    kubectl("-n", "airbyte", "delete", "pod", "-l", "app.kubernetes.io/name=workload-launcher", "--force", "--grace-period=0")
 
 
 def fencing(airbyte):
     """A job that waits while its source changes must not run with the changed source."""
     source = postgres_source(airbyte, "pg fencing")
     connection = airbyte.connection("fencing_out", source["sourceId"], ["orders"])
-    launcher = "deploy/airbyte-workload-launcher"
-    kubectl("-n", "airbyte", "scale", launcher, "--replicas=0")
-    while "workload-launcher" in kubectl("-n", "airbyte", "get", "pods", "-o", "name"):
-        time.sleep(2)
-    before = len(journal())
+
+    def change_source(schemas):
+        shown = source["connectionConfiguration"] | {"schemas": schemas}
+        airbyte("sources/update", {"sourceId": source["sourceId"], "name": "pg fencing", "connectionConfiguration": shown})
+
+    def refused(job_id, before):
+        job = airbyte.wait(job_id)
+        check((job["job"]["status"], len(job["attempts"])) == ("failed", 1), "the waiting job stops without trying again", failures(job))
+        check("Start a new sync" in (failures(job) or [{}])[0].get("externalMessage", ""), "it says to start a new sync", failures(job))
+        reads = [a for key, a in fixture("/test/attempts")["attempts"].items() if key not in before and a["operation"] == "read"]
+        check(not reads, "its sync never gets access to the account", reads)
+
+    print("  -- while the job waits to check its connections")
+    before = set(fixture("/test/attempts")["attempts"])
+    pause_launcher()
     try:
         job_id = airbyte.start(connection)
-        waiting = "SELECT count(*) FROM workload WHERE type = 'sync' AND status = 'pending'"
-        deadline = time.time() + 180
-        while sql(waiting, "airbyte", "airbyte-db-0", "airbyte", "db-airbyte") == "0" and time.time() < deadline:
-            time.sleep(2)
-        shown = source["connectionConfiguration"] | {"schemas": ["shop", "public"]}
-        airbyte("sources/update", {"sourceId": source["sourceId"], "name": "pg fencing", "connectionConfiguration": shown})
+        wait_for_workloads(job_id, lambda found: found == [("check", "pending")], "the check waits")
+        change_source(["shop", "public"])
     finally:
-        kubectl("-n", "airbyte", "scale", launcher, "--replicas=1")
-    job = airbyte.wait(job_id)
-    check(job["job"]["status"] == "failed", "the waiting job does not run", job["job"]["status"])
-    check("Start a new sync" in json.dumps(failures(job)), "it says to start a new sync", json.dumps(failures(job))[:2000])
-    given = [e for e in calls(journal()[before:], "/v1/credentials/resolve") if e["status"] == 200]
-    check(not given, "it never receives the password", given)
+        kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=1")
+    refused(job_id, before)
     airbyte.sync(connection)
     check(sql("SELECT count(*) FROM fencing_out.orders") == "1000", "a new sync runs with the changed source")
-    all_attempts_end()
+
+    print("  -- while the sync itself waits")
+    before = set(fixture("/test/attempts")["attempts"])
+    job_id = airbyte.start(connection)
+    # The launcher stops once it has started both checks. They finish on their own, and the sync then waits.
+    wait_for_workloads(job_id, lambda found: len(found) == 2 and found[1][1] not in ("pending", "claimed"), "both checks start")
+    pause_launcher()
+    try:
+        wait_for_workloads(job_id, lambda found: found[-1] == ("sync", "pending"), "the sync waits")
+        change_source(["shop"])
+    finally:
+        kubectl("-n", "airbyte", "scale", LAUNCHER, "--replicas=1")
+    refused(job_id, before)
+    all_attempts_end(POSTGRES_ACCOUNT)
 
 
 def postgres(airbyte):
@@ -287,7 +326,7 @@ def postgres(airbyte):
 
     airbyte.sync(airbyte.connection("shop_out", source_id, ["orders"]))
     check(sql("SELECT count(*), count(DISTINCT id) FROM shop_out.orders") == "1000|1000", "all 1000 rows arrive once")
-    all_attempts_end()
+    all_attempts_end(POSTGRES_ACCOUNT)
 
 
 def gmail_source(airbyte, name):
@@ -330,7 +369,7 @@ def gmail(airbyte):
     check(not provider_token_calls(events), "the provider's own token URLs are never called")
     check(gmail_count("gmail_out") == "400|400", "all 400 messages arrive once", gmail_count("gmail_out"))
     check(saved_config(source_id) == saved, "the saved source is unchanged by the sync")
-    all_attempts_end()
+    all_attempts_end(GMAIL_ACCOUNT)
 
 
 def wait_for_reading(airbyte, job_id, since):
@@ -356,7 +395,7 @@ def outage(airbyte):
     lasted = refused[-1]["at"] - refused[0]["at"] if refused else 0
     check(lasted > 60, "the sync kept asking during the two-minute outage", lasted)
     check(gmail_count("gmail_outage") == "400|400", "all 400 messages arrive once", gmail_count("gmail_outage"))
-    all_attempts_end()
+    all_attempts_end(GMAIL_ACCOUNT)
 
 
 def lose_account(airbyte, name, status):
@@ -372,7 +411,7 @@ def lose_account(airbyte, name, status):
         fixture("/test/bindings", {"binding_id": GMAIL_ACCOUNT, "status": "active"})
     check(job["job"]["status"] == "failed" and len(job["attempts"]) == 1, "the sync stops without trying again", job["job"]["status"])
     found = [f for f in failures(job) if f["failureOrigin"] == "source" and f["failureType"] == "config_error"]
-    all_attempts_end()
+    all_attempts_end(GMAIL_ACCOUNT)
     return found
 
 
