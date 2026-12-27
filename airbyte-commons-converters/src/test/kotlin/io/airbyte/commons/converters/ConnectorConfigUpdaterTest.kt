@@ -91,7 +91,7 @@ internal class ConnectorConfigUpdaterTest {
 
   @Test
   fun `the values of a connected account never leave the job`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val reference = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "password").toConfigNode()
     val jobConfig = Jsons.jsonNode(mapOf("host" to "db", "password" to reference))
     val sent = slot<SourceUpdate>()
     every { mSourceApi.updateSource(capture(sent)) } answers { mSourceApi.getSource(SourceIdRequestBody(SOURCE_ID)) }

@@ -10,8 +10,6 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.domain.models.WorkspaceId
-import io.airbyte.domain.models.credentials.AccountWorkspace
-import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
 import io.airbyte.domain.models.credentials.CredentialProfile
@@ -27,7 +25,6 @@ class CredentialBindingService(
   private val config: AirbyteCredentialAuthorityConfig,
   private val catalogue: CredentialProfileCatalogue,
   private val workspaceMappings: AccountWorkspaceMappingService,
-  private val authority: CredentialAuthority,
 ) {
   /**
    * Returns the source config to use, with a reference in every field the bindings fill.
@@ -60,9 +57,8 @@ class CredentialBindingService(
     if (isCustomConnector) {
       throw CredentialBindingRejectedException("Custom connectors cannot use connected accounts.")
     }
-    val account =
-      workspaceMappings.find(workspaceId)
-        ?: throw CredentialBindingRejectedException("This workspace is not linked to the account service.")
+    workspaceMappings.find(workspaceId)
+      ?: throw CredentialBindingRejectedException("This workspace is not linked to the account service.")
 
     val requestedProfiles = bindings.map { profileFor(it, sourceDefinitionId) }
     if (bindings.map { it.profileId }.distinct().size != bindings.size) throw CredentialBindingRejectedException("Duplicate credential profiles.")
@@ -75,13 +71,12 @@ class CredentialBindingService(
     }
     return bindings
       .fold(configuration) { current, binding ->
-        val profile = profileFor(binding, sourceDefinitionId)
-        apply(profile, describe(account, binding, profile), current)
+        apply(profileFor(binding, sourceDefinitionId), binding, current)
       }.also { updated ->
         profilesIn(updated).filter { it.id !in bindings.map { binding -> binding.profileId } }.forEach { profile ->
           profile.detailFields.keys.forEach { field ->
             if (persisted == null || updated.at(field) != persisted.at(field)) {
-              throw CredentialBindingRejectedException("The connected account sets $field, so it cannot be changed here.")
+              throw connectionFieldChanged(field)
             }
           }
         }
@@ -115,12 +110,14 @@ class CredentialBindingService(
   ): JsonNode {
     profilesIn(configuration).flatMap { it.detailFields.keys }.forEach { field ->
       if (persisted == null || persisted.at(field) != configuration.at(field)) {
-        throw CredentialBindingRejectedException("The connected account sets $field, so it cannot be changed here.")
+        throw connectionFieldChanged(field)
       }
     }
     checkAllowedValues(configuration)
     return configuration
   }
+
+  private fun connectionFieldChanged(field: String) = CredentialBindingRejectedException("Choose the connected account again to change $field.")
 
   private fun checkAllowedValues(configuration: JsonNode) {
     profilesIn(configuration).firstNotNullOfOrNull { it.disallowedField(configuration) }?.let { field ->
@@ -149,50 +146,19 @@ class CredentialBindingService(
     return profile
   }
 
-  private fun describe(
-    account: AccountWorkspace,
-    binding: CredentialBindingRequest,
-    profile: CredentialProfile,
-  ): CredentialBindingDescription {
-    val description =
-      authority.describe(account, binding.bindingId)
-        ?: throw CredentialBindingRejectedException("Connected account ${binding.bindingId} was not found.")
-    if (!description.active) {
-      throw CredentialBindingRejectedException("Connected account ${description.name} must be reconnected.")
-    }
-    if (!profile.matches(description)) {
-      throw CredentialBindingRejectedException("Connected account ${description.name} cannot be used with this connector.")
-    }
-    val missingScopes = profile.requiredScopes - description.scopes
-    if (missingScopes.isNotEmpty()) {
-      throw CredentialBindingRejectedException(
-        "Connected account ${description.name} must be reconnected with these scopes: ${missingScopes.sorted().joinToString()}.",
-      )
-    }
-    val missingParts = profile.secretFields.values.toSet() - description.parts
-    if (missingParts.isNotEmpty()) {
-      throw CredentialBindingRejectedException("Connected account ${description.name} is missing: ${missingParts.sorted().joinToString()}.")
-    }
-    return description
-  }
-
   private fun apply(
     profile: CredentialProfile,
-    description: CredentialBindingDescription,
+    binding: CredentialBindingRequest,
     configuration: JsonNode,
   ): JsonNode {
     val values = linkedMapOf<JsonPointer, JsonNode>()
     profile.resetFields.forEach { values[JsonPointer.compile(it)] = Jsons.emptyObject() }
     profile.constantFields.forEach { (field, value) -> values[JsonPointer.compile(field)] = Jsons.jsonNode(value) }
     profile.detailFields.forEach { (field, detail) ->
-      val value =
-        description.details[detail]
-          ?: throw CredentialBindingRejectedException("Connected account ${description.name} does not provide $detail.")
-      if (!isUsable(detail, value)) throw CredentialBindingRejectedException("Connected account ${description.name} has an unusable $detail.")
-      values[JsonPointer.compile(field)] = value
+      if (!isUsable(detail, configuration.at(field))) throw CredentialBindingRejectedException("$field must be a valid $detail.")
     }
     profile.secretFields.forEach { (field, part) ->
-      values[JsonPointer.compile(field)] = AccountCredentialReference(description.bindingId, profile.id, part).toConfigNode()
+      values[JsonPointer.compile(field)] = AccountCredentialReference(binding.bindingId, binding.resourceId, profile.id, part).toConfigNode()
     }
     return AccountCredentialReferences.replace(configuration, values)
   }
@@ -205,6 +171,6 @@ class CredentialBindingService(
       // Connectors put the host into a connection address, where other characters could add settings.
       "host" -> value.isTextual && HOST.matches(value.textValue())
       "port" -> value.isIntegralNumber && value.canConvertToInt() && value.intValue() in 1..65535
-      else -> value.isValueNode && !value.isNull
+      else -> value.isValueNode && !value.isNull && !value.isMissingNode
     }
 }

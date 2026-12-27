@@ -30,7 +30,6 @@ data class CredentialAttempt(
   var resourceId: UUID? = null,
   var installationId: UUID? = null,
   var deploymentEpoch: UUID? = null,
-  var authorityVersion: String? = null,
   var authenticationDigest: String? = null,
   /** What the authority last said it has recorded, or null if it has not answered. */
   var receiptStatus: String? = null,

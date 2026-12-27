@@ -4,14 +4,11 @@
 
 package io.airbyte.domain.services.credentials
 
-import io.airbyte.domain.models.credentials.AccountWorkspace
 import io.airbyte.domain.models.credentials.CredentialAttemptIdentity
 import io.airbyte.domain.models.credentials.CredentialAttemptOpening
 import io.airbyte.domain.models.credentials.CredentialAttemptReceipt
 import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
-import io.airbyte.domain.models.credentials.CredentialBindingDescription
-import java.util.UUID
 
 /**
  * The control side of the external service that owns connected accounts and their secrets.
@@ -26,12 +23,6 @@ import java.util.UUID
  * [CredentialAuthorityUnavailableException] when it is not known what the authority did.
  */
 interface CredentialAuthority {
-  /** Describes a connected account, or returns null if this workspace may not use one with that ID. */
-  fun describe(
-    account: AccountWorkspace,
-    bindingId: UUID,
-  ): CredentialBindingDescription?
-
   /**
    * Lets the holder of the secret behind the digest use one credential until the attempt expires.
    *

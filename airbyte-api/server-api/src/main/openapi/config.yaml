@@ -15981,10 +15981,15 @@ components:
       type: object
       required:
         - bindingId
+        - resourceId
         - profile
       properties:
         bindingId:
           description: ID of the connected account at the credential authority.
+          type: string
+          format: uuid
+        resourceId:
+          description: What the account is attached to at the credential authority. The authority refuses any other use of the account.
           type: string
           format: uuid
         profile:

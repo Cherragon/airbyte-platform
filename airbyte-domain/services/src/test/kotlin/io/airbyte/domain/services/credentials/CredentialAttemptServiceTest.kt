@@ -80,10 +80,10 @@ class CredentialAttemptServiceTest {
     assertLastsAbout(Duration.ofMinutes(15), attempt.expiresAt)
     assertEquals(listOf("workload", "open", "read"), listOf(saved.captured.workloadId, saved.captured.status, saved.captured.operation))
     val identity =
-      CredentialAttemptIdentity(attempt.attemptId, INSTALLATION, ACCOUNT, ACCOUNT.workspaceId, CredentialOperation.READ, job.operationId)
+      CredentialAttemptIdentity(attempt.attemptId, INSTALLATION, ACCOUNT, RESOURCE, CredentialOperation.READ, job.operationId)
     verifyOrder {
       repository.save(any())
-      authority.open(CredentialAttemptOpening(identity, BINDING, digest, "version-1", attempt.expiresAt))
+      authority.open(CredentialAttemptOpening(identity, BINDING, digest, attempt.expiresAt))
       repository.recordAdmission(attempt.attemptId, 1, attempt.expiresAt)
     }
     assertLastsAbout(Duration.ofDays(3), attempt.jobEndsBy)
@@ -99,8 +99,8 @@ class CredentialAttemptServiceTest {
 
     val row = saved.captured
     assertEquals(
-      listOf(job.operationId, ACCOUNT.workspaceId, INSTALLATION.id, INSTALLATION.deploymentEpoch, "version-1", digest),
-      listOf(row.operationId, row.resourceId, row.installationId, row.deploymentEpoch, row.authorityVersion, row.authenticationDigest),
+      listOf(job.operationId, RESOURCE, INSTALLATION.id, INSTALLATION.deploymentEpoch, digest),
+      listOf(row.operationId, row.resourceId, row.installationId, row.deploymentEpoch, row.authenticationDigest),
     )
   }
 
@@ -215,18 +215,10 @@ class CredentialAttemptServiceTest {
   }
 
   @Test
-  fun `changed account destination or revoked scope is rejected before grant`() {
-    val job = sync()
-    every { authority.describe(ACCOUNT, BINDING) } returns
-      POSTGRES_ACCOUNT.copy(
-        details =
-          POSTGRES_ACCOUNT.details + (
-            "host" to
-              com.fasterxml.jackson.databind.node
-                .TextNode("other-host")
-          ),
-      )
-    assertRejected(job, loginRequest)
+  fun `a source that names two attachments for one account, or sends it through a tunnel, is refused`() {
+    val other = UUID.randomUUID()
+    assertRejected(sync(edit = { it.replaceFirst("$RESOURCE", "$other") }), loginRequest)
+    assertRejected(sync(edit = { it.replaceFirst("{", """{"tunnel_method":{"tunnel_method":"SSH_KEY_AUTH"},""") }), loginRequest)
     verify(exactly = 0) { authority.open(any()) }
   }
 
@@ -277,11 +269,11 @@ class CredentialAttemptServiceTest {
     service.open(job, listOf(loginRequest))
     val stored = saved.captured
     listOf(
-      stored.copy(authorityVersion = "version-0"),
+      stored.copy(resourceId = UUID.randomUUID()),
       stored.copy(deploymentEpoch = UUID.randomUUID()),
       stored.copy(accountTenantId = UUID.randomUUID()),
       stored.copy(operationId = UUID.randomUUID()),
-      stored.copy(operationId = null, resourceId = null, installationId = null, deploymentEpoch = null, authorityVersion = null),
+      stored.copy(operationId = null, resourceId = null, installationId = null, deploymentEpoch = null),
       stored.copy(expiresAt = OffsetDateTime.now().minusMinutes(1)),
     ).forEach {
       every { repository.findByWorkloadIdAndStatus("workload", "open") } returns listOf(it)
@@ -336,7 +328,7 @@ class CredentialAttemptServiceTest {
 
     verify {
       authority.end(
-        CredentialAttemptIdentity(finished.id, INSTALLATION, ACCOUNT, ACCOUNT.workspaceId, CredentialOperation.READ, finished.operationId!!),
+        CredentialAttemptIdentity(finished.id, INSTALLATION, ACCOUNT, RESOURCE, CredentialOperation.READ, finished.operationId!!),
         false,
       )
     }
@@ -408,12 +400,14 @@ class CredentialAttemptServiceTest {
     destination: Boolean = false,
     custom: String = "false",
     definition: UUID = POSTGRES,
+    edit: (String) -> String = { it },
   ): CredentialJob {
     val config =
       json(
-        """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""",
+        edit(
+          """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/$RESOURCE/postgres.login#username"},"password": {"_secret": "account:$BINDING/$RESOURCE/postgres.login#password"}}""",
+        ),
       )
-    every { authority.describe(ACCOUNT, BINDING) } returns POSTGRES_ACCOUNT
     val launcher = launcher(config, POSTGRES, null, custom)
     return job(
       CredentialOperation.READ,
@@ -426,10 +420,9 @@ class CredentialAttemptServiceTest {
     operation: CredentialOperation,
     runtimeImage: String? = RUNTIME_IMAGE,
   ): CredentialJob {
-    val token = """{"_secret":"account:$BINDING/gmail.oauth#value"}"""
+    val token = """{"_secret":"account:$BINDING/$RESOURCE/gmail.oauth#value"}"""
     val config =
       json("""{"credentials":{"auth_type":"Client","client_id":$token,"client_secret":$token,"client_refresh_token":$token}}""")
-    every { authority.describe(ACCOUNT, BINDING) } returns GMAIL_ACCOUNT
     val launcher = launcher(config, GMAIL, runtimeImage, "false", operation)
     val actor = """"actorContext":{"actorDefinitionId":"$GMAIL","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
     val connection = """{"sourceDefinitionId":"$GMAIL","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
@@ -499,10 +492,9 @@ class CredentialAttemptServiceTest {
       status = "open",
       expiresAt = OffsetDateTime.now().plusHours(1),
       operationId = UUID.randomUUID(),
-      resourceId = ACCOUNT.workspaceId,
+      resourceId = RESOURCE,
       installationId = INSTALLATION.id,
       deploymentEpoch = INSTALLATION.deploymentEpoch,
-      authorityVersion = "version-1",
       authenticationDigest = digest,
     )
 

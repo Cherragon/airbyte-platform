@@ -44,7 +44,7 @@ A user connects an account once in the account service. Airbyte then uses that a
 ```text
              Account (fixture provider until integration)
                |                                   |
-     control: describe, open, settle     data: /v1/credentials/resolve
+     control: open, settle               data: /v1/credentials/resolve
                |                               /v1/credentials/token
                |                                   |
      +---------+----------+              +---------+-----------+
@@ -106,9 +106,10 @@ Many of the 501 also offer a login through an API key or password alongside othe
 A source stores a reference, never a secret. Each field that the connected account fills holds:
 
 ```json
-{ "_secret": "account:<binding_id>/<profile_id>#<part>" }
+{ "_secret": "account:<binding_id>/<resource_id>/<profile_id>#<part>" }
 ```
 
+- `resource_id` is what the account is attached to at the authority. The authority refuses any other use of it.
 - `part` names a component: `username` and `password` for a login, the key names for a structured secret, and `value` for everything else.
 - This is the shape Airbyte already uses for a secret kept in an outside store, so reading, copying and showing a source need no new storage type and no new rows.
 - The coordinate is parsed strictly. Only an exact match counts as a reference to a connected account.
@@ -121,7 +122,7 @@ A source create, update or check request names the credential explicitly:
 ```json
 {
   "credentialBindings": [
-    { "bindingId": "<uuid>", "profile": "gmail.oauth" }
+    { "bindingId": "<uuid>", "resourceId": "<uuid>", "profile": "gmail.oauth" }
   ]
 }
 ```
@@ -132,12 +133,13 @@ The server then:
 
 1. Confirms the caller may edit sources in the workspace, using the existing source authorization rules.
 2. Maps the Airbyte workspace to its Account tenant and workspace.
-3. Asks the authority to describe the binding: provider, kind, granted scopes and status. No secret is returned.
-4. Confirms the provider matches the profile and the required scopes are granted.
-5. Writes references into the profile's fields and fixed values into its non-secret fields.
-6. Validates the result against the connector spec as usual, with a text placeholder in place of each reference.
+3. Confirms the profile is approved for this connector, and that the config has a valid address where the profile needs one.
+4. Writes references into the profile's fields and fixed values into its non-secret fields.
+5. Validates the result against the connector spec as usual, with a text placeholder in place of each reference.
 
-A raw `account:` coordinate typed into a config field is refused, in both forms Airbyte accepts for outside secrets. The `credentialBindings` field is the only way in, so a user cannot reference a binding that was never checked.
+A raw `account:` coordinate typed into a config field is refused, in both forms Airbyte accepts for outside secrets. The `credentialBindings` field is the only way in, so a reference always has an approved profile. The authority is not asked here. It decides when a job opens access.
+
+The caller chooses the account, says what it is attached to and which profile fits it, and supplies settings such as a database address. Changing a field that says where the secret is sent needs `credentialBindings` again. So whoever may choose accounts for a source also decides where they are sent, as in any Airbyte.
 
 **Workspace mapping.** A new table, `account_workspace_mapping`, holds `workspace_id`, `account_tenant_id` and `account_workspace_id`. Only an instance administrator can set it, through `POST /api/v1/account_workspace_mappings/set`. Jobs never accept tenant IDs from a request.
 
@@ -156,13 +158,13 @@ A profile describes how one connector consumes one kind of credential. Profiles 
 | Selector fields | `credentials.auth_type = "Client"` |
 | Secret fields | `credentials.client_id`, `client_secret`, `client_refresh_token` |
 | Placeholder fields | any required non-secret field, with a schema-valid value |
-| Account details | extra values such as an instance URL |
+| Address fields | the fields that say where the secret is sent, such as `host` |
 | Allowed values | the only values that settings may have which decide where a secret is sent |
 
 - Generate a first draft from each connector's `advanced_auth` block where one exists. This covers 33 of the 63 renewable connectors. Write the other 30 by hand from their manifests.
 - Declared scopes are a starting point, not the answer. Gmail's spec declares `gmail.modify`, which is wider than reading needs.
 - Generate the **scope documentation** from this catalogue, so the connection screen and the runtime check use the same list.
-- Some connectors need more than a token, for example an instance URL. The profile names the value, and Account returns it as non-secret details. If Account cannot, the user types it as today.
+- Some connectors need more than a token, for example an instance URL. It is an ordinary setting of the source.
 
 The catalogue is `credential-profiles.yaml` in `airbyte-domain:services`. `CREDENTIAL_AUTHORITY_PROFILES_FILE` replaces it. A mistake in it stops startup.
 
@@ -186,9 +188,9 @@ The Workload API:
 1. Confirms the calling data plane owns the workload, using the existing `WorkloadIdRule`, and that the workload is not finished.
 2. Confirms the **stored workload input** contains each requested binding. This also covers a check on a source that has not been saved yet.
 3. Confirms the connector is not custom, matches the profile and, for renewable mode, runs on the shared runtime.
-4. Describes each binding, and checks its provider, kind, scopes, parts and details against the profile and the stored input.
-5. Records the whole request in a new `credential_attempt` table before sending it, including the version from step 4 and the digest. The secret is never stored.
-6. Opens one attempt per binding with the authority. The operation is check, discover or read. The authority refuses if the account changed since step 4.
+4. Checks the stored input against the profile's fixed and allowed values.
+5. Records the whole request in a new `credential_attempt` table before sending it, including the digest. The secret is never stored.
+6. Opens one attempt per binding with the authority. The operation is check, discover or read. The authority refuses if the account is not attached to that resource, or cannot be used.
 7. Accepts only a receipt for that attempt, admitted until exactly the requested expiry, and records it. Anything else ends every attempt of the job.
 
 If the answer is lost, the init container sends the same request again, and the authority returns the same attempt.
@@ -311,8 +313,7 @@ The platform talks to one interface, `CredentialAuthority`.
 
 | Operation | Purpose |
 |---|---|
-| `describe` | Provider, kind, scopes, status and non-secret details of a binding, and a version that changes with any of them |
-| `open` | Open an attempt from its identity, binding, version, secret digest and expiry. Returns a receipt |
+| `open` | Open an attempt from its identity, binding, secret digest and expiry. Returns a receipt |
 | `end` | End an attempt as settled or cancelled. Returns a receipt with how it ended |
 | `resolve` | Return material for an attempt |
 | `token` | Return an access token for an attempt |
@@ -337,8 +338,8 @@ It is a test module, is not in the Helm chart, and its image is not published.
 
 1. **Known connectors only.** Custom connectors, Connector Builder projects and connectors with a user-supplied manifest cannot use account credentials. Their author could send a token anywhere.
 2. **Image check.** Renewable mode runs only on the pinned shared runtime (section 6.3). The job is refused before start otherwise.
-3. **Provider match.** A binding can only be used by a profile for the same provider.
-4. **Server address.** Where a user can type the API host, the profile must limit it to the provider's domains. Databases are excluded, because their host belongs with the login.
+3. **Attached accounts only.** The authority opens an account only for the resource it is attached to.
+4. **Server address.** Where a user can type the API host, the profile must limit it to the provider's domains. Databases are excluded: their host is a setting of the source, and changing it needs the account to be chosen again.
 5. **No secret in logs, metrics, errors, workload records, database rows or images.**
 6. **HTTPS by default.** `CREDENTIAL_AUTHORITY_ALLOW_HTTP`, off by default, also accepts `http://` addresses, for tests and private networks. A private certificate authority is supported through a certificate file on the server, which jobs receive when they start. Certificate checks cannot be disabled.
 7. **Fail closed.** If the authority is unavailable at start, the job fails as a temporary error. It never falls back to an old secret.
@@ -351,22 +352,20 @@ The feature is controlled by `CREDENTIAL_AUTHORITY_ENABLED`, off by default. Whe
 
 ## 9. Account changes at integration
 
-These are recorded for integration and do not block sections 4 to 8.
+What Airbyte needs from Account, and where each point stands.
 
-| ID | Change | Current behaviour |
+| ID | Change | State |
 |---|---|---|
-| A1 | Accept Airbyte as a caller | Policies accept only the Context consumer |
-| A2 | Authorise workspace, connected account and consumer, without a connector image | The policy includes one image digest, and opening an attempt compares the whole policy |
-| A3 | Require the needed scopes, and allow extra ones | A token with scopes outside the allowed list is refused |
-| A4 | Support tokens with no expiry | A missing expiry is refused |
-| A5 | Return structured secrets from `/v1/credentials/resolve` | Only API key, bearer token, and username and password |
-| A6 | Provide `describe`, including non-secret details such as an instance URL | Credential reads exist, but not in this shape |
-| A7 | Open an attempt for a source that is not saved yet | An attempt requires a resource ID |
+| A1 | Accept Airbyte as a caller | Airbyte has its own token. It may only open and end attempts, on accounts that Context attached |
+| A2 | A policy without a connector image | Not needed. The image is part of Context's policy, and Airbyte never sends one |
+| A3 | Require the needed scopes, and allow extra ones | Set in Context's policy |
+| A4 | Support tokens with no expiry | Not done. A missing expiry is refused |
+| A5 | Return structured secrets from `/v1/credentials/resolve` | Not done. Only API key, bearer token, and username and password |
+| A6 | Describe an account | Dropped. Context knows which account it attached and what kind it is |
+| A7 | Open an attempt for a source that is not saved yet | Works. The attempt names what the account is attached to, not the source |
 | A8 | Allow the maximum sync length for connected accounts | Set for each policy |
-| A9 | Run the credential listener outside development, over HTTPS | Development only |
-| A10 | Map a check, discover and read from one source to one authorisation | Uses are authorised per resource and installation |
-
-For A2, the attempt can still **record** the image digest for audit. It should not decide access.
+| A9 | Run the credential listener outside development, over HTTPS | Not done. Development only |
+| A10 | Map a check, discover and read from one source to one authorisation | Works. All three name the same attached resource |
 
 Account's error codes, request format and token rules are otherwise kept.
 
@@ -432,7 +431,7 @@ IDs are local to this document and need mapping to the ABF plan. Each task is on
 | ID | Task | Needs | Done when |
 |---|---|---|---|
 | A1–A10 | Account changes in section 9 (several pull requests) | – | Account passes the shared contract tests |
-| P9 | Account adapter for the control operations | A1, A2, A6, A7 | The Phase 3 proof passes with Account in place of the fixture |
+| P9 | Account adapter for the control operations | A1 | The Phase 3 proof passes with Account in place of the fixture |
 | X2 | Live check with a Gmail test account and Postgres | P9, A3, A8, A9 | A sync outlasts at least one real token |
 
 ### Phase 5: rollout

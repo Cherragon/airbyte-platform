@@ -24,10 +24,7 @@ enum class CredentialDeliveryMode {
 data class AccountWorkspace(
   val tenantId: UUID,
   val workspaceId: UUID,
-) {
-  /** What an account is granted to: the whole workspace, not one source in it. */
-  val resourceId: UUID get() = workspaceId
-}
+)
 
 /** This Airbyte, as the authority knows it. */
 data class CredentialInstallation(
@@ -36,25 +33,11 @@ data class CredentialInstallation(
   val deploymentEpoch: UUID,
 )
 
-/** What the authority says about a connected account. Never contains a secret. */
-data class CredentialBindingDescription(
-  val bindingId: UUID,
-  val name: String,
-  val provider: String,
-  val kind: String,
-  val active: Boolean,
-  /** Whether jobs get access tokens for it. If not, they get the stored secret itself. */
-  val issuesTokens: Boolean,
-  val scopes: Set<String>,
-  val details: Map<String, JsonNode>,
-  val parts: Set<String>,
-  /** Changes whenever anything here, the secret or the permission to use it does. Means nothing to Airbyte. */
-  val authorityVersion: String,
-)
-
 /** A caller's choice to run a source with a connected account. */
 data class CredentialBindingRequest(
   val bindingId: UUID,
+  /** What the account is attached to at the authority. */
+  val resourceId: UUID,
   val profileId: String,
 )
 
@@ -80,6 +63,7 @@ data class CredentialAttemptIdentity(
   val attemptId: UUID,
   val installation: CredentialInstallation,
   val account: AccountWorkspace,
+  /** What the account is attached to. The authority refuses the attempt if it is not. */
   val resourceId: UUID,
   val operation: CredentialOperation,
   val operationId: UUID,
@@ -91,8 +75,6 @@ data class CredentialAttemptOpening(
   val bindingId: UUID,
   /** Lower-case hexadecimal SHA-256 digest of the 32 bytes that only the job knows. */
   val authenticationDigest: String,
-  /** The description that the job was approved with. The authority refuses if it has changed since. */
-  val authorityVersion: String,
   val expiresAt: OffsetDateTime,
 )
 

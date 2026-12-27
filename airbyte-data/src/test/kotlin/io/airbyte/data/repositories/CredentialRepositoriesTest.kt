@@ -203,7 +203,6 @@ internal class CredentialRepositoriesTest : AbstractConfigRepositoryTest() {
           resourceId = UUID.randomUUID(),
           installationId = UUID.randomUUID(),
           deploymentEpoch = UUID.randomUUID(),
-          authorityVersion = "version",
           authenticationDigest = "a".repeat(64),
         ),
       ).id

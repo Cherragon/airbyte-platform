@@ -27,7 +27,7 @@ class SourceCredentialBindingsTest {
   private val sources: SourceService =
     mockk { every { getStandardSourceDefinition(any()) } returns StandardSourceDefinition().withCustom(true) }
   private val bindings = SourceCredentialBindings(service, sources)
-  private val binding = SourceCredentialBinding(bindingId = UUID.randomUUID(), profile = "postgres.login")
+  private val binding = SourceCredentialBinding(bindingId = UUID.randomUUID(), resourceId = UUID.randomUUID(), profile = "postgres.login")
   private val config = Jsons.emptyObject()
 
   @Test
@@ -36,7 +36,14 @@ class SourceCredentialBindingsTest {
 
     apply(listOf(binding))
     verify {
-      service.applyBindings(any(), any(), true, null, config, listOf(CredentialBindingRequest(binding.bindingId, "postgres.login")))
+      service.applyBindings(
+        any(),
+        any(),
+        true,
+        null,
+        config,
+        listOf(CredentialBindingRequest(binding.bindingId, binding.resourceId, "postgres.login")),
+      )
     }
 
     apply(null)
@@ -54,7 +61,7 @@ class SourceCredentialBindingsTest {
 
   @Test
   fun `describes each connected account once`() {
-    val reference = "account:${binding.bindingId}/postgres.login"
+    val reference = "account:${binding.bindingId}/${binding.resourceId}/postgres.login"
     val saved =
       Jsons.jsonNode(mapOf("username" to mapOf("_secret" to "$reference#username"), "password" to mapOf("_secret" to "$reference#password")))
 

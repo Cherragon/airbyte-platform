@@ -17,6 +17,7 @@ from fixture import digest_of, serve
 BINDINGS = json.loads((Path(__file__).parent / "bindings.example.json").read_text())
 POSTGRES, GMAIL, API_KEY, STRUCTURED = (binding["binding_id"] for binding in BINDINGS)
 SCOPE = {name: BINDINGS[0][name] for name in ("tenant_id", "workspace_id")}
+RESOURCE = BINDINGS[0]["attached_to"][0]
 INSTALLATION = {"installation_id": str(uuid.uuid4()), "deployment_epoch": str(uuid.uuid4())}
 
 
@@ -39,17 +40,15 @@ class FixtureTest(unittest.TestCase):
         return self.call("POST", f"/control/v1/{operation}", json.dumps(body), {"Authorization": f"Bearer {token}"})
 
     def request(self, binding, seconds=60, secret=None, **changes):
-        described = self.control("bindings/describe", {**SCOPE, "binding_id": binding})[1]
         return {
             **SCOPE,
             **INSTALLATION,
-            "resource_id": SCOPE["workspace_id"],
+            "resource_id": RESOURCE,
             "binding_id": binding,
             "attempt_id": str(uuid.uuid4()),
             "operation_id": str(uuid.uuid4()),
             "operation": "read",
             "authentication_digest": digest_of(secret or secrets.token_urlsafe(32)),
-            "expected_authority_version": described["authority_version"],
             "expires_at": (datetime.now(timezone.utc) + timedelta(seconds=seconds)).isoformat(),
             **changes,
         }
@@ -108,11 +107,11 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual((settled["status"], settled["generation"]), ("settled", first["generation"] + 1))
         self.assertEqual(self.control("attempts/open", body)[1], settled)
 
-    def test_a_binding_that_changed_since_it_was_described_is_refused(self):
-        body = self.request(POSTGRES)
-        self.call("POST", "/test/bindings", json.dumps({"binding_id": POSTGRES, "details": {"host": "elsewhere", "port": 1}}))
-        self.assertEqual(self.control("attempts/open", body)[0], 409)
+    def test_an_account_opens_only_for_what_it_is_attached_to(self):
+        self.assertEqual(self.control("attempts/open", self.request(POSTGRES, resource_id=str(uuid.uuid4())))[0], 403)
         self.assertEqual(self.control("attempts/open", self.request(POSTGRES))[0], 200)
+        self.call("POST", "/test/bindings", json.dumps({"binding_id": POSTGRES, "attached_to": []}))
+        self.assertEqual(self.control("attempts/open", self.request(POSTGRES))[0], 403)
 
     def test_resolves_each_material_kind(self):
         for index in (0, 2, 3):
@@ -167,13 +166,10 @@ class FixtureTest(unittest.TestCase):
         self.assertEqual(self.call("POST", "/v1/credentials/token", form + "&client_id=x", content)[0], 400)
 
     def test_control_needs_its_token_and_scope(self):
-        body = {**SCOPE, "binding_id": GMAIL}
-        self.assertEqual(self.control("bindings/describe", body, token="wrong")[0], 401)
-        self.assertEqual(self.control("bindings/describe", {**body, "workspace_id": str(uuid.uuid4())})[0], 404)
-        status, described, _ = self.control("bindings/describe", body)
-        self.assertEqual((status, described["provider"], described["kind"]), (200, "gmail", "bearer_token"))
-        self.assertIs(described["issues_tokens"], True)
-        self.assertNotIn("value", self.control("bindings/describe", {**SCOPE, "binding_id": POSTGRES})[1])
+        body = self.request(GMAIL)
+        self.assertEqual(self.control("attempts/open", body, token="wrong")[0], 401)
+        self.assertEqual(self.control("attempts/open", {**body, "workspace_id": str(uuid.uuid4())})[0], 404)
+        self.assertEqual(self.control("attempts/open", body)[0], 200)
 
     def test_an_outage_lasts_as_long_as_asked(self):
         attempt = self.open(GMAIL)

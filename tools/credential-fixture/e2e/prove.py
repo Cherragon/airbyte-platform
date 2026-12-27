@@ -24,6 +24,8 @@ WORK = Path(sys.argv[1]).resolve()
 SCENARIOS = sys.argv[2:] or ["unmanaged", "postgres", "refresh", "fencing", "gmail", "outage", "disconnected", "revoked", "secrets"]
 
 TENANT, WORKSPACE = "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d1001", "7d1b6a30-2f43-4a0c-8a1e-5a1f6f0d2001"
+# What both accounts are attached to at the account service.
+ATTACHED_TO = "7c1d7a0e-3b52-4a55-8a5f-0d0c1f0a2b02"
 POSTGRES_ACCOUNT, GMAIL_ACCOUNT = "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01", "0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a02"
 SOURCE_POSTGRES, SOURCE_GMAIL = "decd338e-5647-4c0b-adf4-da0e75f5a750", "f7833dac-fc18-4feb-a2a9-94b22001edc6"
 DESTINATION_POSTGRES = "25c5221d-dce2-4163-ade9-739ef790f503"
@@ -88,7 +90,7 @@ class Airbyte:
             "workspaceId": self.workspace,
             "sourceDefinitionId": definition,
             "connectionConfiguration": config,
-        } | ({"credentialBindings": [{"bindingId": binding, "profile": profile}]} if binding else {})
+        } | ({"credentialBindings": [{"bindingId": binding, "resourceId": ATTACHED_TO, "profile": profile}]} if binding else {})
         result = self("scheduler/sources/check_connection", body)
         check(result["status"] == "succeeded", "CHECK works before the source is saved", json.dumps(result)[:1500])
         return self("sources/create", body | {"name": name})
@@ -220,7 +222,7 @@ def unmanaged(airbyte):
 
 
 def postgres_source(airbyte, name):
-    return airbyte.source(name, SOURCE_POSTGRES, postgres_config(), POSTGRES_ACCOUNT, "postgres.login")
+    return airbyte.source(name, SOURCE_POSTGRES, postgres_config() | {"host": DB, "port": 5432}, POSTGRES_ACCOUNT, "postgres.login")
 
 
 def refresh(airbyte):
@@ -298,7 +300,7 @@ def fencing(airbyte):
 
 def postgres(airbyte):
     config = postgres_config()
-    reference = f"account:{POSTGRES_ACCOUNT}/postgres.login#password"
+    reference = f"account:{POSTGRES_ACCOUNT}/{ATTACHED_TO}/postgres.login#password"
     for typed in ({"_secret": reference}, f"secret_coordinate::{reference}"):
         status, _ = airbyte.raw(
             "sources/create",
@@ -310,8 +312,8 @@ def postgres(airbyte):
     source_id = source["sourceId"]
     shown = source["connectionConfiguration"]
     check(shown["username"] == shown["password"] == MASK, "Airbyte shows a mask", shown)
-    check((shown["host"], shown["port"]) == (DB, 5432), "the account says which database it is for", shown)
-    check(source["credentialBindings"] == [{"bindingId": POSTGRES_ACCOUNT, "profile": "postgres.login"}], "Airbyte shows which account is used")
+    check((shown["host"], shown["port"]) == (DB, 5432), "the source keeps the address it was given", shown)
+    check(source["credentialBindings"] == [{"bindingId": POSTGRES_ACCOUNT, "resourceId": ATTACHED_TO, "profile": "postgres.login"}], "Airbyte shows which account is used")
     saved = saved_config(source_id)
     check(saved["password"] == {"_secret": reference}, "the database holds only a reference", saved)
 

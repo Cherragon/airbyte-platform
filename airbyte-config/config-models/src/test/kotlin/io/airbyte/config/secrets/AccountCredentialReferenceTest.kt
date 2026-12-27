@@ -13,13 +13,13 @@ import org.junit.jupiter.api.Test
 import java.util.UUID
 
 class AccountCredentialReferenceTest {
-  private val password = AccountCredentialReference(BINDING, "postgres.login", "password")
+  private val password = AccountCredentialReference(BINDING, RESOURCE, "postgres.login", "password")
   private val username = password.copy(part = "username")
   private val saved = json("""{"host": "db", "username": ${username.toConfigNode()}, "password": ${password.toConfigNode()}}""")
 
   @Test
   fun `a coordinate round trips`() {
-    assertEquals("account:$BINDING/postgres.login#password", password.coordinate)
+    assertEquals("account:$BINDING/$RESOURCE/postgres.login#password", password.coordinate)
     assertEquals(password, AccountCredentialReference.parse(password.coordinate))
   }
 
@@ -29,11 +29,12 @@ class AccountCredentialReferenceTest {
       "airbyte_workspace_1_secret_2_v1",
       "account:my-secret",
       "account:$BINDING#password",
-      "account:$BINDING/postgres.login",
-      "account:$BINDING/postgres.login#",
+      "account:$BINDING/postgres.login#password",
+      "account:$BINDING/$RESOURCE/postgres.login",
+      "account:$BINDING/$RESOURCE/postgres.login#",
       " ${password.coordinate}",
       "${password.coordinate}\n",
-      "account:${BINDING.toString().uppercase()}/postgres.login#password",
+      "account:${BINDING.toString().uppercase()}/$RESOURCE/postgres.login#password",
     ).forEach { assertNull(AccountCredentialReference.parse(it), it) }
   }
 
@@ -86,5 +87,6 @@ class AccountCredentialReferenceTest {
 
   companion object {
     private val BINDING = UUID.fromString("0b9f5a52-6c0e-4a39-9a53-0c1f4b7f1a01")
+    private val RESOURCE = UUID.fromString("018f0000-0000-7000-8000-000000000007")
   }
 }

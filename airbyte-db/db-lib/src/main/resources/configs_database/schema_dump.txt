@@ -325,7 +325,6 @@ create table "public"."credential_attempt" (
   "resource_id" uuid,
   "installation_id" uuid,
   "deployment_epoch" uuid,
-  "authority_version" varchar(256),
   "authentication_digest" varchar(64),
   "receipt_status" varchar(32),
   "receipt_generation" bigint,

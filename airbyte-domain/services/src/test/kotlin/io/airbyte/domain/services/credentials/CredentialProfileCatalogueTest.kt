@@ -269,9 +269,11 @@ class CredentialProfileCatalogueTest {
   private fun using(profileId: String) =
     if (profileId == "gmail.oauth") {
       json(
-        """{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/$profileId#value"},"client_secret":{"_secret":"account:$BINDING/$profileId#value"},"client_refresh_token":{"_secret":"account:$BINDING/$profileId#value"}}}""",
+        """{"credentials":{"auth_type":"Client","client_id":{"_secret":"account:$BINDING/$RESOURCE/$profileId#value"},"client_secret":{"_secret":"account:$BINDING/$RESOURCE/$profileId#value"},"client_refresh_token":{"_secret":"account:$BINDING/$RESOURCE/$profileId#value"}}}""",
       )
     } else {
-      json("""{"username":{"_secret":"account:$BINDING/$profileId#username"},"password":{"_secret":"account:$BINDING/$profileId#password"}}""")
+      json(
+        """{"username":{"_secret":"account:$BINDING/$RESOURCE/$profileId#username"},"password":{"_secret":"account:$BINDING/$RESOURCE/$profileId#password"}}""",
+      )
     }
 }

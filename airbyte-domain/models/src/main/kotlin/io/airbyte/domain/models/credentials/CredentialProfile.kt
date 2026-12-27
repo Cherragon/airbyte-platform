@@ -16,12 +16,12 @@ data class CredentialProfile(
   /** Stable name that saved sources refer to, such as `gmail.oauth`. */
   val id: String,
   val sourceDefinitionId: UUID,
-  /** The authority's provider name. A connected account of another provider is refused. */
+  /** The authority's name for the provider whose accounts fit. Whoever chooses the account picks one of these. */
   val provider: String,
   /** The authority's credential kind, such as `username_password` or `bearer_token`. */
   val kind: String,
   val mode: CredentialDeliveryMode,
-  /** Scopes the connected account must have. Extra scopes are allowed. */
+  /** Scopes the connected account needs. The authority grants them, and the provider refuses calls without them. */
   val requiredScopes: Set<String> = emptySet(),
   /** Objects emptied first, so a previously chosen login leaves nothing behind. */
   val resetFields: List<String> = emptyList(),
@@ -30,22 +30,18 @@ data class CredentialProfile(
   /** Fields that receive the credential, mapped to the part each one takes. */
   val secretFields: Map<String, String>,
   /**
-   * Fields filled from the account's non-secret details, mapped to the name of the detail. They stay
-   * as the account has them for as long as the source uses it.
+   * Fields that say where the credential is sent, mapped to what each one holds. The source sets them,
+   * and can change them only by choosing the account again.
    */
   val detailFields: Map<String, String> = emptyMap(),
   /**
-   * The only values some other fields may have. For fields that could send the secret somewhere the
-   * account does not name, such as a tunnel.
+   * The only values some other fields may have. For fields that could send the secret somewhere else,
+   * such as a tunnel.
    */
   val allowedValues: Map<String, Set<String>> = emptyMap(),
   /** Expected JSON representation by secret field; omitted fields require nonblank strings. */
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
 ) {
-  /** Whether an account is of the provider and kind that this describes, and is delivered in this way. */
-  fun matches(account: CredentialBindingDescription): Boolean =
-    account.provider == provider && account.kind == kind && account.issuesTokens == (mode != CredentialDeliveryMode.MATERIAL)
-
   /** Returns a field that has a value outside [allowedValues], or null. A field that is not set is fine. */
   fun disallowedField(configuration: JsonNode): String? =
     allowedValues.entries

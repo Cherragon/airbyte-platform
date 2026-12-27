@@ -240,7 +240,7 @@ internal class ReplicationInputHydratorTest {
   fun `a sync keeps the connected account it was approved for when the source changes afterwards`() {
     mockNonRefresh()
 
-    fun using(account: UUID) = Jsons.jsonNode(mapOf("username" to AccountCredentialReference(account, "postgres.login", "username").toConfigNode()))
+    fun using(account: UUID) = Jsons.jsonNode(mapOf("username" to AccountCredentialReference(account, UUID.randomUUID(), "postgres.login", "username").toConfigNode()))
     val queued = using(UUID.randomUUID())
     mockJobInputForSecretRefresh(currentSourceConfiguration = using(UUID.randomUUID()))
     val input = getDefaultReplicationActivityInputForTest(false).also { it.sourceConfiguration = queued }
@@ -254,7 +254,7 @@ internal class ReplicationInputHydratorTest {
   fun `a managed sync keeps the configuration it was approved with even when the account is the same`() {
     mockNonRefresh()
 
-    val account = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode()
+    val account = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "username").toConfigNode()
 
     fun using(host: String) = Jsons.jsonNode(mapOf("username" to account, "host" to host))
     mockJobInputForSecretRefresh(currentSourceConfiguration = using("changed"))

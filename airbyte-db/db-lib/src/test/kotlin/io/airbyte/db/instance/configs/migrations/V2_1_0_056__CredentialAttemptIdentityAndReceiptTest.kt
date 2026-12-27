@@ -45,7 +45,7 @@ internal class V2_1_0_056__CredentialAttemptIdentityAndReceiptTest : AbstractCon
 
     fun update(changes: String) = ctx.execute("UPDATE credential_attempt SET $changes WHERE id = ?", attempt)
     val identity =
-      "operation_id = id, resource_id = id, installation_id = id, deployment_epoch = id, authority_version = 'v', authentication_digest"
+      "operation_id = id, resource_id = id, installation_id = id, deployment_epoch = id, authentication_digest"
     assertThrows<DataAccessException> { update("operation_id = id") }
     assertThrows<DataAccessException> { update("$identity = 'secret'") }
     assertDoesNotThrow { update("$identity = '${"a".repeat(64)}'") }

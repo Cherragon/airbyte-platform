@@ -20,7 +20,6 @@ import io.airbyte.domain.models.credentials.CredentialAttemptRequest
 import io.airbyte.domain.models.credentials.CredentialAttemptStatus
 import io.airbyte.domain.models.credentials.CredentialAuthorityEndpoint
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
-import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialInstallation
@@ -104,11 +103,7 @@ class CredentialAttemptService(
       throw CredentialBindingRejectedException("The request must contain exactly the credentials referenced by the workload's source.")
     }
     val approved =
-      requests.map { request ->
-        val profile = approvedProfile(request, source)
-        val description = validateAccount(account, request, profile, source.configuration)
-        Approval(request, profile, description.authorityVersion)
-      }
+      requests.map { approve(it, source) }
     if (approved.count { it.profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
       throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
     }
@@ -142,7 +137,7 @@ class CredentialAttemptService(
   private class Approval(
     val request: CredentialAttemptRequest,
     val profile: CredentialProfile,
-    val authorityVersion: String,
+    val resourceId: UUID,
   )
 
   private fun attemptId(
@@ -172,10 +167,9 @@ class CredentialAttemptService(
         status = OPEN,
         expiresAt = earlier?.expiresAt ?: now.plus(accessDuration(job.operation, profile.mode)).truncatedTo(ChronoUnit.SECONDS),
         operationId = job.operationId,
-        resourceId = account.resourceId,
+        resourceId = approval.resourceId,
         installationId = UUID.fromString(config.installationId),
         deploymentEpoch = UUID.fromString(config.deploymentEpoch),
-        authorityVersion = approval.authorityVersion,
         authenticationDigest = request.authenticationDigest,
       )
     if (earlier != null) {
@@ -264,7 +258,6 @@ class CredentialAttemptService(
           identity = identity,
           bindingId = attempt.bindingId,
           authenticationDigest = checkNotNull(attempt.authenticationDigest),
-          authorityVersion = checkNotNull(attempt.authorityVersion),
           expiresAt = attempt.expiresAt,
         ),
       )
@@ -361,10 +354,10 @@ class CredentialAttemptService(
       repository.recordEnd(attempt.id, receipt.status.value, receipt.generation) == 1L
   }
 
-  private fun approvedProfile(
+  private fun approve(
     request: CredentialAttemptRequest,
     source: SourceJob,
-  ): CredentialProfile {
+  ): Approval {
     if (!SHA_256_HEX.matches(request.authenticationDigest)) {
       throw CredentialBindingRejectedException("The authentication digest must be a SHA-256 digest in lower-case hexadecimal.")
     }
@@ -383,31 +376,18 @@ class CredentialAttemptService(
     if (profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN && source.runtimeImage == null) {
       throw CredentialBindingRejectedException("This job does not run on an image that can renew tokens.")
     }
-    return profile
-  }
-
-  private fun validateAccount(
-    account: AccountWorkspace,
-    request: CredentialAttemptRequest,
-    profile: CredentialProfile,
-    configuration: JsonNode,
-  ): CredentialBindingDescription {
-    val description =
-      authority.describe(account, request.bindingId)
-        ?: throw CredentialBindingRejectedException("Reconnect the account.")
-    if (!description.active || description.bindingId != request.bindingId ||
-      !profile.matches(description) ||
-      !description.scopes.containsAll(profile.requiredScopes) || !description.parts.containsAll(profile.secretFields.values)
-    ) {
-      throw CredentialBindingRejectedException("Reconnect the account.")
-    }
-    if (profile.detailFields.any { (field, detail) -> description.details[detail] != configuration.at(field) } ||
-      profile.constantFields.any { (field, value) -> Jsons.jsonNode(value) != configuration.at(field) } ||
-      profile.disallowedField(configuration) != null
+    if (profile.constantFields.any { (field, value) -> Jsons.jsonNode(value) != source.configuration.at(field) } ||
+      profile.disallowedField(source.configuration) != null
     ) {
       throw CredentialBindingRejectedException("Source configuration no longer matches the approved account binding.")
     }
-    return description
+    val resourceId =
+      references.values
+        .map { it.resourceId }
+        .distinct()
+        .singleOrNull()
+        ?: throw CredentialBindingRejectedException("The job uses connected account ${request.bindingId} for more than one resource.")
+    return Approval(request, profile, resourceId)
   }
 
   private data class SourceJob(

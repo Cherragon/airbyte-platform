@@ -864,14 +864,20 @@ internal class SchedulerHandlerTest {
       jsonNode(
         mapOf(
           "host" to "db",
-          "username" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode(),
+          "username" to AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "username").toConfigNode(),
         ),
       )
     val newAccount = UUID.randomUUID()
-    val after = jsonNode(mapOf("host" to "db", "username" to AccountCredentialReference(newAccount, "postgres.login", "username").toConfigNode()))
+    val after =
+      jsonNode(
+        mapOf(
+          "host" to "db",
+          "username" to AccountCredentialReference(newAccount, UUID.randomUUID(), "postgres.login", "username").toConfigNode(),
+        ),
+      )
     val source = SourceHelpers.generateSource(UUID.randomUUID()).withConfiguration(before)
     val edited = jsonNode(mapOf("host" to "db", "username" to "**********"))
-    val binding = SourceCredentialBinding(newAccount, "postgres.login")
+    val binding = SourceCredentialBinding(newAccount, UUID.randomUUID(), "postgres.login")
     val sourceVersion = ActorDefinitionVersion().withSpec(CONNECTOR_SPECIFICATION)
     every { sourceService.getStandardSourceDefinition(source.sourceDefinitionId) } returns
       StandardSourceDefinition().withSourceDefinitionId(source.sourceDefinitionId)
@@ -903,7 +909,7 @@ internal class SchedulerHandlerTest {
   fun `a source with a connected account never gets the cached schema`() {
     val source =
       SourceHelpers.generateSource(UUID.randomUUID()).withConfiguration(
-        jsonNode(mapOf("username" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username").toConfigNode())),
+        jsonNode(mapOf("username" to AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "username").toConfigNode())),
       )
     every { workspaceService.getStandardWorkspaceNoSecrets(source.workspaceId, true) } returns
       StandardWorkspace().withWorkspaceId(source.workspaceId).withTombstone(false)

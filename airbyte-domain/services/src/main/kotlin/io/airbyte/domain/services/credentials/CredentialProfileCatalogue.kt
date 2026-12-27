@@ -314,7 +314,7 @@ class CredentialProfileCatalogue
           "Credential profile ${profile.id} defines material types for a token credential"
         }
         profile.secretFields.values.forEach { part ->
-          val coordinate = AccountCredentialReference(UUID(0, 0), profile.id, part).coordinate
+          val coordinate = AccountCredentialReference(UUID(0, 0), UUID(0, 0), profile.id, part).coordinate
           requireNotNull(AccountCredentialReference.parse(coordinate)) { "Credential profile ${profile.id} has an invalid ID or part: $part" }
         }
         (profile.resetFields + profile.constantFields.keys + profile.secretFields.keys + profile.detailFields.keys + profile.allowedValues.keys)

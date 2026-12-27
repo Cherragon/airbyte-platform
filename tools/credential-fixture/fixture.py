@@ -3,7 +3,7 @@
 
 Implements the wire contract in Account's `credential-token.v1.yaml` for
 `/v1/credentials/token` and `/v1/credentials/resolve`, plus a plain HTTP version of the control
-operations Airbyte needs (describe, open, settle). It holds fake data only. Never deploy it.
+operations Airbyte needs (open, settle). It holds fake data only. Never deploy it.
 
 A binding with a `value` is stored material, and one without is a login that gives out tokens.
 
@@ -116,40 +116,10 @@ class Authority:
             raise Refused(404, "not_found")
         return binding
 
-    @staticmethod
-    def version(binding):
-        """Changes with every change to the binding. Says nothing about its secret."""
-        return hashlib.sha256(f"{binding['binding_id']}/{binding.get('revision', 0)}".encode()).hexdigest()
-
     def change(self, changes):
         with self.lock:
             binding = self.bindings.setdefault(changes["binding_id"], {})
             binding.update(changes)
-            binding["revision"] = binding.get("revision", 0) + 1
-
-    def describe(self, body):
-        with self.lock:
-            binding = self.binding(body)
-            return {
-                "binding_id": binding["binding_id"],
-                "name": binding.get("name", binding["provider"]),
-                "provider": binding["provider"],
-                "kind": binding["kind"],
-                "status": binding.get("status", "active"),
-                "issues_tokens": "value" not in binding,
-                "scopes": binding.get("scopes", []),
-                "details": binding.get("details", {}),
-                "parts": self.parts(binding),
-                "authority_version": self.version(binding),
-            }
-
-    @staticmethod
-    def parts(binding):
-        if binding["kind"] == "username_password":
-            return ["password", "username"]
-        if binding["kind"] == "structured":
-            return sorted(set(binding["value"]) | {"value"})
-        return ["value"]
 
     @staticmethod
     def identity(body):
@@ -174,7 +144,7 @@ class Authority:
             expires_at = parse_time(body["expires_at"])
         except (KeyError, TypeError, ValueError, AttributeError):
             raise Refused(400, "invalid_request") from None
-        request = {name: body.get(name) for name in ("binding_id", "authentication_digest", "expected_authority_version", "expires_at")}
+        request = {name: body.get(name) for name in ("binding_id", "authentication_digest", "expires_at")}
         with self.lock:
             existing = self.attempts.get(identity["attempt_id"])
             if existing is not None:
@@ -187,8 +157,8 @@ class Authority:
                 raise Refused(400, "invalid_request")
             if binding.get("status", "active") != "active":
                 raise Refused(403, "access_denied")
-            if request["expected_authority_version"] != self.version(binding):
-                raise Refused(409, "authority_changed")
+            if identity["resource_id"] not in binding.get("attached_to", []):
+                raise Refused(403, "access_denied")
             attempt = {"identity": identity, "request": request, "expires_at": expires_at, "status": "admitted", "generation": 1}
             self.attempts[identity["attempt_id"]] = attempt
             return self.receipt(attempt)
@@ -413,8 +383,6 @@ def handler(authority, gmail, control_token):
                     return self.data("token", self.form_body, authority.token)
                 if path == "/v1/credentials/resolve":
                     return self.data("resolve", self.json_body, authority.resolve)
-                if path == "/control/v1/bindings/describe":
-                    return self.control(authority.describe)
                 if path == "/control/v1/attempts/open":
                     return self.control(authority.open)
                 if path == "/control/v1/attempts/settle":

@@ -29,22 +29,25 @@ const val ACCOUNT_REFUSED_PREFIX = "The connected account could not be used."
  */
 data class AccountCredentialReference(
   val bindingId: UUID,
+  /** What the account is attached to at the authority, which refuses any other use of it. */
+  val resourceId: UUID,
   val profileId: String,
   val part: String,
 ) {
   val coordinate: String
-    get() = "account:$bindingId/$profileId#$part"
+    get() = "account:$bindingId/$resourceId/$profileId#$part"
 
   fun toConfigNode(): JsonNode = JsonNodeFactory.instance.objectNode().put(COORDINATE_FIELD, coordinate)
 
   companion object {
+    private const val ID = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
     private val PATTERN =
-      Regex("^account:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/([a-z0-9][a-z0-9._-]{0,127})#([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$")
+      Regex("^account:$ID/$ID/([a-z0-9][a-z0-9._-]{0,127})#([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$")
 
     /** Returns null for every coordinate that is not exactly in this format. */
     fun parse(coordinate: String): AccountCredentialReference? =
-      PATTERN.matchEntire(coordinate)?.destructured?.let { (bindingId, profileId, part) ->
-        AccountCredentialReference(UUID.fromString(bindingId), profileId, part)
+      PATTERN.matchEntire(coordinate)?.destructured?.let { (bindingId, resourceId, profileId, part) ->
+        AccountCredentialReference(UUID.fromString(bindingId), UUID.fromString(resourceId), profileId, part)
       }
   }
 }

@@ -41,7 +41,7 @@ class SourceCredentialBindings(
         isCustomConnector = !bindings.isNullOrEmpty() && sourceService.getStandardSourceDefinition(sourceDefinitionId).custom,
         persisted = persisted,
         incoming = incoming,
-        bindings = bindings.orEmpty().map { CredentialBindingRequest(it.bindingId, it.profile) },
+        bindings = bindings.orEmpty().map { CredentialBindingRequest(it.bindingId, it.resourceId, it.profile) },
       )
     } catch (e: CredentialBindingRejectedException) {
       throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
@@ -56,6 +56,6 @@ class SourceCredentialBindings(
     AccountCredentialReferences
       .find(configuration)
       .values
-      .map { SourceCredentialBinding(bindingId = it.bindingId, profile = it.profileId) }
+      .map { SourceCredentialBinding(bindingId = it.bindingId, resourceId = it.resourceId, profile = it.profileId) }
       .distinct()
 }

@@ -178,7 +178,7 @@ class WorkloadCredentialHydratorTest {
   private fun references(
     profileId: String,
     vararg fields: Pair<String, String>,
-  ) = fields.associate { (pointer, part) -> JsonPointer.compile(pointer) to AccountCredentialReference(bindingId, profileId, part) }
+  ) = fields.associate { (pointer, part) -> JsonPointer.compile(pointer) to AccountCredentialReference(bindingId, UUID.randomUUID(), profileId, part) }
 
   private fun opens(
     mode: WorkloadCredentialMode,

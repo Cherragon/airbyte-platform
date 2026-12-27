@@ -1023,7 +1023,7 @@ internal class SourceHandlerTest {
 
   @Test
   fun `a config sent back by a job is refused when the source has changed accounts since`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username")
+    val reference = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "username")
     val fromJob = Jsons.jsonNode(mapOf("host" to "db", "username" to reference.toConfigNode()))
     sourceConnection.configuration = Jsons.jsonNode(mapOf("host" to "db", "username" to "typed"))
     every { sourceService.getSourceConnection(sourceConnection.sourceId) } returns sourceConnection
@@ -1043,7 +1043,7 @@ internal class SourceHandlerTest {
 
   @Test
   fun `a source with a connected account shows the account and a mask, never the reference`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "username")
+    val reference = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "username")
     sourceConnection.configuration = Jsons.jsonNode(mapOf("host" to "db", "username" to reference.toConfigNode()))
     every { sourceService.getSourceConnection(sourceConnection.sourceId) } returns sourceConnection
     every { sourceService.getStandardSourceDefinition(any()) } returns standardSourceDefinition
@@ -1063,7 +1063,7 @@ internal class SourceHandlerTest {
       ).getSource(SourceIdRequestBody(sourceId = sourceConnection.sourceId))
 
     Assertions.assertEquals(Jsons.jsonNode(mapOf("host" to "db", "username" to "**********")), source.connectionConfiguration)
-    Assertions.assertEquals(listOf(SourceCredentialBinding(reference.bindingId, "postgres.login")), source.credentialBindings)
+    Assertions.assertEquals(listOf(SourceCredentialBinding(reference.bindingId, reference.resourceId, "postgres.login")), source.credentialBindings)
   }
 
   @Test
