@@ -1,4 +1,5 @@
-# Airbyte for the joint proof with a real Contexts and Account. up.sh adds the image tag, the addresses and the inventory.
+# Airbyte for the joint proof with a real Contexts and Account. up.sh adds the image tag and the
+# settings of each service, with the admission token from a Kubernetes secret.
 global:
   auth:
     enabled: true
@@ -8,16 +9,8 @@ global:
     resources:
       requests: { cpu: 50m, memory: 256Mi }
       limits: { memory: 2Gi }
-  env_vars:
-    CREDENTIAL_AUTHORITY_ENABLED: "true"
-    CREDENTIAL_AUTHORITY_CONTROL_CA_FILE: /etc/credential-authority/control-ca.pem
-    CREDENTIAL_AUTHORITY_CA_FILE: /etc/credential-authority/data-ca.pem
-    CREDENTIAL_AUTHORITY_PROFILES_FILE: /etc/credential-authority/profiles.yaml
 server: &trust
   livenessProbe: { initialDelaySeconds: 180 }
-  extraEnv:
-    - name: CREDENTIAL_AUTHORITY_CONTROL_TOKEN
-      valueFrom: { secretKeyRef: { name: credential-authority-token, key: token } }
   extraVolumes:
     - name: credential-authority
       configMap: { name: credential-authority }

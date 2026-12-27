@@ -32,7 +32,7 @@ CONNECTORS = {
     "gmail.token.top-level": "airbyte/source-gmail:0.0.52",
     # Only in the profiles of the joint proof.
     "bigquery.service-account": "airbyte/source-bigquery:1.0.6",
-    "okta.private-key": "airbyte/source-okta:0.4.3",
+    "elasticsearch.authentication": "airbyte/source-elasticsearch:0.1.5",
 }
 MANIFEST = "/airbyte/integration_code/source_declarative_manifest/manifest.yaml"
 # The defaults of the server's CredentialProfile, because the digest covers every field.

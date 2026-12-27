@@ -68,26 +68,23 @@
   detailFields:
     /project_id: project_id
 
-# No published source takes a Google service-account key as an object. Okta's private key login is the closest one:
-# a service application's key, which the connector uses to get its own tokens. The stored document is the whole object.
-- id: okta.private-key
-  sourceDefinitionId: 1d4fdb25-64fc-4569-92da-fcdca79a8372
-  provider: okta
+# A login that the connector wants as an object. The stored document is the whole object, so it also selects the method.
+- id: elasticsearch.authentication
+  sourceDefinitionId: 7cf88806-25f5-4e1a-b422-b2fa9e1b0090
+  provider: elasticsearch
   kind: api_key
   mode: MATERIAL
   resetFields:
-    - /credentials
+    - /authenticationMethod
   secretFields:
-    /credentials: value
+    /authenticationMethod: value
   materialFieldTypes:
-    /credentials: OBJECT
+    /authenticationMethod: OBJECT
   materialValidationValues:
-    /credentials:
-      auth_type: oauth2.0_private_key
-      client_id: example
-      key_id: example
-      private_key: example
-      scope: okta.users.read
-  # Decides where the signed request goes.
+    /authenticationMethod:
+      method: basic
+      username: example
+      password: example
+  # Decides where the login is sent.
   detailFields:
-    /domain: domain
+    /endpoint: endpoint

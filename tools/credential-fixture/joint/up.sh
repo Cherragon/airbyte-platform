@@ -83,11 +83,32 @@ inventory = json.loads((work / "inventory.json").read_text())
 images = {f"{item['repository']}:{item['version']}@{item['digest']}" for item in inventory["releases"]}
 if (work / "runtime-image").read_text().strip() not in images:
     raise SystemExit("The measured runtime is not in the approved inventory.")
-(work / "joint-values.json").write_text(json.dumps({"global": {"airbyteUrl": airbyte, "image": {"tag": tag}, "env_vars": {
-    "CREDENTIAL_AUTHORITY_CONTROL_URL": admission,
-    "CREDENTIAL_AUTHORITY_DATA_URL": account,
-    "CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY": json.dumps(inventory),
-}}}))
+# Each service gets only what it needs. global.env_vars would give all of it to every service, in a ConfigMap.
+approvals = {"RUNTIME_INVENTORY": json.dumps(inventory)}
+shared = approvals | {
+    "ENABLED": "true",
+    "CONTROL_URL": admission,
+    "DATA_URL": account,
+    "PROFILES_FILE": "/etc/credential-authority/profiles.yaml",
+}
+jobs = shared | {
+    "CONTROL_CA_FILE": "/etc/credential-authority/control-ca.pem",
+    "CA_FILE": "/etc/credential-authority/data-ca.pem",
+}
+
+
+def env(settings, token):
+    return [{"name": f"CREDENTIAL_AUTHORITY_{name}", "value": value} for name, value in settings.items()] + token
+
+
+secret = {"secretKeyRef": {"name": "credential-authority-token", "key": "token"}}
+(work / "joint-values.json").write_text(json.dumps({
+    "global": {"airbyteUrl": airbyte, "image": {"tag": tag}},
+    "airbyteBootloader": {"extraEnv": env(approvals, [])},
+    # The server refuses to start without a token but never sends one, so it does not get the real one.
+    "server": {"extraEnv": env(shared, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "value": "the-server-does-not-use-it"}])},
+    "workloadApiServer": {"extraEnv": env(jobs, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "valueFrom": secret}])},
+}))
 PYDATA
   kubectl create namespace airbyte --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n airbyte create configmap credential-authority --from-file=control-ca.pem="$ADMISSION_CA" \
@@ -127,7 +148,7 @@ RELEASES = {
     "decd338e-5647-4c0b-adf4-da0e75f5a750": "3.8.11",  # postgres
     "f7833dac-fc18-4feb-a2a9-94b22001edc6": "0.0.52",  # gmail
     "bfd1ddf8-ae8a-4620-b1d7-55597d2ba08c": "1.0.6",  # bigquery
-    "1d4fdb25-64fc-4569-92da-fcdca79a8372": "0.4.3",  # okta
+    "7cf88806-25f5-4e1a-b422-b2fa9e1b0090": "0.1.5",  # elasticsearch
 }
 kubectl = ["kubectl", "--kubeconfig", sys.argv[1], "-n", "airbyte"]
 secret = json.loads(subprocess.run([*kubectl, "get", "secret", "airbyte-auth-secrets", "-o", "json"], capture_output=True, check=True).stdout)["data"]

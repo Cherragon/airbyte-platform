@@ -67,7 +67,7 @@ class CredentialProfileCatalogueTest {
   }
 
   @Test
-  fun `the joint proof uses the bundled profiles and one service key of each form`() {
+  fun `the joint proof uses the bundled profiles and one JSON credential of each form`() {
     val joint =
       CredentialProfileCatalogue
         .parse(Files.readString(Path.of("../../tools/credential-fixture/joint/profiles.yaml")))
@@ -79,8 +79,8 @@ class CredentialProfileCatalogueTest {
     val text = joint.getValue("bigquery.service-account")
     assertEquals(mapOf("/credentials_json" to CredentialMaterialType.JSON_STRING), text.materialFieldTypes)
     assertEquals(CredentialMaterialValueFormat.NATIVE, text.materialValueFormat())
-    val document = joint.getValue("okta.private-key")
-    assertEquals(mapOf("/credentials" to CredentialMaterialType.OBJECT), document.materialFieldTypes)
+    val document = joint.getValue("elasticsearch.authentication")
+    assertEquals(mapOf("/authenticationMethod" to CredentialMaterialType.OBJECT), document.materialFieldTypes)
     assertEquals(CredentialMaterialValueFormat.JSON_OBJECT, document.materialValueFormat())
   }
 

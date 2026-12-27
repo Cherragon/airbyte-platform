@@ -39,30 +39,53 @@ image loaded from a file, so approve the one that will run.
 
 ## Settings of Airbyte
 
-Set by `values.yaml` and `up.sh`. The server and the workload API server use all of them, the bootloader only
-the inventory.
+`values.yaml` and `up.sh` set them in the `extraEnv` of each service. `global.env_vars` would give every setting to
+every service through a ConfigMap, so nothing of this belongs there. All names start with `CREDENTIAL_AUTHORITY_`.
 
-| Setting | Joint proof |
+| Setting | server | workload-api-server | bootloader | Value |
+| --- | --- | --- | --- | --- |
+| `ENABLED` | yes | yes | | `true` |
+| `PROFILES_FILE` | yes | yes | | `joint/profiles.yaml`: the bundled profiles and the two proposed ones |
+| `RUNTIME_INVENTORY` | yes | yes | yes | `<work-dir>/inventory.json` |
+| `CONTROL_URL` | only to start | yes | | `ADMISSION_URL`, the whole address of the admission route |
+| `CONTROL_TOKEN` | only to start | yes | | see below |
+| `DATA_URL` | only to start | yes | | `ACCOUNT_URL`, an origin without a path |
+| `CONTROL_CA_FILE` | | if the CA is private | | `ADMISSION_CA`, the CA of Contexts' admission certificate |
+| `CA_FILE` | | if the CA is private | | `ACCOUNT_CA`, the CA of Account's private listener. Jobs and the runtime get it too |
+| `ALLOW_HTTP` | | | | not set |
+
+No other service reads any of them. The initializer gets Account's address and CA in the answer of the workload API.
+
+* **The token** is 64 lowercase hex characters, made once in `<work-dir>/admission-token`. Only the workload API server
+  sends it, so only that service gets it, from the Kubernetes secret `credential-authority-token`.
+* **The server** checks at startup that an address and a token are set, but never uses them. It gets a placeholder
+  instead of the token.
+
+For the isolated Contexts and Account on this computer:
+
+| Variable of `up.sh` | Value |
 | --- | --- |
-| `CREDENTIAL_AUTHORITY_ENABLED` | `true` |
-| `CREDENTIAL_AUTHORITY_CONTROL_URL` | `ADMISSION_URL`, locally `https://context-admission:8443/v1/internal/airbyte/credential-operations/admit` |
-| `CREDENTIAL_AUTHORITY_CONTROL_TOKEN` | 64 lowercase hex characters, made once in `<work-dir>/admission-token`, from a Kubernetes secret |
-| `CREDENTIAL_AUTHORITY_CONTROL_CA_FILE` | `ADMISSION_CA`, the CA of Contexts' admission certificate |
-| `CREDENTIAL_AUTHORITY_DATA_URL` | `ACCOUNT_URL`, an origin without a path, locally `https://account-server:9443` |
-| `CREDENTIAL_AUTHORITY_CA_FILE` | `ACCOUNT_CA`, the CA of Account's private listener. The runtime gets it too |
-| `CREDENTIAL_AUTHORITY_ALLOW_HTTP` | not set |
-| `CREDENTIAL_AUTHORITY_PROFILES_FILE` | `joint/profiles.yaml`: the bundled profiles and the two proposed ones |
-| `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` | `<work-dir>/inventory.json` |
+| `ADMISSION_URL` | `https://abf11-context-admission:8443/v1/internal/airbyte/credential-operations/admit` |
+| `ACCOUNT_URL` | `https://abf11-account-credentials:9443` |
+| `ADMISSION_CA`, `ACCOUNT_CA` | the test CA of each. They are different |
+| `ACCOUNT_IP` | not set, because both names are unique on the network `cherragon` |
 
-On this computer:
+With the shared local services instead, the name `account-server` belongs to Account's own container, which has no HTTPS
+listener. Set `ACCOUNT_IP` to the address of the gateway there, and use `~/.cherragon/local-tls/account-ca-strict.pem`,
+because the older `account-ca.pem` does not verify the current certificate.
 
-* `context-admission` is an alias on the `cherragon` network, so the cluster finds it by itself. Its CA is
-  `~/.cherragon/local-tls/ca.pem`.
-* Account's private listener is the gateway on port 9443 and answers only to the name `account-server`. On that
-  network the name belongs to Account's own container, which has no such listener. So set `ACCOUNT_IP` to the
-  gateway's address there, and the cluster resolves the name to it. Read it again after a restart of the gateway.
-* That listener's CA is `~/.cherragon/local-tls/account-ca-strict.pem`. The older `account-ca.pem` next to it does
-  not verify the current certificate.
+### What Contexts compares
+
+* **Images.** `dockerImage` and `pinnedSourceImage` are the same string for every kind of source:
+  `docker.io/airbyte/source-postgres:3.8.11@sha256:<published digest>`. A shared-runtime source keeps its own image
+  there. Its runtime is in `credentialRuntimeImage` and `runtimeImage`:
+  `docker.io/cherragon/source-declarative-manifest:7.53.100@sha256:<digest>`.
+* **Nulls.** For an original image `runtimeImage`, `runtimeReleaseId`, `runtimeVersion`, `manifestSha256` and
+  `authenticators` are present as JSON null in the stored CHECK, DISCOVER and READ inputs and, in snake case, in the
+  admission request. Only `credentialRuntimeImage` may be left out instead.
+* **Reading a source back.** `sources/get` returns `connectionConfiguration` without `__credential_admission`, each
+  reference as `"**********"` (also one that stands for a whole object), and `credentialBindings` as
+  `[{"bindingId", "profile"}]`.
 
 ## Settings of Contexts
 
@@ -135,25 +158,21 @@ An approval in Contexts repeats values from this inventory, one entry in `profil
 | `source-postgres` 3.8.11 | `postgres.login` | bundled | original image |
 | `source-gmail` 0.0.52 | `gmail.token.top-level` | bundled | shared runtime, original manifest |
 | `source-bigquery` 1.0.6, JSON string | `bigquery.service-account` | **proposed**, in `joint/profiles.yaml` | original image |
-| `source-okta` 0.4.3, JSON object | `okta.private-key` | **proposed**, in `joint/profiles.yaml` | original image |
+| `source-elasticsearch` 0.1.5, JSON object | `elasticsearch.authentication` | **proposed**, in `joint/profiles.yaml` | original image |
 
 The bundled `gmail.oauth` has the kind `oauth`, which Contexts does not know, so it cannot be used from there.
 
 * **BigQuery** wants the whole service-account key as a string in `/credentials_json`, and offers no other login. The
   specification has no field that redirects the key. `source-google-sheets` is the alternative
   (`/credentials/service_account_info`), but it also offers OAuth, so its profile has to select the login.
-* **Okta** is not a Google service account. None of the 597 sources in the public registry takes a service-account key
-  as an object; every one takes a string. Okta's private key login is the closest published one: an object with a
-  service application's private key, which the connector uses to get its own tokens. Account stores the whole object
-  as JSON text of the kind `api_key`, including `"auth_type": "oauth2.0_private_key"`:
+* **Elasticsearch** wants an object in `/authenticationMethod`. Account stores the whole object as JSON text of the kind
+  `api_key`: `{"method": "basic", "username": "...", "password": "..."}`. The profile keeps `/endpoint` for the
+  connection's owner, because it decides where the login is sent. It is not a Google key: none of the 597 sources in the
+  public registry takes a service-account key as an object.
 
-  ```json
-  {"auth_type": "oauth2.0_private_key", "client_id": "...", "key_id": "...", "private_key": "...", "scope": "okta.users.read"}
-  ```
-
-Both proposed profiles pass the published specifications. Neither has run against its provider: that needs a test
-project and a test Okta organization from the owner. The provider names `bigquery` and `okta` must match the ones that
-the accounts have in Account.
+Both proposed profiles pass the published specifications. BigQuery needs a test project from the owner. Elasticsearch
+runs against the isolated `http://abf11_elasticsearch:9200`. The provider names `bigquery` and `elasticsearch` must match
+the ones that the accounts have in Account.
 
 ## Images
 
