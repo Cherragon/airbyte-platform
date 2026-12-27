@@ -139,7 +139,9 @@ The server then:
 
 A raw `account:` coordinate typed into a config field is refused, in both forms Airbyte accepts for outside secrets. The `credentialBindings` field is the only way in, so a user cannot reference a binding that was never checked.
 
-**Workspace mapping.** A new table, `account_workspace_mapping`, holds `workspace_id`, `account_tenant_id` and `account_workspace_id`. Only an instance administrator can change it, through `POST /api/v1/account_workspace_mappings/set`. Jobs never accept tenant IDs from a request.
+**Workspace mapping.** A new table, `account_workspace_mapping`, holds `workspace_id`, `account_tenant_id` and `account_workspace_id`. Only an instance administrator can set it, through `POST /api/v1/account_workspace_mappings/set`. Jobs never accept tenant IDs from a request.
+
+A link is permanent. Setting the same link again succeeds, and setting another one fails with 409. Saved sources and queued jobs rely on it, so there is no operation to change or remove one. If a wrong link was set, move the sources to a new Airbyte workspace and link that one. A deleted workspace counts as not linked, but its open attempts keep the identity they need to be ended.
 
 ### 4.3 Credential profiles
 
@@ -184,8 +186,12 @@ The Workload API:
 1. Confirms the calling data plane owns the workload, using the existing `WorkloadIdRule`, and that the workload is not finished.
 2. Confirms the **stored workload input** contains each requested binding. This also covers a check on a source that has not been saved yet.
 3. Confirms the connector is not custom, matches the profile and, for renewable mode, runs on the shared runtime.
-4. Opens one attempt per binding with the authority. The operation is check, discover or read.
-5. Records the attempt in a new `credential_attempt` table: attempt ID, workload ID, binding ID, status and expiry. No secret or digest is stored.
+4. Describes each binding, and checks its provider, kind, scopes, parts and details against the profile and the stored input.
+5. Records the whole request in a new `credential_attempt` table before sending it, including the version from step 4 and the digest. The secret is never stored.
+6. Opens one attempt per binding with the authority. The operation is check, discover or read. The authority refuses if the account changed since step 4.
+7. Accepts only a receipt for that attempt, admitted until exactly the requested expiry, and records it. Anything else ends every attempt of the job.
+
+If the answer is lost, the init container sends the same request again, and the authority returns the same attempt.
 
 If the init container restarts, it makes a new secret and opens a new attempt. The older attempt for that workload and binding is cancelled first.
 
@@ -193,7 +199,7 @@ If the init container restarts, it makes a new secret and opens a new attempt. T
 |---|---|
 | Material or fixed token | 15 minutes. It is only used while the job starts |
 | Renewable, check or discover | 2 hours |
-| Renewable, read | 73 hours, set with `CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION` |
+| Renewable, read | 72 hours and 30 minutes, set with `CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION`. It must exceed the longest sync by 30 minutes, and the authority must allow it |
 
 ### 5.2 Filling the config
 
@@ -238,8 +244,9 @@ Version 1 allows one renewable credential per source. None of the 63 manifests d
 ### 5.4 Ending an attempt
 
 - Workload success, failure and cancellation all pass through the Workload API. Each settles any open attempts after the status is saved.
-- Settlement failure never changes the job's result. A periodic task in `airbyte-cron` retries it.
-- Expiry at the authority is the final backstop.
+- Settlement failure never changes the job's result. A periodic task in `airbyte-cron` retries it, also while the feature is off.
+- An attempt counts as ended only when a receipt from the authority says so, or its expiry has passed. "Not found" is not enough, because the request that opens it may still arrive.
+- The request to end it uses the recorded identity, not the current settings, link or source.
 
 ### 5.5 Config sent back by connectors
 
@@ -304,13 +311,17 @@ The platform talks to one interface, `CredentialAuthority`.
 
 | Operation | Purpose |
 |---|---|
-| `describe` | Provider, kind, scopes, status and non-secret details of a binding |
-| `open` | Open an attempt from its identity, binding, secret digest and expiry |
-| `settle` | End an attempt as settled or cancelled |
+| `describe` | Provider, kind, scopes, status and non-secret details of a binding, and a version that changes with any of them |
+| `open` | Open an attempt from its identity, binding, version, secret digest and expiry. Returns a receipt |
+| `end` | End an attempt as settled or cancelled. Returns a receipt with how it ended |
 | `resolve` | Return material for an attempt |
 | `token` | Return an access token for an attempt |
 
 `resolve` and `token` use the wire contract in Account's `credential-token.v1.yaml`, so they do not change at integration. `open` and `settle` map to Account's existing gRPC calls, `EstablishCredentialUseAttempt` and `SettleCredentialUseAttempt`. The fixture serves its control operations over simple HTTP, and the Account adapter replaces them.
+
+`CREDENTIAL_AUTHORITY_ADAPTER` selects the implementation by name. This repository contains only `fixture`. A deployment adds its own as a `CredentialAuthority` bean on the classpath of the server, the workload API and cron. They do not start if the named one is missing.
+
+The digest is SHA-256 of the 32 random bytes, and the secret sent to `resolve` and `token` is those bytes in unpadded base64url.
 
 The **fixture provider** is a small test service with fake data only:
 
