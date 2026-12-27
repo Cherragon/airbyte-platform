@@ -26,7 +26,7 @@ CONNECTORS = {"postgres.login": "airbyte/source-postgres:3.8.11", "gmail.token.t
 MANIFEST = "/airbyte/integration_code/source_declarative_manifest/manifest.yaml"
 # The defaults of the server's CredentialProfile, because the digest covers every field.
 PROFILE_DEFAULTS = {
-    "requiredScopes": [], "resetFields": [], "constantFields": {}, "detailFields": {}, "allowedValues": {}, "materialFieldTypes": {},
+    "requiredScopes": [], "resetFields": [], "constantFields": {}, "detailFields": {}, "allowedValues": {}, "materialFieldTypes": {}, "expectedMaterialFields": {},
 }
 # Runs on the runtime itself, so it sees the manifest as the runtime will.
 FIND_AUTHENTICATORS = """

@@ -42,6 +42,7 @@ data class WorkloadCredentialAttempt(
   /** Platform-approved JSON representation by connector configuration pointer. */
   var materialFieldTypes: Map<String, String> = emptyMap(),
   var scope: JsonNode? = null,
+  var expectedMaterial: Map<String, JsonNode> = emptyMap(),
 )
 
 enum class WorkloadCredentialMode {

@@ -859,16 +859,25 @@ data class AirbyteCredentialAuthorityConfig(
   /** How long a sync may run. */
   val maxSyncDuration: Duration = Duration.parse(DEFAULT_CREDENTIAL_AUTHORITY_MAX_SYNC_DURATION),
 ) {
+  val delegated: Boolean get() = adapter == "delegated"
+  val fixture: Boolean get() = adapter == "fixture"
+
   init {
     if (enabled) {
-      require(adapter.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.adapter is required" }
-      mapOf("installation-id" to installationId, "deployment-epoch" to deploymentEpoch).forEach { (name, value) ->
-        require(isUuid(value)) { "$CREDENTIAL_AUTHORITY_PREFIX.$name must be a UUID" }
-      }
-      require(maxSyncDuration.isPositive) { "$CREDENTIAL_AUTHORITY_PREFIX.max-sync-duration must be positive" }
-      // Leaves time for the job to start and for clocks that disagree.
-      require(maxAttemptDuration >= maxSyncDuration + CREDENTIAL_ATTEMPT_MARGIN) {
-        "$CREDENTIAL_AUTHORITY_PREFIX.max-attempt-duration must exceed the longest sync, $maxSyncDuration, by at least $CREDENTIAL_ATTEMPT_MARGIN"
+      require(delegated || fixture) { "$CREDENTIAL_AUTHORITY_PREFIX.adapter must be delegated or fixture" }
+      if (fixture) {
+        mapOf("installation-id" to installationId, "deployment-epoch" to deploymentEpoch).forEach { (name, value) ->
+          require(isUuid(value)) { "$CREDENTIAL_AUTHORITY_PREFIX.$name must be a UUID" }
+        }
+        require(maxSyncDuration.isPositive) { "$CREDENTIAL_AUTHORITY_PREFIX.max-sync-duration must be positive" }
+        require(maxAttemptDuration >= maxSyncDuration + CREDENTIAL_ATTEMPT_MARGIN) {
+          "$CREDENTIAL_AUTHORITY_PREFIX.max-attempt-duration must exceed the longest sync, $maxSyncDuration, by at least $CREDENTIAL_ATTEMPT_MARGIN"
+        }
+      } else {
+        require(controlUrl.startsWith("https://") || (allowHttp && controlUrl.startsWith("http://"))) {
+          "$CREDENTIAL_AUTHORITY_PREFIX.control-url must be an admission endpoint"
+        }
+        require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
       }
       require(runtimeImage.isBlank()) {
         "$CREDENTIAL_AUTHORITY_PREFIX.runtime-image is no longer supported; use exact runtime-inventory approvals"

@@ -38,7 +38,7 @@ internal class AirbyteCredentialAuthorityConfigOverridesTest {
     val expected =
       AirbyteCredentialAuthorityConfig(
         enabled = true,
-        adapter = "example",
+        adapter = "fixture",
         controlUrl = "https://accounts.example.com",
         controlToken = "test-control-token",
         controlCaFile = "/etc/control-ca.pem",

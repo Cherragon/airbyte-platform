@@ -65,6 +65,7 @@ data class CredentialJob(
   val workspaceId: UUID,
   val operation: CredentialOperation,
   val inputPayload: String,
+  val observedManifestSha256: String? = null,
 )
 
 enum class CredentialOperation(
@@ -133,6 +134,7 @@ data class OpenedCredentialAttempt(
   val jobEndsBy: OffsetDateTime,
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
   val scope: JsonNode? = null,
+  val expectedMaterial: Map<String, JsonNode> = emptyMap(),
 )
 
 /** Where jobs reach the authority, and which certificate authority to trust there. */

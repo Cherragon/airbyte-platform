@@ -40,6 +40,7 @@ class WorkloadCredentialHydratorTest {
   private val files = mutableMapOf<String, String>()
   private val fileClient: FileClient =
     mockk {
+      every { managedManifestSha256() } returns null
       every { writeInputFile(any(), any(), any()) } answers { files["${thirdArg<String>()}/${firstArg<String>()}"] = secondArg() }
     }
   private val request = slot<WorkloadCredentialsOpenRequest>()
@@ -71,6 +72,23 @@ class WorkloadCredentialHydratorTest {
     val sent = request.captured.credentials.single()
     assertEquals(digestOf(secret.captured), sent.authenticationDigest)
     assertTrue(secret.captured.matches(Regex("[A-Za-z0-9_-]{43}")))
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `public username must agree with material before it can reach the source`() {
+    val original = opens(WorkloadCredentialMode.MATERIAL)
+    val attempt = original.attempts.single().copy(
+      profileId = "postgres.login",
+      expectedMaterial = mapOf("username" to TextNode.valueOf("reader")),
+    )
+    every { workloadApi.workloadCredentialsOpen(any()) } returns original.copy(attempts = listOf(attempt))
+    every { authority.resolve(any(), any(), any()) } returns
+      mapOf("username" to TextNode.valueOf("wrong-user"), "password" to TextNode.valueOf("password"))
+
+    assertThrows<AccountCredentialException> {
+      hydrator().valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
+    }
     assertTrue(files.isEmpty())
   }
 

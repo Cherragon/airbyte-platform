@@ -41,6 +41,8 @@ data class CredentialProfile(
   val allowedValues: Map<String, Set<String>> = emptyMap(),
   /** Expected JSON representation by secret field; omitted fields require nonblank strings. */
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
+  /** Public configuration values to compare against resolved material before starting a delegated job. */
+  val expectedMaterialFields: Map<String, String> = emptyMap(),
 ) {
   /** Whether an account is of the provider and kind that this describes, and is delivered in this way. */
   fun matches(account: CredentialBindingDescription): Boolean =

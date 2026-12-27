@@ -22,7 +22,7 @@ class MissingCredentialAuthority(
   config: AirbyteCredentialAuthorityConfig,
 ) : CredentialAuthority {
   init {
-    check(config.adapter.isBlank()) { "This build has no credential authority adapter named ${config.adapter}." }
+    check(config.adapter.isBlank() || config.delegated) { "This build has no credential authority adapter named ${config.adapter}." }
   }
 
   override fun describe(

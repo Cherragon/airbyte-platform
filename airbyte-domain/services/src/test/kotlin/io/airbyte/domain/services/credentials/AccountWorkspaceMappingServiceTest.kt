@@ -20,7 +20,7 @@ import java.util.UUID
 
 class AccountWorkspaceMappingServiceTest {
   private val repository: AccountWorkspaceMappingRepository = mockk()
-  private val service = AccountWorkspaceMappingService(repository)
+  private val service = AccountWorkspaceMappingService(repository, ENABLED)
   private val workspaceId = WorkspaceId(WORKSPACE)
 
   @Test

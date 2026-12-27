@@ -271,7 +271,8 @@ class CredentialProfileCatalogue
           "references" to references.mapKeys { it.key.toString() }.mapValues { it.value.coordinate },
           "approvals" to approvals.mapValues { it.value.approvalId },
           "profileRevisions" to profiles.associate { it.id to profileDigest(it) },
-        ) + configurationIdentity(source, pinSourceConfiguration),
+          "credentialAdmission" to source.configuration.get(AccountCredentialReferences.ADMISSION_CONTEXT),
+        ) + configurationIdentity(source, pinSourceConfiguration || source.configuration.has(AccountCredentialReferences.ADMISSION_CONTEXT)),
       )
     }
 
@@ -307,6 +308,12 @@ class CredentialProfileCatalogue
 
       private fun validate(profile: CredentialProfile) {
         require(profile.secretFields.isNotEmpty()) { "Credential profile ${profile.id} has no secret fields" }
+        require(profile.expectedMaterialFields.all { (field, part) -> profile.secretFields[field] == part }) {
+          "Credential profile ${profile.id} checks a material field it does not supply"
+        }
+        require(profile.expectedMaterialFields.isEmpty() || profile.mode == CredentialDeliveryMode.MATERIAL) {
+          "Only material profiles may compare public material values."
+        }
         require(profile.materialFieldTypes.keys.all { it in profile.secretFields }) {
           "Credential profile ${profile.id} defines a material type for a field it does not supply"
         }

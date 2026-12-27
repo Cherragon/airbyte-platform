@@ -75,8 +75,19 @@ object AccountCredentialReferences {
       }
     }
 
+  /** Platform metadata, never part of a managed connector's input or public connector spec. */
+  const val ADMISSION_CONTEXT = "__credential_admission"
+
+  fun withoutAdmissionContext(config: JsonNode): JsonNode =
+    if (config.has(ADMISSION_CONTEXT)) {
+      config.deepCopy<ObjectNode>().also { it.remove(ADMISSION_CONTEXT) }
+    } else {
+      config
+    }
+
   /** Replaces every reference with the mask that already means "keep the stored value". */
-  fun mask(config: JsonNode): JsonNode = replace(config, find(config).mapValues { TextNode.valueOf(AirbyteSecretConstants.SECRETS_MASK) })
+  fun mask(config: JsonNode): JsonNode =
+    withoutAdmissionContext(replace(config, find(config).mapValues { TextNode.valueOf(AirbyteSecretConstants.SECRETS_MASK) }))
 
   /** Puts back the persisted reference wherever the incoming config carries its mask or its unchanged coordinate. */
   fun restoreUnchanged(
@@ -95,7 +106,11 @@ object AccountCredentialReferences {
   fun restoreAll(
     persisted: JsonNode?,
     incoming: JsonNode,
-  ): JsonNode = replace(incoming, find(persisted).mapValues { (pointer, _) -> persisted!!.at(pointer) })
+  ): JsonNode {
+    val restored = replace(incoming, find(persisted).mapValues { (pointer, _) -> persisted!!.at(pointer) })
+    val metadata = persisted?.get(ADMISSION_CONTEXT) ?: return restored
+    return restored.deepCopy<ObjectNode>().also { it.set<JsonNode>(ADMISSION_CONTEXT, metadata.deepCopy<JsonNode>()) }
+  }
 
   /** Returns a copy of the config with the given values in place, creating parent objects as needed. */
   fun replace(

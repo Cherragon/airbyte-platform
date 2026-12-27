@@ -14,13 +14,13 @@ import io.airbyte.domain.models.credentials.CredentialBindingDescription
 import java.util.UUID
 
 /**
- * The control side of the external service that owns connected accounts and their secrets.
+ * The legacy independent authority protocol, retained exclusively for the explicit test fixture.
  *
  * Nothing here returns a secret. Jobs collect secrets and tokens themselves, using an attempt
  * opened through this interface.
  *
- * `airbyte.credential-authority.adapter` selects the implementation. This repository has one for the
- * test fixture. A deployment adds its own by putting a bean on the classpath.
+ * Production delegated admission does not use this interface; see DelegatedCredentialAdmission.
+ * The fixture is explicitly selected with `airbyte.credential-authority.adapter=fixture`.
  *
  * Every method throws [CredentialAuthorityRefusedException] when the authority says no, and
  * [CredentialAuthorityUnavailableException] when it is not known what the authority did.

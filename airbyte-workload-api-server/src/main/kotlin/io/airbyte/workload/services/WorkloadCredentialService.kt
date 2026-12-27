@@ -42,7 +42,7 @@ class WorkloadCredentialService(
     val attempts =
       try {
         credentialAttemptService.open(
-          job = workload.toCredentialJob(),
+          job = workload.toCredentialJob().copy(observedManifestSha256 = request.manifestSha256),
           requests = request.credentials.map { CredentialAttemptRequest(it.bindingId, it.profileId, it.authenticationDigest) },
         )
       } catch (e: CredentialBindingRejectedException) {
@@ -93,5 +93,6 @@ class WorkloadCredentialService(
       jobEndsBy = jobEndsBy,
       materialFieldTypes = materialFieldTypes.mapValues { it.value.name },
       scope = scope,
+      expectedMaterial = expectedMaterial,
     )
 }

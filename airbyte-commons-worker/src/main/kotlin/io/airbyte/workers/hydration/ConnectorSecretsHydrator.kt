@@ -96,7 +96,7 @@ class ConnectorSecretsHydrator(
           config.referencedSecrets.filterValues { AccountCredentialReference.parse(it.secretCoordinate.fullCoordinate) == null },
       )
     return hydrateFromSecretStorage(otherSecrets, context)?.let {
-      AccountCredentialReferences.replace(it, hydrator.valuesFor(accountCredentials))
+      AccountCredentialReferences.withoutAdmissionContext(AccountCredentialReferences.replace(it, hydrator.valuesFor(accountCredentials)))
     }
   }
 

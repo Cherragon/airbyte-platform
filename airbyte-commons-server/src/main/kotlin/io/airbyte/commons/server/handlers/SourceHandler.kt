@@ -666,7 +666,7 @@ class SourceHandler
       spec: ConnectorSpecification,
       implementationJson: JsonNode,
     ) {
-      validator.ensure(spec.connectionSpecification, implementationJson)
+      validator.ensure(spec.connectionSpecification, AccountCredentialReferences.withoutAdmissionContext(implementationJson))
     }
 
     /**
@@ -701,7 +701,7 @@ class SourceHandler
           }.orElse(updatedSourceConfigWithSecretPlaceholders)
 
       if (updatedSource.isDraft == true) {
-        validator.ensurePartial(spec.connectionSpecification, mergedConfig)
+        validator.ensurePartial(spec.connectionSpecification, AccountCredentialReferences.withoutAdmissionContext(mergedConfig))
       } else {
         validateSource(spec, mergedConfig)
       }

@@ -69,6 +69,53 @@ class CredentialAttemptServiceTest {
   private val gmailRequest = CredentialAttemptRequest(BINDING, "gmail.oauth", digest)
 
   @Test
+  fun `a delegated workload consumes the owners batch without creating local account attempts`() {
+    val config = ENABLED.copy(adapter = "delegated", installationId = "", deploymentEpoch = "")
+    val delegated = mockk<DelegatedCredentialAdmission>()
+    val delegatedService = CredentialAttemptService(config, catalogue(config), mappings, authority, repository, definitions, sources, delegated)
+    val connection = UUID.randomUUID()
+    val correlation = CredentialAdmissionContext(
+      ACCOUNT,
+      connection,
+      POSTGRES,
+      mapOf("login" to BINDING),
+      mapOf("postgres.login" to mapOf("username" to json("\"reader\""))),
+    )
+    val configuration = json(
+      """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},
+      "password":{"_secret":"account:$BINDING/postgres.login#password"}}""",
+    ).deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>().also {
+      it.set<com.fasterxml.jackson.databind.JsonNode>(
+        io.airbyte.config.secrets.AccountCredentialReferences.ADMISSION_CONTEXT,
+        correlation.toNode(),
+      )
+    }
+    val launcher = launcher(configuration, POSTGRES, null, "false")
+    val job = job(
+      CredentialOperation.READ,
+      """{"sourceConfiguration":$configuration,
+      "connectionContext":{"sourceDefinitionId":"$POSTGRES","sourceId":"$SOURCE","workspaceId":"$WORKSPACE"},"sourceLauncherConfig":$launcher}""",
+    )
+    val expiry = OffsetDateTime.now().plusMinutes(10)
+    val attemptId = UUID.randomUUID()
+    every { delegated.admit(job, correlation, mapOf("login" to digest), any()) } returns
+      DelegatedCredentialAdmission.Receipt(expiry, mapOf("login" to attemptId))
+
+    val opened = delegatedService.open(job, listOf(loginRequest)).single()
+    assertEquals(attemptId, opened.attemptId)
+    assertEquals(expiry, opened.expiresAt)
+    assertEquals(expiry, opened.jobEndsBy)
+    assertEquals(mapOf("username" to json("\"reader\"")), opened.expectedMaterial)
+    delegatedService.endForWorkload(job.workloadId, canceled = false)
+    delegatedService.endLeftOver()
+    verify(exactly = 0) { authority.describe(any(), any()) }
+    verify(exactly = 0) { authority.open(any()) }
+    verify(exactly = 0) { authority.end(any(), any()) }
+    verify(exactly = 0) { mappings.find(any()) }
+    verify { repository wasNot Called }
+  }
+
+  @Test
   fun `a login can only be collected shortly after the job starts`() {
     val saved = slot<CredentialAttempt>()
     every { repository.save(capture(saved)) } answers { firstArg() }

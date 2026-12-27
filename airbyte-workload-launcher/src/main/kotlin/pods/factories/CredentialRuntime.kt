@@ -29,7 +29,7 @@ object CredentialRuntime {
   const val CODE_VOLUME_NAME = "airbyte-connector-code"
 
   private const val CODE_DIR = "/airbyte/integration_code/source_declarative_manifest"
-  private const val COPY_DIR = "/connector-code"
+  private const val COPY_DIR = FileConstants.MANAGED_CONNECTOR_CODE_DIR
   private const val RUNTIME_CDK_VERSION = "RUNTIME_CDK_VERSION"
   private val CODE_FILES = listOf("manifest.yaml", "components.py")
   private const val MANIFEST_SHA256 = "MANIFEST_SHA256"
@@ -68,7 +68,8 @@ object CredentialRuntime {
         .build(),
     )
 
-  val initMounts: List<VolumeMount> = listOf(mount(CREDENTIALS_VOLUME_NAME, FileConstants.MANAGED_CREDENTIALS_DIR))
+  val initMounts: List<VolumeMount> =
+    listOf(mount(CREDENTIALS_VOLUME_NAME, FileConstants.MANAGED_CREDENTIALS_DIR), mount(CODE_VOLUME_NAME, COPY_DIR, readOnly = true))
 
   /** The files are mounted one by one, because a mounted folder would hide the runtime's own files in it. */
   val sourceMounts: List<VolumeMount> =
