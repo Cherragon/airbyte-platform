@@ -38,7 +38,12 @@ python3 tools/credential-fixture/e2e/inventory.py <work-dir>
 tools/credential-fixture/e2e/up.sh <work-dir> install
 ```
 
-5. Run the scenarios:
+5. Select the releases again, because each install puts a connector that no source uses yet back on Airbyte's
+   default release, and then run the scenarios:
+
+```bash
+python3 tools/credential-fixture/e2e/prove.py <work-dir> versions
+```
 
 ```bash
 python3 tools/credential-fixture/e2e/prove.py <work-dir>
