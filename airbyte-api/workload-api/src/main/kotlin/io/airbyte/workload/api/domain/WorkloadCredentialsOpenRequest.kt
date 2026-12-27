@@ -13,6 +13,8 @@ data class WorkloadCredentialsOpenRequest(
   var workloadId: String = "",
   @Schema(required = true)
   var credentials: List<WorkloadCredentialRequest> = emptyList(),
+  /** SHA-256 of the original manifest copied by the preceding trusted init container. */
+  var manifestSha256: String? = null,
 )
 
 data class WorkloadCredentialRequest(

@@ -6,12 +6,13 @@ package io.airbyte.domain.services.credentials
 
 import com.fasterxml.jackson.core.JsonPointer
 import com.fasterxml.jackson.databind.JsonNode
+import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.secrets.AccountCredentialReference
 import io.airbyte.config.secrets.AccountCredentialReferences
-import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
@@ -24,7 +25,6 @@ private val HOST = Regex("^[A-Za-z0-9._:\\[\\]-]+$")
 class CredentialBindingService(
   private val config: AirbyteCredentialAuthorityConfig,
   private val catalogue: CredentialProfileCatalogue,
-  private val workspaceMappings: AccountWorkspaceMappingService,
 ) {
   /**
    * Returns the source config to use, with a reference in every field the bindings fill.
@@ -35,7 +35,6 @@ class CredentialBindingService(
    * @param persisted the saved config, or null for a source that does not exist yet
    */
   fun applyBindings(
-    workspaceId: WorkspaceId,
     sourceDefinitionId: UUID,
     isCustomConnector: Boolean,
     persisted: JsonNode?,
@@ -49,75 +48,128 @@ class CredentialBindingService(
         throw CredentialBindingRejectedException("Choose a connected account with credentialBindings. The reference at $pointer is not accepted.")
       }
     }
-    if (bindings.isEmpty()) return checkConnectionFields(persisted, dropUnusedLogins(configuration))
+    return applyDelegated(sourceDefinitionId, isCustomConnector, persisted, configuration, bindings)
+  }
 
+  private fun applyDelegated(
+    definitionId: UUID,
+    isCustomConnector: Boolean,
+    persisted: JsonNode?,
+    configuration: JsonNode,
+    bindings: List<CredentialBindingRequest>,
+  ): JsonNode {
+    if (bindings.isEmpty() && AccountCredentialReferences.find(configuration).isEmpty() &&
+      persisted?.has(AccountCredentialReferences.ADMISSION_CONTEXT) != true &&
+      !configuration.has(AccountCredentialReferences.ADMISSION_CONTEXT)
+    ) return configuration
     if (!config.enabled) {
-      throw CredentialBindingRejectedException("Connected accounts are not enabled on this Airbyte instance.")
+      throw CredentialBindingRejectedException("Delegated credential admission is not configured.")
     }
-    if (isCustomConnector) {
-      throw CredentialBindingRejectedException("Custom connectors cannot use connected accounts.")
+    if (persisted != null) {
+      // A connection owner provisions a new source for a changed binding or configuration. An
+      // editor or connector config-update message must not redirect a saved connection's secrets.
+      if (!persisted.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
+        throw CredentialBindingRejectedException("Create a new source for delegated credential admission.")
+      }
+      val normalized =
+        configuration.deepCopy<ObjectNode>().also {
+          if (!it.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
+            it.set<JsonNode>(AccountCredentialReferences.ADMISSION_CONTEXT, persisted.path(AccountCredentialReferences.ADMISSION_CONTEXT))
+          }
+        }
+      val savedBindings =
+        AccountCredentialReferences.find(persisted).values.map { CredentialBindingRequest(it.bindingId, it.profileId) }.toSet()
+      if (normalized != persisted ||
+        (bindings.isNotEmpty() && (bindings.size != savedBindings.size || bindings.toSet() != savedBindings))
+      ) {
+        throw CredentialBindingRejectedException("A delegated source cannot be reconfigured. Provision an authorized new source.")
+      }
+      return persisted
     }
-    workspaceMappings.find(workspaceId)
-      ?: throw CredentialBindingRejectedException("This workspace is not linked to the account service.")
-
-    val requestedProfiles = bindings.map { profileFor(it, sourceDefinitionId) }
-    if (bindings.map { it.profileId }.distinct().size != bindings.size) throw CredentialBindingRejectedException("Duplicate credential profiles.")
-    requestedProfiles.forEachIndexed { index, profile ->
+    if (bindings.isEmpty() || isCustomConnector || !configuration.isObject) {
+      throw CredentialBindingRejectedException("Delegated credential admission requires a published source and explicit credential bindings.")
+    }
+    val correlation = CredentialAdmissionContext.read(configuration)
+    correlation.validate(definitionId, bindings.map { it.bindingId })
+    if (correlation.expectedMaterial.isNotEmpty() || bindings.map { it.profileId }.distinct().size != bindings.size) {
+      throw CredentialBindingRejectedException("Invalid credential binding metadata.")
+    }
+    val profiles = bindings.map { profileFor(it, definitionId) }
+    if (profiles.any { it.mode == io.airbyte.domain.models.credentials.CredentialDeliveryMode.FIXED_TOKEN }) {
+      throw CredentialBindingRejectedException("Fixed tokens are not enabled for delegated admission.")
+    }
+    if (profiles.count { it.mode == io.airbyte.domain.models.credentials.CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
+      throw CredentialBindingRejectedException("Only one renewable credential per source is supported.")
+    }
+    profiles.forEachIndexed { index, profile ->
       val paths = profile.secretFields.keys + profile.detailFields.keys + profile.constantFields.keys + profile.resetFields
-      val others = requestedProfiles.drop(index + 1).flatMap { it.secretFields.keys + it.detailFields.keys + it.constantFields.keys + it.resetFields }
+      val others = profiles.drop(index + 1).flatMap { it.secretFields.keys + it.detailFields.keys + it.constantFields.keys + it.resetFields }
       if (paths.any { path -> others.any { it == path || it.startsWith("$path/") || path.startsWith("$it/") } }) {
         throw CredentialBindingRejectedException("Overlapping credential profiles are not supported.")
       }
     }
-    return bindings
-      .fold(configuration) { current, binding ->
-        apply(profileFor(binding, sourceDefinitionId), binding, current)
-      }.also { updated ->
-        profilesIn(updated).filter { it.id !in bindings.map { binding -> binding.profileId } }.forEach { profile ->
-          profile.detailFields.keys.forEach { field ->
-            if (persisted == null || updated.at(field) != persisted.at(field)) {
-              throw connectionFieldChanged(field)
-            }
-          }
+
+    val checks = mutableMapOf<String, Map<String, JsonNode>>()
+    val updated = bindings.zip(profiles).fold(configuration) { current, (binding, profile) ->
+      // Account owns material, not the public endpoint. The connection owner supplied these
+      // values; the delegated authority will verify the actual persisted workload before vends.
+      profile.detailFields.forEach { (field, detail) ->
+        val value = current.at(field)
+        if (value.isMissingNode || value.isNull || !isUsable(detail, value)) {
+          throw CredentialBindingRejectedException("A required public connector configuration field is invalid.")
         }
-        checkAllowedValues(updated)
       }
+      checks[profile.id] = profile.expectedMaterialFields.entries.associate { (field, part) ->
+        val value = current.at(field)
+        if (!value.isTextual || value.asText().isBlank()) {
+          throw CredentialBindingRejectedException("A required public credential identity field is invalid.")
+        }
+        part to value
+      }
+      val values = linkedMapOf<JsonPointer, JsonNode>()
+      profile.resetFields.forEach { values[JsonPointer.compile(it)] = Jsons.emptyObject() }
+      profile.constantFields.forEach { (field, value) -> values[JsonPointer.compile(field)] = Jsons.jsonNode(value) }
+      profile.secretFields.forEach { (field, part) ->
+        values[JsonPointer.compile(field)] = AccountCredentialReference(binding.bindingId, profile.id, part).toConfigNode()
+      }
+      AccountCredentialReferences.replace(current, values)
+    }
+    checkAllowedValues(updated)
+    return updated.deepCopy<ObjectNode>().also {
+      it.set<JsonNode>(AccountCredentialReferences.ADMISSION_CONTEXT, correlation.copy(expectedMaterial = checks.filterValues { parts -> parts.isNotEmpty() }).toNode())
+    }
   }
 
   /**
-   * Removes the references of an account whose login option is no longer the chosen one. A partial
-   * update merges the new option into the saved one, which leaves them behind.
+   * Validates the connector schema without resolving secrets. Only approved object references
+   * receive synthetic validation values; the stored config and API readback retain their references
+   * and ordinary masks respectively.
    */
-  private fun dropUnusedLogins(configuration: JsonNode): JsonNode {
-    val unused =
-      AccountCredentialReferences.find(configuration).filterValues { reference ->
-        catalogue
-          .find(reference.profileId)
-          ?.constantFields
-          .orEmpty()
-          .any { (field, value) -> configuration.at(field) != Jsons.jsonNode(value) }
-      }
-    return AccountCredentialReferences.remove(configuration, unused.keys)
-  }
-
-  /**
-   * Refuses a config that keeps an account's secret but would send it somewhere else. Whoever edits a
-   * source may not be allowed to see the secret.
-   */
-  private fun checkConnectionFields(
-    persisted: JsonNode?,
+  fun configurationForValidation(
+    definitionId: UUID,
     configuration: JsonNode,
+    masked: JsonNode,
   ): JsonNode {
-    profilesIn(configuration).flatMap { it.detailFields.keys }.forEach { field ->
-      if (persisted == null || persisted.at(field) != configuration.at(field)) {
-        throw connectionFieldChanged(field)
+    val profiles = mutableMapOf<String, CredentialProfile>()
+    val replacements = buildMap {
+      AccountCredentialReferences.find(configuration).forEach { (pointer, reference) ->
+        val profile =
+          profiles.getOrPut(reference.profileId) {
+            profileFor(CredentialBindingRequest(reference.bindingId, reference.profileId), definitionId)
+          }
+        val field = pointer.toString()
+        if (profile.secretFields[field] != reference.part) {
+          throw CredentialBindingRejectedException("Credential field does not match the approved profile.")
+        }
+        if (profile.materialFieldTypes[field] == CredentialMaterialType.OBJECT) {
+          val value = profile.materialValidationValues[field]
+            ?: throw CredentialBindingRejectedException("No object validation value is approved for the credential field.")
+          put(pointer, value.deepCopy<JsonNode>())
+        }
       }
     }
-    checkAllowedValues(configuration)
-    return configuration
+    return AccountCredentialReferences.replace(masked, replacements)
   }
-
-  private fun connectionFieldChanged(field: String) = CredentialBindingRejectedException("Choose the connected account again to change $field.")
 
   private fun checkAllowedValues(configuration: JsonNode) {
     profilesIn(configuration).firstNotNullOfOrNull { it.disallowedField(configuration) }?.let { field ->
@@ -146,23 +198,6 @@ class CredentialBindingService(
     return profile
   }
 
-  private fun apply(
-    profile: CredentialProfile,
-    binding: CredentialBindingRequest,
-    configuration: JsonNode,
-  ): JsonNode {
-    val values = linkedMapOf<JsonPointer, JsonNode>()
-    profile.resetFields.forEach { values[JsonPointer.compile(it)] = Jsons.emptyObject() }
-    profile.constantFields.forEach { (field, value) -> values[JsonPointer.compile(field)] = Jsons.jsonNode(value) }
-    profile.detailFields.forEach { (field, detail) ->
-      if (!isUsable(detail, configuration.at(field))) throw CredentialBindingRejectedException("$field must be a valid $detail.")
-    }
-    profile.secretFields.forEach { (field, part) ->
-      values[JsonPointer.compile(field)] = AccountCredentialReference(binding.bindingId, binding.resourceId, profile.id, part).toConfigNode()
-    }
-    return AccountCredentialReferences.replace(configuration, values)
-  }
-
   private fun isUsable(
     detail: String,
     value: JsonNode,
@@ -171,6 +206,6 @@ class CredentialBindingService(
       // Connectors put the host into a connection address, where other characters could add settings.
       "host" -> value.isTextual && HOST.matches(value.textValue())
       "port" -> value.isIntegralNumber && value.canConvertToInt() && value.intValue() in 1..65535
-      else -> value.isValueNode && !value.isNull && !value.isMissingNode
+      else -> value.isValueNode && !value.isNull
     }
 }

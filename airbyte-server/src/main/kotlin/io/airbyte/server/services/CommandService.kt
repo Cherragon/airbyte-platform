@@ -372,7 +372,6 @@ class CommandService(
       // Refuses a connected account the source does not have, or one whose secret would go elsewhere.
       connectionConfiguration =
         sourceCredentialBindings.apply(
-          workspaceId = workspaceId,
           sourceDefinitionId = actorDefinitionId,
           persisted = storedConfig,
           incoming = configWithCopiedSecrets,

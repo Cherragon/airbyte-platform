@@ -96,8 +96,6 @@ internal const val DEFAULT_CONNECTOR_ROLLOUT_WAIT_BETWEEN_SYNC_RESULTS_QUERIES_S
 internal const val DEFAULT_CONNECTOR_ROLLOUT_EXPIRATION_SECONDS = 360
 internal const val DEFAULT_CONTEXT_ATTEMPT_ID = 0
 internal const val DEFAULT_CONTEXT_JOB_ID = 0L
-internal const val DEFAULT_CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION = "PT72H30M"
-internal const val DEFAULT_CREDENTIAL_AUTHORITY_MAX_SYNC_DURATION = "P3D"
 internal const val DEFAULT_DATA_DOG_ORCHESTRATOR_DISABLED_INTEGRATIONS =
   "GRPC,GRPC_CLIENT,GRPC_SERVER,NETTY,NETTY_4_1,GOOGLE_HTTP_CLIENT,HTTPURLCONNECTION,URLCONNECTION"
 internal const val DEFAULT_DATA_PLANE_QUEUE_CHECK = "CHECK_CONNECTION"
@@ -820,28 +818,20 @@ interface SecretsManagerConfig {
   fun toEnvVarMap(): Map<String, String>
 }
 
-private val CREDENTIAL_ATTEMPT_MARGIN: Duration = Duration.ofMinutes(30)
-
 /**
  * The external service that owns connected accounts. Off by default.
  *
- * Only the server, the workload API and cron need these settings. Jobs are told where to go.
+ * The server and workload API consume these settings. Jobs are told where to go.
  */
 @ConfigurationProperties(CREDENTIAL_AUTHORITY_PREFIX)
 data class AirbyteCredentialAuthorityConfig(
-  /** Whether jobs may be given access. While it is off, an adapter still ends the access given before. */
+  /** Whether connection-scoped managed credential admission may be requested. */
   val enabled: Boolean = false,
-  /** Selects the implementation that talks to the service. It checks the control settings below. */
-  val adapter: String = "",
-  /** Where the platform describes accounts and opens and ends access to them. */
+  /** Connection owner’s admission endpoint. */
   val controlUrl: String = "",
   val controlToken: String = "",
   /** PEM certificates to trust at the control address. Blank means the usual public ones. */
   val controlCaFile: String = "",
-  /** The UUID of this Airbyte at the service. It must stay the same for as long as any access is open. */
-  val installationId: String = "",
-  /** The UUID of the current deployment, as registered at the service. */
-  val deploymentEpoch: String = "",
   /** Where jobs collect secrets and tokens. */
   val dataUrl: String = "",
   /** PEM certificates that jobs trust at the data address. Blank means the usual public ones. */
@@ -854,22 +844,13 @@ data class AirbyteCredentialAuthorityConfig(
   val runtimeImage: String = "",
   /** Explicit, deployment-owned runtime and source release approvals as JSON. */
   val runtimeInventory: String = "",
-  /** How long a sync may keep renewing tokens. The service must allow it, and refuses the job otherwise. */
-  val maxAttemptDuration: Duration = Duration.parse(DEFAULT_CREDENTIAL_AUTHORITY_MAX_ATTEMPT_DURATION),
-  /** How long a sync may run. */
-  val maxSyncDuration: Duration = Duration.parse(DEFAULT_CREDENTIAL_AUTHORITY_MAX_SYNC_DURATION),
 ) {
   init {
     if (enabled) {
-      require(adapter.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.adapter is required" }
-      mapOf("installation-id" to installationId, "deployment-epoch" to deploymentEpoch).forEach { (name, value) ->
-        require(isUuid(value)) { "$CREDENTIAL_AUTHORITY_PREFIX.$name must be a UUID" }
+      require(controlUrl.startsWith("https://") || (allowHttp && controlUrl.startsWith("http://"))) {
+        "$CREDENTIAL_AUTHORITY_PREFIX.control-url must be an admission endpoint"
       }
-      require(maxSyncDuration.isPositive) { "$CREDENTIAL_AUTHORITY_PREFIX.max-sync-duration must be positive" }
-      // Leaves time for the job to start and for clocks that disagree.
-      require(maxAttemptDuration >= maxSyncDuration + CREDENTIAL_ATTEMPT_MARGIN) {
-        "$CREDENTIAL_AUTHORITY_PREFIX.max-attempt-duration must exceed the longest sync, $maxSyncDuration, by at least $CREDENTIAL_ATTEMPT_MARGIN"
-      }
+      require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
       require(runtimeImage.isBlank()) {
         "$CREDENTIAL_AUTHORITY_PREFIX.runtime-image is no longer supported; use exact runtime-inventory approvals"
       }
@@ -879,11 +860,8 @@ data class AirbyteCredentialAuthorityConfig(
     }
   }
 
-  private fun isUuid(value: String): Boolean =
-    value != UUID(0, 0).toString() && runCatching { UUID.fromString(value).toString() }.getOrNull() == value
-
   override fun toString(): String =
-    "AirbyteCredentialAuthorityConfig(enabled=$enabled, adapter=$adapter, controlUrl=$controlUrl, controlToken=${controlToken.mask()}, dataUrl=$dataUrl)"
+    "AirbyteCredentialAuthorityConfig(enabled=$enabled, controlUrl=$controlUrl, controlToken=${controlToken.mask()}, dataUrl=$dataUrl)"
 }
 
 @ConfigurationProperties(SECRET_PREFIX)

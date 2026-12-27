@@ -32,6 +32,7 @@ object FileConstants {
 
   // Only the init container and the source see this folder.
   const val MANAGED_CREDENTIALS_DIR = "/managed-credentials"
+  const val MANAGED_CONNECTOR_CODE_DIR = "/connector-code"
   const val MANAGED_CREDENTIALS_FILE = "managedCredentials.json"
   const val MANAGED_CREDENTIALS_CA_FILE = "managedCredentialsCa.pem"
 

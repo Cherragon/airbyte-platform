@@ -4,6 +4,7 @@
 
 package io.airbyte.domain.models.credentials
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import com.fasterxml.jackson.databind.JsonNode
 import java.util.UUID
 
@@ -16,12 +17,12 @@ data class CredentialProfile(
   /** Stable name that saved sources refer to, such as `gmail.oauth`. */
   val id: String,
   val sourceDefinitionId: UUID,
-  /** The authority's name for the provider whose accounts fit. Whoever chooses the account picks one of these. */
+  /** The authority's provider name. A connected account of another provider is refused. */
   val provider: String,
   /** The authority's credential kind, such as `username_password` or `bearer_token`. */
   val kind: String,
   val mode: CredentialDeliveryMode,
-  /** Scopes the connected account needs. The authority grants them, and the provider refuses calls without them. */
+  /** Scopes the connected account must have. Extra scopes are allowed. */
   val requiredScopes: Set<String> = emptySet(),
   /** Objects emptied first, so a previously chosen login leaves nothing behind. */
   val resetFields: List<String> = emptyList(),
@@ -30,18 +31,30 @@ data class CredentialProfile(
   /** Fields that receive the credential, mapped to the part each one takes. */
   val secretFields: Map<String, String>,
   /**
-   * Fields that say where the credential is sent, mapped to what each one holds. The source sets them,
-   * and can change them only by choosing the account again.
+   * Public connector fields supplied by the connection owner, mapped to their validation type.
    */
   val detailFields: Map<String, String> = emptyMap(),
   /**
-   * The only values some other fields may have. For fields that could send the secret somewhere else,
-   * such as a tunnel.
+   * The only values some other fields may have. For fields that could send the secret somewhere the
+   * account does not name, such as a tunnel.
    */
   val allowedValues: Map<String, Set<String>> = emptyMap(),
   /** Expected JSON representation by secret field; omitted fields require nonblank strings. */
   val materialFieldTypes: Map<String, CredentialMaterialType> = emptyMap(),
+  /** Public configuration values to compare against resolved material before starting a delegated job. */
+  val expectedMaterialFields: Map<String, String> = emptyMap(),
+  /** Nonsecret, schema-valid examples used only to validate reference-bearing configurations. */
+  @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+  val materialValidationValues: Map<String, JsonNode> = emptyMap(),
 ) {
+  /** Account's native API key value is a string, unless explicitly requested as a JSON object. */
+  fun materialValueFormat(): CredentialMaterialValueFormat =
+    if (mode == CredentialDeliveryMode.MATERIAL && kind == "api_key" && CredentialMaterialType.OBJECT in materialFieldTypes.values) {
+      CredentialMaterialValueFormat.JSON_OBJECT
+    } else {
+      CredentialMaterialValueFormat.NATIVE
+    }
+
   /** Returns a field that has a value outside [allowedValues], or null. A field that is not set is fine. */
   fun disallowedField(configuration: JsonNode): String? =
     allowedValues.entries

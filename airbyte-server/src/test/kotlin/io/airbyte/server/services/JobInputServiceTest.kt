@@ -92,7 +92,7 @@ class JobInputServiceTest {
   private lateinit var jobInputService: JobInputService
   private val credentialProfiles = spyk(CredentialProfileCatalogue(AirbyteCredentialAuthorityConfig()))
   private val sourceCredentialBindings: SourceCredentialBindings =
-    mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
+    mockk { every { apply(any(), any(), any(), any()) } answers { arg(2) } }
 
   private val workspaceId = UUID.randomUUID()
   private val sourceDefinitionId = UUID.randomUUID()
@@ -921,10 +921,7 @@ class JobInputServiceTest {
     assertEquals(expected, actual)
 
     // The same job for a source that uses a connected account: it runs what it was queued with, and a reset gets no account.
-    val account =
-      Jsons.jsonNode(
-        mapOf("password" to AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "password").toConfigNode()),
-      )
+    val account = Jsons.jsonNode(mapOf("password" to AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()))
     every { mockSource.configuration } returns account
     every { credentialProfiles.verifyJobSelection(any(), mockSource, mockSourceDefinitionVersion, testDockerImage, true) } returns SELECTION
     every { credentialProfiles.inlinedConfiguration(mockSource, SELECTION) } returns account

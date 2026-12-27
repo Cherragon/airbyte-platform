@@ -161,7 +161,13 @@ open class SchedulerHandler
       if (source.isDraft == true) {
         jsonSchemaValidator.ensure(
           sourceVersion.spec.connectionSpecification,
-          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification),
+          configWithTextualSecretPlaceholders(source.configuration, sourceVersion.spec.connectionSpecification).let { masked ->
+            if (AccountCredentialReferences.find(source.configuration).isEmpty()) {
+              masked
+            } else {
+              sourceCredentialBindings.configurationForValidation(source.sourceDefinitionId, source.configuration, masked)
+            }
+          },
         )
       }
       val response = synchronousSchedulerClient.createSourceCheckConnectionJob(source, sourceVersion, isCustomConnector, resourceRequirements)
@@ -176,10 +182,16 @@ open class SchedulerHandler
       val sourceVersion =
         actorDefinitionVersionHelper.getSourceVersion(sourceDef, sourceConfig.workspaceId, sourceConfig.sourceId)
       // split out secrets
+      val boundConfiguration = withCredentialBindings(sourceConfig)
+      if (boundConfiguration.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
+        throw io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem(
+          io.airbyte.api.problems.model.generated.ProblemMessageData().message("Check the persisted delegated source by its source ID."),
+        )
+      }
       val partialConfig =
         secretSanitizer.sanitizePartialConfig(
           sourceConfig.workspaceId,
-          withCredentialBindings(sourceConfig),
+          boundConfiguration,
           sourceVersion.spec,
         )
 
@@ -206,7 +218,6 @@ open class SchedulerHandler
 
     private fun withCredentialBindings(sourceConfig: SourceCoreConfig): JsonNode =
       sourceCredentialBindings.apply(
-        workspaceId = sourceConfig.workspaceId,
         sourceDefinitionId = sourceConfig.sourceDefinitionId,
         // The ID may be of a source that has not been saved yet, or that belongs to someone else.
         persisted =
@@ -228,7 +239,6 @@ open class SchedulerHandler
 
       val updatedConfiguration =
         sourceCredentialBindings.apply(
-          workspaceId = updatedSource.workspaceId,
           sourceDefinitionId = updatedSource.sourceDefinitionId,
           persisted = sourceService.getSourceConnection(updatedSource.sourceId).configuration,
           incoming = updatedSource.configuration,

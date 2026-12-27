@@ -108,6 +108,44 @@ internal class SecretsRepositoryWriterTest {
     }
 
     @Test
+    fun `an object credential is validated but its reference alone is persisted`() {
+      val spec =
+        Jsons.deserialize(
+          """{"type":"object","required":["key"],"properties":{"key":{"type":"object","required":["type"],
+          "properties":{"type":{"const":"service_account"}},"airbyte_secret":true}}}""",
+        )
+      val reference = AccountCredentialReference(UUID.randomUUID(), "fixture.key", "value")
+      val config = Jsons.jsonNode(mapOf("key" to reference.toConfigNode()))
+      val processed = SecretsHelpers.SecretReferenceHelpers.processConfigSecrets(config, spec, null)
+
+      val updated =
+        secretsRepositoryWriter.updateFromConfig(
+          WORKSPACE_ID,
+          buildConfigWithSecretRefsJava(config),
+          processed,
+          spec,
+          secretPersistence,
+          credentialValidationProjection = { masked ->
+            AccountCredentialReferences.replace(
+              masked,
+              mapOf(com.fasterxml.jackson.core.JsonPointer.compile("/key") to Jsons.deserialize("""{"type":"service_account"}""")),
+            )
+          },
+        )
+      assertEquals(config, updated)
+      verify(exactly = 0) { secretPersistence.write(any(), any()) }
+      Assertions.assertThrows(JsonValidationException::class.java) {
+        secretsRepositoryWriter.updateFromConfig(
+          WORKSPACE_ID,
+          buildConfigWithSecretRefsJava(config),
+          processed,
+          spec,
+          secretPersistence,
+        )
+      }
+    }
+
+    @Test
     fun `ready update still requires all required fields`() {
       val spec =
         Jsons.deserialize(

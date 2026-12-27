@@ -106,7 +106,7 @@ class CheckHydrationProcessorTest {
 
   @Test
   fun `only the connector gets the values of a connected account`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
     val references = Jsons.jsonNode(mapOf("host" to "db", "password" to reference))
     val values = Jsons.jsonNode(mapOf("host" to "db", "password" to "hunter2"))
     val unhydrated = StandardCheckConnectionInput().withConnectionConfiguration(references)

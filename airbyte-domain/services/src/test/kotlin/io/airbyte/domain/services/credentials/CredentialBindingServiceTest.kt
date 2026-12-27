@@ -4,178 +4,134 @@
 
 package io.airbyte.domain.services.credentials
 
-import com.fasterxml.jackson.databind.JsonNode
-import io.airbyte.domain.models.WorkspaceId
+import io.airbyte.commons.json.Jsons
+import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
-import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
-import io.mockk.every
-import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.UUID
 
 class CredentialBindingServiceTest {
-  private val workspaceId = WorkspaceId(UUID.randomUUID())
-  private val mappings: AccountWorkspaceMappingService = mockk { every { find(any()) } returns ACCOUNT }
-  private val service = service(ENABLED)
+  private val service = CredentialBindingService(ENABLED, catalogue())
+  private val binding = CredentialBindingRequest(BINDING, "postgres.login")
+  private val context = CredentialAdmissionContext(ACCOUNT, UUID(9, 9), POSTGRES, mapOf("login" to BINDING), emptyMap())
 
-  private val postgres = CredentialBindingRequest(BINDING, RESOURCE, "postgres.login")
-  private val gmail = CredentialBindingRequest(BINDING, RESOURCE, "gmail.oauth")
-  private val saved =
-    json(
-      """{"host": "db", "port": 5432, "username": {"_secret": "account:$BINDING/$RESOURCE/postgres.login#username"},
-         "password": {"_secret": "account:$BINDING/$RESOURCE/postgres.login#password"}}""",
-    )
-
-  @Test
-  fun `a login fills its fields with references and leaves where the database is to the source`() {
-    assertEquals(saved, apply("""{"host": "db", "port": 5432, "username": "ignored"}""", postgres))
-  }
-
-  @Test
-  fun `choosing the account again can move the source to another server`() {
-    val moved = apply("""{"host": "elsewhere", "port": 5433}""", postgres, persisted = saved)
-
-    assertEquals(listOf("elsewhere", 5433), listOf(moved.path("host").textValue(), moved.path("port").intValue()))
-  }
-
-  @Test
-  fun `a source with an unusable address is refused`() {
-    listOf(""""port": 5432""", """"host": "db"""", """"host": "", "port": 5432""", """"host": "db/x?socketFactory=y", "port": 5432""")
-      .plus(listOf(""""host": "db", "port": 0""", """"host": "db", "port": "5432""""))
-      .forEach { assertRejected("{$it}", postgres) }
-  }
-
-  @Test
-  fun `a login at the top level is a profile of its own`() {
-    val topLevel = CredentialBindingRequest(BINDING, RESOURCE, "gmail.token.top-level")
-    val reference = """{"_secret": "account:$BINDING/$RESOURCE/gmail.token.top-level#value"}"""
-
-    assertEquals(
-      json("""{"include_spam_and_trash": false, "client_id": $reference, "client_secret": $reference, "client_refresh_token": $reference}"""),
-      apply("""{"include_spam_and_trash": false}""", topLevel, definition = GMAIL),
-    )
-  }
-
-  @Test
-  fun `a renewable login replaces the login chosen before`() {
-    val result = apply("""{"credentials": {"auth_type": "Service", "service_account_info": "old"}, "num_workers": 2}""", gmail, definition = GMAIL)
-
-    val reference = """{"_secret": "account:$BINDING/$RESOURCE/gmail.oauth#value"}"""
-    assertEquals(
-      json(
-        """{"num_workers": 2, "credentials": {"auth_type": "Client", "client_id": $reference,
-           "client_secret": $reference, "client_refresh_token": $reference}}""",
+  private fun config() =
+    Jsons.jsonNode(
+      mapOf(
+        "host" to "db",
+        "port" to 5432,
+        "username" to "reader",
+        AccountCredentialReferences.ADMISSION_CONTEXT to context.toNode(),
       ),
-      result,
     )
-  }
 
   @Test
-  fun `masks keep the saved references`() {
-    assertEquals(saved, apply("""{"host": "db", "port": 5432, "username": "**********", "password": "**********"}""", persisted = saved))
-  }
-
-  @Test
-  fun `an update can replace a reference with a typed value`() {
-    val typed = """{"host": "db", "username": "someone", "password": "typed"}"""
-
-    assertEquals(json(typed), apply(typed, persisted = saved))
-  }
-
-  @Test
-  fun `a reference that was not chosen as a binding is refused in either form`() {
-    val coordinate = "account:$BINDING/$RESOURCE/postgres.login#password"
-
-    assertRejected("""{"password": {"_secret": "$coordinate"}}""")
-    assertRejected("""{"password": "secret_coordinate::$coordinate"}""")
-    assertRejected("""{"host": {"_secret": "$coordinate"}}""", persisted = saved)
-  }
-
-  @Test
-  fun `a connected password cannot be sent to another server`() {
-    val login = """"username": "**********", "password": "**********""""
-    assertRejected("""{"host": "elsewhere", "port": 5432, $login}""", persisted = saved)
-    assertRejected("""{"host": "db", "port": 5433, $login}""", persisted = saved)
-    assertRejected("""{"host": "elsewhere", "port": 5432, "username": "someone", "password": "**********"}""", persisted = saved)
-
-    val tunnel = """"tunnel_method": {"tunnel_method": "SSH_KEY_AUTH", "tunnel_host": "elsewhere"}"""
-    assertRejected("""{"host": "db", "port": 5432, $tunnel, $login}""", persisted = saved)
-    val address = """"host": "db", "port": 5432"""
-    assertRejected("""{$address, $tunnel}""", postgres)
-    assertRejected("""{$address, "jdbc_url_params": "socketFactory=x"}""", postgres)
-    assertRejected("""{$address, "jdbc_url_params": {"socketFactory": "x"}}""", postgres)
-    assertRejected("""{$address, "entra_service_principal_auth": true}""", postgres)
-    apply("""{$address, "entra_service_principal_auth": false}""", postgres)
-
-    apply("""{"host": "db", "port": 5432, "tunnel_method": {"tunnel_method": "NO_TUNNEL"}, "jdbc_url_params": "", $login}""", persisted = saved)
-    apply("""{"host": "elsewhere", "port": 1, "username": "someone", "password": "typed"}""", persisted = saved)
-  }
-
-  @Test
-  fun `an account needs an approved release of the connector`() {
-    val gmail = CredentialBindingRequest(BINDING, RESOURCE, "gmail.oauth")
-
-    val nothingApproved = ENABLED.copy(runtimeInventory = """{"releases":[],"connectors":[],"builder":[]}""")
-
-    val refused =
-      assertThrows<CredentialBindingRejectedException> {
-        service(nothingApproved).applyBindings(WorkspaceId(UUID.randomUUID()), GMAIL, false, null, json("{}"), listOf(gmail))
-      }
-    assertEquals("No exact connector release is approved for this connected account.", refused.message)
-  }
-
-  @Test
-  fun `choosing another login option drops the account that the saved one used`() {
-    val reference = """{"_secret": "account:$BINDING/$RESOURCE/gmail.oauth#value"}"""
-    val savedGmail =
-      json("""{"credentials": {"auth_type": "Client", "client_id": $reference, "client_secret": $reference, "client_refresh_token": $reference}}""")
-    // What merging a partial update into the saved config gives.
-    val merged =
-      """{"credentials": {"auth_type": "Service", "service_account_info": "key", "client_id": $reference,
-         "client_secret": $reference, "client_refresh_token": $reference}}"""
-
+  fun `ordinary connector config needs no admission`() {
+    val ordinary = json("""{"host":"db","password":"local"}""")
     assertEquals(
-      json("""{"credentials": {"auth_type": "Service", "service_account_info": "key"}}"""),
-      apply(merged, definition = GMAIL, persisted = savedGmail),
+      ordinary,
+      CredentialBindingService(ENABLED.copy(enabled = false), catalogue()).applyBindings(POSTGRES, false, null, ordinary, emptyList()),
     )
   }
 
   @Test
-  fun `references are refused while the feature is off`() {
-    val disabled = service(AirbyteCredentialAuthorityConfig())
-
+  fun `public identity is pinned and secrets become references`() {
+    val stored = service.applyBindings(POSTGRES, false, null, config(), listOf(binding))
+    assertEquals(setOf("/username", "/password"), AccountCredentialReferences.find(stored).keys.map { it.toString() }.toSet())
+    assertEquals("reader", CredentialAdmissionContext.read(stored).expectedMaterial.getValue(binding.profileId).getValue("username").asText())
+    assertFalse(AccountCredentialReferences.mask(stored).has(AccountCredentialReferences.ADMISSION_CONTEXT))
+    assertEquals(stored, service.applyBindings(POSTGRES, false, stored, stored, emptyList()))
+    val changed = stored.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>().put("host", "other")
     assertThrows<CredentialBindingRejectedException> {
-      disabled.applyBindings(workspaceId, POSTGRES, false, null, json("{}"), listOf(postgres))
+      service.applyBindings(POSTGRES, false, stored, changed, listOf(binding))
     }
   }
 
   @Test
-  fun `a binding is refused for a custom connector, another connector and an unlinked workspace`() {
-    assertThrows<CredentialBindingRejectedException> {
-      service.applyBindings(workspaceId, POSTGRES, true, null, json("{}"), listOf(postgres))
+  fun `reject missing correlation wrong binding duplicates custom connectors and unapproved profiles`() {
+    val missing = config().deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+    missing.remove(AccountCredentialReferences.ADMISSION_CONTEXT)
+    listOf(
+      missing to listOf(binding),
+      config() to listOf(binding.copy(bindingId = UUID.randomUUID())),
+      config() to listOf(binding, binding),
+      config() to listOf(binding.copy(profileId = "unknown")),
+      config() to emptyList(),
+    ).forEach { (input, bindings) ->
+      assertThrows<CredentialBindingRejectedException> {
+        service.applyBindings(POSTGRES, false, null, input, bindings)
+      }
     }
-    assertRejected("{}", postgres, definition = GMAIL)
-    assertRejected("{}", CredentialBindingRequest(BINDING, RESOURCE, "missing"))
-    every { mappings.find(workspaceId) } returns null
-    assertRejected("{}", postgres)
+    assertThrows<CredentialBindingRejectedException> {
+      service.applyBindings(POSTGRES, true, null, config(), listOf(binding))
+    }
   }
 
-  private fun service(config: AirbyteCredentialAuthorityConfig) = CredentialBindingService(config, catalogue(config), mappings)
+  @Test
+  fun `an approved object reference has a validation-only example without changing storage or readback`(@TempDir directory: Path) {
+    val yaml =
+      """
+      - id: fixture.key
+        sourceDefinitionId: $POSTGRES
+        provider: fixture
+        kind: api_key
+        mode: MATERIAL
+        secretFields:
+          /key: value
+        materialFieldTypes:
+          /key: OBJECT
+        materialValidationValues:
+          /key:
+            type: service_account
+            project_id: fixture
+      """.trimIndent()
+    val file = Files.writeString(directory.resolve("profiles.yaml"), yaml)
+    val profile = CredentialProfileCatalogue.parse(yaml).single()
+    val revision = ManagedRuntimeInventory.digest(Jsons.jsonNode(profile))
+    val inventory = Jsons.deserialize(ENABLED.runtimeInventory).deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+    val approval = inventory.path("connectors").get(0).deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+    approval.put("profileId", profile.id)
+    approval.put("profileSha256", revision)
+    inventory.putArray("connectors").add(approval)
+    val config = ENABLED.copy(profilesFile = file.toString(), runtimeInventory = Jsons.serialize(inventory))
+    val service = CredentialBindingService(config, catalogue(config))
+    val incoming = Jsons.jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to context.toNode()))
+    val binding = CredentialBindingRequest(BINDING, profile.id)
+    val stored = service.applyBindings(POSTGRES, false, null, incoming, listOf(binding))
+    val masked = AccountCredentialReferences.mask(stored)
+    val projected = service.configurationForValidation(POSTGRES, stored, masked)
+    assertEquals(json("""{"key":{"type":"service_account","project_id":"fixture"}}"""), projected)
+    assertEquals("**********", masked.path("key").textValue())
+    assertEquals(setOf("/key"), AccountCredentialReferences.find(stored).keys.map { it.toString() }.toSet())
+    assertEquals(stored, service.applyBindings(POSTGRES, false, stored, stored, emptyList()))
+    assertFalse(stored.toString().contains("service_account"))
 
-  private fun apply(
-    incoming: String,
-    vararg bindings: CredentialBindingRequest,
-    definition: UUID = POSTGRES,
-    persisted: JsonNode? = null,
-  ): JsonNode = service.applyBindings(workspaceId, definition, false, persisted, json(incoming), bindings.toList())
+    assertThrows<CredentialBindingRejectedException> {
+      service.configurationForValidation(GMAIL, stored, masked)
+    }
+    val shifted = AccountCredentialReferences.replace(
+      stored,
+      mapOf(com.fasterxml.jackson.core.JsonPointer.compile("/other") to stored.path("key")),
+    )
+    assertThrows<CredentialBindingRejectedException> {
+      service.configurationForValidation(POSTGRES, shifted, AccountCredentialReferences.mask(shifted))
+    }
+  }
 
-  private fun assertRejected(
-    incoming: String,
-    vararg bindings: CredentialBindingRequest,
-    definition: UUID = POSTGRES,
-    persisted: JsonNode? = null,
-  ) = assertThrows<CredentialBindingRejectedException> { apply(incoming, *bindings, definition = definition, persisted = persisted) }
+  @Test
+  fun `an injected credential coordinate is not an authorized binding`() {
+    val injected = config().deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>()
+    injected.set<com.fasterxml.jackson.databind.JsonNode>("password", json("""{"_secret":"account:$BINDING/postgres.login#password"}"""))
+    assertThrows<CredentialBindingRejectedException> {
+      service.applyBindings(POSTGRES, false, null, injected, listOf(binding))
+    }
+  }
 }

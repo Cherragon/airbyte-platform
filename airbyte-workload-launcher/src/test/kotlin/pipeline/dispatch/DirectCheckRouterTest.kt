@@ -145,7 +145,7 @@ class DirectCheckRouterTest {
 
   @Test
   fun `a check of a connected account stays on a pod, listed or not`() {
-    val reference = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "password").toConfigNode()
+    val reference = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password").toConfigNode()
     every { featureFlagClient.boolVariation(UseManifestServerCheck, Workspace(workspaceId)) } returns true
 
     listOf(IMAGE, MANIFEST_ONLY_IMAGE).forEach { image ->

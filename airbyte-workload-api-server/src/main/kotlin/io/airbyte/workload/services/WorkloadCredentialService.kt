@@ -20,6 +20,7 @@ import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.airbyte.workload.api.domain.WorkloadStatus
@@ -42,7 +43,7 @@ class WorkloadCredentialService(
     val attempts =
       try {
         credentialAttemptService.open(
-          job = workload.toCredentialJob(),
+          job = workload.toCredentialJob().copy(observedManifestSha256 = request.manifestSha256),
           requests = request.credentials.map { CredentialAttemptRequest(it.bindingId, it.profileId, it.authenticationDigest) },
         )
       } catch (e: CredentialBindingRejectedException) {
@@ -52,9 +53,8 @@ class WorkloadCredentialService(
       } catch (e: CredentialAuthorityUnavailableException) {
         throw ServiceUnavailableProblem(e.message, null)
       }
-    // It may have been canceled in the meantime, before there was anything to end.
+    // The owner settles terminal workloads; do not return a receipt for one that finished during admission.
     if (workloadHandler.getWorkload(workload.id).status in FINISHED) {
-      credentialAttemptService.endForWorkload(workload.id, canceled = true)
       throw StateConflictProblem(ProblemMessageData().message("Workload ${workload.id} has already finished."))
     }
     val endpoint = credentialAttemptService.endpoint()
@@ -93,5 +93,7 @@ class WorkloadCredentialService(
       jobEndsBy = jobEndsBy,
       materialFieldTypes = materialFieldTypes.mapValues { it.value.name },
       scope = scope,
+      expectedMaterial = expectedMaterial,
+      materialValueFormat = WorkloadCredentialValueFormat.valueOf(materialValueFormat.name),
     )
 }

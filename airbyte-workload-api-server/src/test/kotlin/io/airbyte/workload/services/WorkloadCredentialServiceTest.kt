@@ -8,14 +8,21 @@ import io.airbyte.api.problems.throwable.generated.ServiceUnavailableProblem
 import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.problems.throwable.generated.UnprocessableEntityProblem
 import io.airbyte.config.WorkloadType
+import io.airbyte.domain.models.credentials.CredentialAuthorityEndpoint
 import io.airbyte.domain.models.credentials.CredentialAuthorityRefusedException
 import io.airbyte.domain.models.credentials.CredentialAuthorityUnavailableException
+import io.airbyte.domain.models.credentials.CredentialDeliveryMode
 import io.airbyte.domain.models.credentials.CredentialJob
+import io.airbyte.domain.models.credentials.CredentialMaterialType
+import io.airbyte.domain.models.credentials.CredentialMaterialValueFormat
 import io.airbyte.domain.models.credentials.CredentialOperation
 import io.airbyte.domain.models.credentials.CredentialRefusal
+import io.airbyte.domain.models.credentials.CredentialScope
+import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
 import io.airbyte.domain.services.credentials.CredentialAttemptService
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadStatus
 import io.airbyte.workload.handler.WorkloadHandler
@@ -23,10 +30,11 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import java.time.OffsetDateTime
+import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
-import java.util.UUID
 
 class WorkloadCredentialServiceTest {
   private val handler: WorkloadHandler = mockk()
@@ -47,6 +55,29 @@ class WorkloadCredentialServiceTest {
   }
 
   @Test
+  fun `the workload receipt carries the profile approved material representation`() {
+    every { handler.getWorkload("id") } returns workload(WorkloadStatus.LAUNCHED)
+    every { attempts.endpoint() } returns CredentialAuthorityEndpoint("https://authority", null, false)
+    val deadline = OffsetDateTime.now().plusMinutes(5)
+    val admitted =
+      OpenedCredentialAttempt(
+        attemptId = UUID.randomUUID(),
+        bindingId = request.credentials.single().bindingId,
+        profileId = "fixture.key",
+        mode = CredentialDeliveryMode.MATERIAL,
+        account = CredentialScope(UUID.randomUUID(), UUID.randomUUID()),
+        expiresAt = deadline,
+        jobEndsBy = deadline,
+        materialFieldTypes = mapOf("/key" to CredentialMaterialType.OBJECT),
+        materialValueFormat = CredentialMaterialValueFormat.JSON_OBJECT,
+      )
+    every { attempts.open(any(), any()) } returns listOf(admitted)
+    val receipt = service.open(request).attempts.single()
+    assertEquals(WorkloadCredentialValueFormat.JSON_OBJECT, receipt.materialValueFormat)
+    assertEquals(mapOf("/key" to "OBJECT"), receipt.materialFieldTypes)
+  }
+
+  @Test
   fun `a finished workload and one of another type get nothing`() {
     listOf(WorkloadStatus.SUCCESS, WorkloadStatus.FAILURE, WorkloadStatus.CANCELLED).forEach {
       every { handler.getWorkload("id") } returns workload(it)
@@ -58,12 +89,12 @@ class WorkloadCredentialServiceTest {
   }
 
   @Test
-  fun `a workload canceled while its access was opening does not keep it`() {
+  fun `a workload canceled during owner admission gets no receipt`() {
     every { handler.getWorkload("id") } returnsMany listOf(workload(WorkloadStatus.LAUNCHED), workload(WorkloadStatus.CANCELLED))
 
     assertThrows<StateConflictProblem> { service.open(request) }
 
-    verify { attempts.endForWorkload("id", canceled = true) }
+    verify(exactly = 1) { attempts.open(any(), any()) }
   }
 
   @Test

@@ -239,7 +239,6 @@ class JobInputService(
           it
         } else {
           sourceCredentialBindings.apply(
-            workspaceId = actorInfo.workspaceId,
             sourceDefinitionId = actorInfo.actorDefinitionId,
             persisted = actorInfo.storedConfiguration,
             incoming = it,
@@ -319,11 +318,23 @@ class JobInputService(
       credentialSelection =
         if (actorInfo.actorType == ActorType.source) {
           credentialProfiles.jobSelection(
-            SourceConnection()
-              .withSourceId(actorInfo.actorId)
-              .withWorkspaceId(actorInfo.workspaceId)
-              .withSourceDefinitionId(actorInfo.actorDefinitionId)
-              .withConfiguration(configWithOAuth),
+            if (configWithOAuth.has(io.airbyte.config.secrets.AccountCredentialReferences.ADMISSION_CONTEXT)) {
+              val saved = sourceService.getSourceConnection(
+                actorInfo.actorId ?: throw io.airbyte.domain.models.credentials.CredentialBindingRejectedException(
+                  "Provision the delegated source before checking it.",
+                ),
+              )
+              if (saved.configuration != configWithOAuth) {
+                throw io.airbyte.domain.models.credentials.CredentialBindingRejectedException("The delegated source configuration changed.")
+              }
+              saved
+            } else {
+              SourceConnection()
+                .withSourceId(actorInfo.actorId)
+                .withWorkspaceId(actorInfo.workspaceId)
+                .withSourceDefinitionId(actorInfo.actorDefinitionId)
+                .withConfiguration(configWithOAuth)
+            },
             definitionVersion,
             ActorDefinitionVersionHelper.getDockerImageName(definitionVersion),
           )

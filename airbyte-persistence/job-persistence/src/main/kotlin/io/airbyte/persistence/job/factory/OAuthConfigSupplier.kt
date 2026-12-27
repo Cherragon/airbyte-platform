@@ -143,6 +143,11 @@ class OAuthConfigSupplier(
     workspaceId: UUID,
     sourceConnectorConfig: JsonNode,
   ): JsonNode {
+    // Both command and synchronous paths can call this method. A managed reference
+    // must never be replaced by Airbyte's workspace OAuth parameters.
+    if (io.airbyte.config.secrets.AccountCredentialReferences.find(sourceConnectorConfig).isNotEmpty()) {
+      return sourceConnectorConfig
+    }
     try {
       val sourceDefinition = sourceService.getStandardSourceDefinition(sourceDefinitionId)
       val sourceVersion = actorDefinitionVersionHelper.getSourceVersion(sourceDefinition, workspaceId, sourceId)

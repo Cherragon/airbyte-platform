@@ -308,7 +308,7 @@ class ConnectorSecretsHydratorTest {
   private fun hydratorForRelease(environment: SecretPersistence) =
     ConnectorSecretsHydrator(mockk(), mockk(), true, environment, runtimeSecretPersistenceFactory)
 
-  private val account = AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "postgres.login", "password")
+  private val account = AccountCredentialReference(UUID.randomUUID(), "postgres.login", "password")
   private val accountConfig =
     InlinedConfigWithSecretRefs(Jsons.jsonNode(mapOf("host" to "db", "password" to account.toConfigNode()))).toConfigWithRefs()
 

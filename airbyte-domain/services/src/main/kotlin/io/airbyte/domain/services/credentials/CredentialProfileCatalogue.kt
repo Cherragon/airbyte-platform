@@ -23,6 +23,7 @@ import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
@@ -271,7 +272,8 @@ class CredentialProfileCatalogue
           "references" to references.mapKeys { it.key.toString() }.mapValues { it.value.coordinate },
           "approvals" to approvals.mapValues { it.value.approvalId },
           "profileRevisions" to profiles.associate { it.id to profileDigest(it) },
-        ) + configurationIdentity(source, pinSourceConfiguration),
+          "credentialAdmission" to source.configuration.get(AccountCredentialReferences.ADMISSION_CONTEXT),
+        ) + configurationIdentity(source, pinSourceConfiguration || source.configuration.has(AccountCredentialReferences.ADMISSION_CONTEXT)),
       )
     }
 
@@ -307,14 +309,27 @@ class CredentialProfileCatalogue
 
       private fun validate(profile: CredentialProfile) {
         require(profile.secretFields.isNotEmpty()) { "Credential profile ${profile.id} has no secret fields" }
+        require(profile.expectedMaterialFields.all { (field, part) -> profile.secretFields[field] == part }) {
+          "Credential profile ${profile.id} checks a material field it does not supply"
+        }
+        require(profile.expectedMaterialFields.isEmpty() || profile.mode == CredentialDeliveryMode.MATERIAL) {
+          "Only material profiles may compare public material values."
+        }
         require(profile.materialFieldTypes.keys.all { it in profile.secretFields }) {
           "Credential profile ${profile.id} defines a material type for a field it does not supply"
         }
         require(profile.materialFieldTypes.isEmpty() || profile.mode == CredentialDeliveryMode.MATERIAL) {
           "Credential profile ${profile.id} defines material types for a token credential"
         }
+        val objectFields = profile.materialFieldTypes.filterValues { it == CredentialMaterialType.OBJECT }.keys
+        require(profile.materialValidationValues.keys == objectFields) {
+          "Credential profile ${profile.id} must define exactly one nonsecret validation value for each object field"
+        }
+        require(profile.materialValidationValues.values.all { it.isObject && AccountCredentialReferences.findInUserInput(it).isEmpty() }) {
+          "Credential profile ${profile.id} has an invalid object validation value"
+        }
         profile.secretFields.values.forEach { part ->
-          val coordinate = AccountCredentialReference(UUID(0, 0), UUID(0, 0), profile.id, part).coordinate
+          val coordinate = AccountCredentialReference(UUID(0, 0), profile.id, part).coordinate
           requireNotNull(AccountCredentialReference.parse(coordinate)) { "Credential profile ${profile.id} has an invalid ID or part: $part" }
         }
         (profile.resetFields + profile.constantFields.keys + profile.secretFields.keys + profile.detailFields.keys + profile.allowedValues.keys)

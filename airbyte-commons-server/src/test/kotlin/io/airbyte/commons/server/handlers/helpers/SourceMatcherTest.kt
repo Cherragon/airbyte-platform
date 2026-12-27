@@ -42,7 +42,7 @@ internal class SourceMatcherTest {
 
   @Test
   fun `search finds a source that uses a connected account`() {
-    val source = sourceRead.copy(credentialBindings = listOf(SourceCredentialBinding(UUID.randomUUID(), UUID.randomUUID(), "postgres.login")))
+    val source = sourceRead.copy(credentialBindings = listOf(SourceCredentialBinding(UUID.randomUUID(), "postgres.login")))
 
     assertEquals(source, SourceMatcher(SourceSearch(name = source.name)).match(source))
   }

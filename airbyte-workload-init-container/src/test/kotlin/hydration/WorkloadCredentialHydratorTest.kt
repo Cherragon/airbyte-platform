@@ -16,6 +16,7 @@ import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.mockk.every
@@ -40,6 +41,7 @@ class WorkloadCredentialHydratorTest {
   private val files = mutableMapOf<String, String>()
   private val fileClient: FileClient =
     mockk {
+      every { managedManifestSha256() } returns null
       every { writeInputFile(any(), any(), any()) } answers { files["${thirdArg<String>()}/${firstArg<String>()}"] = secondArg() }
     }
   private val request = slot<WorkloadCredentialsOpenRequest>()
@@ -71,6 +73,23 @@ class WorkloadCredentialHydratorTest {
     val sent = request.captured.credentials.single()
     assertEquals(digestOf(secret.captured), sent.authenticationDigest)
     assertTrue(secret.captured.matches(Regex("[A-Za-z0-9_-]{43}")))
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `public username must agree with material before it can reach the source`() {
+    val original = opens(WorkloadCredentialMode.MATERIAL)
+    val attempt = original.attempts.single().copy(
+      profileId = "postgres.login",
+      expectedMaterial = mapOf("username" to TextNode.valueOf("reader")),
+    )
+    every { workloadApi.workloadCredentialsOpen(any()) } returns original.copy(attempts = listOf(attempt))
+    every { authority.resolve(any(), any(), any()) } returns
+      mapOf("username" to TextNode.valueOf("wrong-user"), "password" to TextNode.valueOf("password"))
+
+    assertThrows<AccountCredentialException> {
+      hydrator().valuesFor(references("postgres.login", "/username" to "username", "/password" to "password"))
+    }
     assertTrue(files.isEmpty())
   }
 
@@ -136,19 +155,47 @@ class WorkloadCredentialHydratorTest {
   @Test
   fun `a structured credential is overlaid in the exact approved format`() {
     val value = Jsons.deserialize("""{"type":"service_account","project_id":"fixture"}""")
-    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "OBJECT", "/serialized" to "JSON_STRING"))
+    opens(
+      WorkloadCredentialMode.MATERIAL,
+      materialFieldTypes = mapOf("/object" to "OBJECT", "/serialized" to "JSON_STRING"),
+      materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT,
+    )
     every { authority.resolve(any(), any(), any()) } returns mapOf("value" to value)
     val result = hydrator().valuesFor(references("fixture.service_account", "/object" to "value", "/serialized" to "value"))
     assertEquals(value, result.getValue(JsonPointer.compile("/object")))
     assertEquals(value, Jsons.deserialize(result.getValue(JsonPointer.compile("/serialized")).asText()))
+    verify(exactly = 1) { authority.resolve(any(), match { it.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT }, any()) }
 
     assertThrows<AccountCredentialException> {
       hydrator().valuesFor(references("fixture.service_account", "/unauthorized" to "value"))
     }
+    // A pointer absent from the receipt must fail before Account is called again.
+    verify(exactly = 1) { authority.resolve(any(), any(), any()) }
     opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/object" to "STRING"))
     assertThrows<AccountCredentialException> {
       hydrator().valuesFor(references("fixture.service_account", "/object" to "value"))
     }
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `JSON string material keeps the native request and the original JSON text`() {
+    val value = TextNode.valueOf("""{"type": "service_account", "private_key":"line1\nline2"}""")
+    opens(WorkloadCredentialMode.MATERIAL, materialFieldTypes = mapOf("/json" to "JSON_STRING"))
+    every { authority.resolve(any(), any(), any()) } returns mapOf("value" to value)
+    assertEquals(value, hydrator().valuesFor(references("fixture.service_account", "/json" to "value")).values.single())
+    verify(exactly = 1) { authority.resolve(any(), match { it.materialValueFormat == WorkloadCredentialValueFormat.NATIVE }, any()) }
+    assertTrue(files.isEmpty())
+  }
+
+  @Test
+  fun `an object projection cannot be attached to a token or a text-only receipt`() {
+    for (mode in listOf(WorkloadCredentialMode.MATERIAL, WorkloadCredentialMode.RENEWABLE_TOKEN, WorkloadCredentialMode.FIXED_TOKEN)) {
+      opens(mode, materialFieldTypes = mapOf("/value" to "STRING"), materialValueFormat = WorkloadCredentialValueFormat.JSON_OBJECT)
+      assertThrows<AccountCredentialException> { hydrator().valuesFor(references("fixture.invalid", "/value" to "value")) }
+    }
+    verify(exactly = 0) { authority.resolve(any(), any(), any()) }
+    verify(exactly = 0) { authority.token(any(), any(), any()) }
     assertTrue(files.isEmpty())
   }
 
@@ -178,9 +225,7 @@ class WorkloadCredentialHydratorTest {
   private fun references(
     profileId: String,
     vararg fields: Pair<String, String>,
-  ) = fields.associate { (pointer, part) ->
-    JsonPointer.compile(pointer) to AccountCredentialReference(bindingId, UUID.randomUUID(), profileId, part)
-  }
+  ) = fields.associate { (pointer, part) -> JsonPointer.compile(pointer) to AccountCredentialReference(bindingId, profileId, part) }
 
   private fun opens(
     mode: WorkloadCredentialMode,
@@ -188,6 +233,7 @@ class WorkloadCredentialHydratorTest {
     materialFieldTypes: Map<String, String> = mapOf("/username" to "STRING", "/password" to "STRING"),
     authorityUrl: String = "https://authority",
     allowHttp: Boolean = false,
+    materialValueFormat: WorkloadCredentialValueFormat = WorkloadCredentialValueFormat.NATIVE,
   ): WorkloadCredentialsOpenResponse {
     val attemptId = UUID.randomUUID()
     val now = OffsetDateTime.now()
@@ -223,13 +269,21 @@ class WorkloadCredentialHydratorTest {
                       "manifest_sha256" to "a".repeat(64),
                       "credential_ref" to bindingId.toString(),
                       "authenticators" to mapOf("/streams/0/retriever/requester/authenticator" to "OAuthAuthenticator"),
-                      "mode" to "token",
+                      "mode" to "delegated_token",
+                      "admission" to mapOf(
+                        "operation_id" to UUID(7, 7).toString(),
+                        "connection_id" to UUID(8, 8).toString(),
+                        "attempt_id" to attemptId.toString(),
+                        "tenant_id" to UUID(1, 1).toString(),
+                        "workspace_id" to UUID(2, 2).toString(),
+                      ),
                     ),
                   )
                 } else {
                   null
                 },
               materialFieldTypes = if (mode == WorkloadCredentialMode.MATERIAL) materialFieldTypes else emptyMap(),
+              materialValueFormat = materialValueFormat,
             ),
           ),
       )

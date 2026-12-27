@@ -20,6 +20,7 @@ import io.airbyte.workload.api.client.WorkloadApiClient
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
 import io.airbyte.workload.api.domain.WorkloadCredentialRequest
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -84,13 +85,18 @@ class WorkloadCredentialHydrator(
     val profileId: String,
   )
 
+  // A retry in this init incarnation uses the same secrets. A restarted init has no durable
+  // secret; delegated admission refuses its new digest and requires a fresh workload.
+  private var launchSecrets: Map<Credential, LaunchSecret>? = null
+
+  @Synchronized
   override fun valuesFor(references: Map<JsonPointer, AccountCredentialReference>): Map<JsonPointer, JsonNode> {
     if (references.isEmpty()) return emptyMap()
-    val secrets =
-      references.values
-        .map { Credential(it.bindingId, it.profileId) }
-        .distinct()
-        .associateWith { LaunchSecret.create() }
+    val required = references.values.map { Credential(it.bindingId, it.profileId) }.toSet()
+    val secrets = launchSecrets ?: required.associateWith { LaunchSecret.create() }.also { launchSecrets = it }
+    if (secrets.keys != required) {
+      throw AccountCredentialException("The managed credential groups changed during initialization.")
+    }
     val opened =
       open(secrets.map { (credential, secret) -> WorkloadCredentialRequest(credential.bindingId, credential.profileId, secret.digest) })
     logger.info { "Opened access to ${opened.attempts.size} connected account(s)." }
@@ -98,6 +104,25 @@ class WorkloadCredentialHydrator(
     val attemptsByCredential = opened.attempts.associateBy { Credential(it.bindingId, it.profileId) }
     if (attemptsByCredential.size != opened.attempts.size || attemptsByCredential.keys != secrets.keys) {
       throw AccountCredentialException("The credential authority did not return exactly the requested accounts.")
+    }
+    if (opened.attempts.map { it.attemptId }.toSet().size != opened.attempts.size ||
+      opened.attempts.any { it.attemptId == UUID(0, 0) || !it.expiresAt.isAfter(OffsetDateTime.now()) }
+    ) {
+      throw AccountCredentialException("The credential admission receipt is invalid or expired.")
+    }
+    // Check every material mapping before requesting any secret. The format is part of the
+    // platform receipt, not a caller-controlled setting or a guess based on the returned value.
+    val pointersByCredential = references.entries.groupBy { Credential(it.value.bindingId, it.value.profileId) }
+    opened.attempts.forEach { attempt ->
+      val pointers = pointersByCredential.getValue(Credential(attempt.bindingId, attempt.profileId)).map { it.key.toString() }
+      if (attempt.mode == WorkloadCredentialMode.MATERIAL && pointers.any { it !in attempt.materialFieldTypes }) {
+        throw AccountCredentialException("Credential field is not authorized for material delivery.")
+      }
+      if (attempt.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT &&
+        (attempt.mode != WorkloadCredentialMode.MATERIAL || pointers.none { attempt.materialFieldTypes[it] == "OBJECT" })
+      ) {
+        throw AccountCredentialException("The credential admission receipt has an invalid material format.")
+      }
     }
     val renewable = opened.attempts.filter { it.mode == WorkloadCredentialMode.RENEWABLE_TOKEN }
     if (renewable.size > 1) {
@@ -160,7 +185,7 @@ class WorkloadCredentialHydrator(
 
   private fun open(credentials: List<WorkloadCredentialRequest>): WorkloadCredentialsOpenResponse =
     try {
-      workloadApiClient.workloadCredentialsOpen(WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials))
+      workloadApiClient.workloadCredentialsOpen(WorkloadCredentialsOpenRequest(contextConfig.workloadId, credentials, fileClient.managedManifestSha256()))
     } catch (e: ApiException) {
       if (e.statusCode == UNPROCESSABLE) throw AccountRefusedException(e.message, e)
       throw e
@@ -172,7 +197,13 @@ class WorkloadCredentialHydrator(
     secret: String,
   ): (String) -> JsonNode? =
     when (attempt.mode) {
-      WorkloadCredentialMode.MATERIAL -> authorityClient.resolve(opened, attempt, secret)::get
+      WorkloadCredentialMode.MATERIAL -> {
+        val parts = authorityClient.resolve(opened, attempt, secret)
+        if (attempt.expectedMaterial.any { (part, expected) -> parts[part] != expected }) {
+          throw AccountCredentialException("Resolved credentials do not match the authorized public source identity.")
+        }
+        parts::get
+      }
       WorkloadCredentialMode.FIXED_TOKEN -> {
         val startedAt = OffsetDateTime.now()
         val token = authorityClient.token(opened, attempt, secret)

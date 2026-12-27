@@ -118,7 +118,7 @@ class CommandServiceTest {
   private lateinit var scopedConfigurationService: ScopedConfigurationService
   private lateinit var connectRateLimiter: ConnectRateLimiter
   private lateinit var dataplaneGroupService: DataplaneGroupService
-  private val sourceCredentialBindings: SourceCredentialBindings = mockk { every { apply(any(), any(), any(), any(), any()) } answers { arg(3) } }
+  private val sourceCredentialBindings: SourceCredentialBindings = mockk { every { apply(any(), any(), any(), any()) } answers { arg(2) } }
   private lateinit var service: CommandService
 
   @BeforeEach
@@ -206,7 +206,7 @@ class CommandServiceTest {
     val actorId = UUID.randomUUID()
     every { actorRepository.findByActorId(actorId) } returns mockk(relaxed = true) { every { actorType } returns JooqActorType.source }
     every { sourceService.getSourceConnection(actorId).configuration } returns saved
-    every { sourceCredentialBindings.apply(any(), any(), saved, any(), null) } throws UnprocessableEntityProblem()
+    every { sourceCredentialBindings.apply(any(), saved, any(), null) } throws UnprocessableEntityProblem()
 
     assertThrows<UnprocessableEntityProblem> {
       service.processCheckConfig(actorId, UUID.randomUUID(), UUID.randomUUID(), Jsons.jsonNode(mapOf("host" to "elsewhere")))

@@ -29,25 +29,22 @@ const val ACCOUNT_REFUSED_PREFIX = "The connected account could not be used."
  */
 data class AccountCredentialReference(
   val bindingId: UUID,
-  /** What the account is attached to at the authority, which refuses any other use of it. */
-  val resourceId: UUID,
   val profileId: String,
   val part: String,
 ) {
   val coordinate: String
-    get() = "account:$bindingId/$resourceId/$profileId#$part"
+    get() = "account:$bindingId/$profileId#$part"
 
   fun toConfigNode(): JsonNode = JsonNodeFactory.instance.objectNode().put(COORDINATE_FIELD, coordinate)
 
   companion object {
-    private const val ID = "([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})"
     private val PATTERN =
-      Regex("^account:$ID/$ID/([a-z0-9][a-z0-9._-]{0,127})#([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$")
+      Regex("^account:([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})/([a-z0-9][a-z0-9._-]{0,127})#([A-Za-z0-9][A-Za-z0-9_.-]{0,127})$")
 
     /** Returns null for every coordinate that is not exactly in this format. */
     fun parse(coordinate: String): AccountCredentialReference? =
-      PATTERN.matchEntire(coordinate)?.destructured?.let { (bindingId, resourceId, profileId, part) ->
-        AccountCredentialReference(UUID.fromString(bindingId), UUID.fromString(resourceId), profileId, part)
+      PATTERN.matchEntire(coordinate)?.destructured?.let { (bindingId, profileId, part) ->
+        AccountCredentialReference(UUID.fromString(bindingId), profileId, part)
       }
   }
 }
@@ -78,8 +75,19 @@ object AccountCredentialReferences {
       }
     }
 
+  /** Platform metadata, never part of a managed connector's input or public connector spec. */
+  const val ADMISSION_CONTEXT = "__credential_admission"
+
+  fun withoutAdmissionContext(config: JsonNode): JsonNode =
+    if (config.has(ADMISSION_CONTEXT)) {
+      config.deepCopy<ObjectNode>().also { it.remove(ADMISSION_CONTEXT) }
+    } else {
+      config
+    }
+
   /** Replaces every reference with the mask that already means "keep the stored value". */
-  fun mask(config: JsonNode): JsonNode = replace(config, find(config).mapValues { TextNode.valueOf(AirbyteSecretConstants.SECRETS_MASK) })
+  fun mask(config: JsonNode): JsonNode =
+    withoutAdmissionContext(replace(config, find(config).mapValues { TextNode.valueOf(AirbyteSecretConstants.SECRETS_MASK) }))
 
   /** Puts back the persisted reference wherever the incoming config carries its mask or its unchanged coordinate. */
   fun restoreUnchanged(
@@ -98,7 +106,11 @@ object AccountCredentialReferences {
   fun restoreAll(
     persisted: JsonNode?,
     incoming: JsonNode,
-  ): JsonNode = replace(incoming, find(persisted).mapValues { (pointer, _) -> persisted!!.at(pointer) })
+  ): JsonNode {
+    val restored = replace(incoming, find(persisted).mapValues { (pointer, _) -> persisted!!.at(pointer) })
+    val metadata = persisted?.get(ADMISSION_CONTEXT) ?: return restored
+    return restored.deepCopy<ObjectNode>().also { it.set<JsonNode>(ADMISSION_CONTEXT, metadata.deepCopy<JsonNode>()) }
+  }
 
   /** Returns a copy of the config with the given values in place, creating parent objects as needed. */
   fun replace(

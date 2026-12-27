@@ -514,10 +514,7 @@ internal class OAuthHandlerTest {
         .withWorkspaceId(UUID.randomUUID())
         .withConfiguration(
           jsonNode(
-            mapOf(
-              "start_date" to "today",
-              "client_id" to AccountCredentialReference(UUID.randomUUID(), UUID.randomUUID(), "gmail.oauth", "value").toConfigNode(),
-            ),
+            mapOf("start_date" to "today", "client_id" to AccountCredentialReference(UUID.randomUUID(), "gmail.oauth", "value").toConfigNode()),
           ),
         )
     val definition = StandardSourceDefinition().withSourceDefinitionId(source.sourceDefinitionId).withName("Gmail")
