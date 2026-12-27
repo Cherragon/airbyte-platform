@@ -10,6 +10,7 @@ import io.airbyte.commons.security.TrustedCertificates
 import io.airbyte.workers.hydration.AccountCredentialException
 import io.airbyte.workers.hydration.AccountRefusedException
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
+import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
 import io.airbyte.workload.api.domain.WorkloadCredentialsOpenResponse
 import jakarta.inject.Singleton
 import java.io.IOException
@@ -48,7 +49,13 @@ open class CredentialAuthorityDataClient {
     attempt: WorkloadCredentialAttempt,
     secret: String,
   ): Map<String, JsonNode> {
-    val value = send(authority, attempt, "/v1/credentials/resolve", "application/json", Jsons.serialize(identity(attempt, secret))).path("value")
+    val jsonObject = attempt.materialValueFormat == WorkloadCredentialValueFormat.JSON_OBJECT
+    val request = identity(attempt, secret).let { if (jsonObject) it + ("value_format" to "json_object") else it }
+    val response = send(authority, attempt, "/v1/credentials/resolve", "application/json", Jsons.serialize(request))
+    val value = response.path("value")
+    if (jsonObject && (response.path("kind").textValue() != "api_key" || !value.isObject)) {
+      throw AccountCredentialException("The credential authority returned an invalid JSON object credential.")
+    }
     val parts = (if (value.isObject) value.fields().asSequence().associate { it.key to it.value } else emptyMap()).toMutableMap()
     parts["value"] = value
     return parts.filterValues { !it.isNull && !it.isMissingNode && (!it.isTextual || it.asText().isNotBlank()) }

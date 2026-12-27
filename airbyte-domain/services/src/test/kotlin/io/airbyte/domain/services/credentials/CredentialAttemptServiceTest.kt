@@ -11,6 +11,7 @@ import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialJob
+import io.airbyte.domain.models.credentials.CredentialMaterialValueFormat
 import io.airbyte.domain.models.credentials.CredentialOperation
 import io.mockk.every
 import io.mockk.mockk
@@ -51,6 +52,7 @@ class CredentialAttemptServiceTest {
     assertEquals(ACCOUNT, opened.account)
     assertEquals(mapOf("username" to json("\"reader\"")), opened.expectedMaterial)
     assertNull(opened.scope)
+    assertEquals(CredentialMaterialValueFormat.NATIVE, opened.materialValueFormat)
     verify { delegated.admit(job, match { it.connectionId == UUID(9, 9) }, mapOf("login" to digest), any()) }
   }
 
@@ -59,6 +61,7 @@ class CredentialAttemptServiceTest {
     CredentialOperation.entries.forEach { operation ->
       val job = gmail(operation)
       val opened = service.open(job, listOf(gmailRequest)).single()
+      assertEquals(CredentialMaterialValueFormat.NATIVE, opened.materialValueFormat)
       val scope = checkNotNull(opened.scope)
       assertEquals("delegated_token", scope.path("mode").asText())
       assertEquals(job.operationId.toString(), scope.path("admission").path("operation_id").asText())

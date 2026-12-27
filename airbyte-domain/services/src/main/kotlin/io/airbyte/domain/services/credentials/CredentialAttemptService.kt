@@ -163,6 +163,7 @@ class CredentialAttemptService(
             )
           },
         expectedMaterial = context.expectedMaterial[profile.id].orEmpty(),
+        materialValueFormat = profile.materialValueFormat(),
       )
     }
   }

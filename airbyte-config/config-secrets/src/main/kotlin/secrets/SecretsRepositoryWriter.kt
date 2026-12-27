@@ -185,6 +185,7 @@ open class SecretsRepositoryWriter(
     spec: JsonNode,
     secretPersistence: SecretPersistence,
     validateAsPartial: Boolean = false,
+    credentialValidationProjection: ((JsonNode) -> JsonNode)? = null,
   ): JsonNode =
     updateFromConfig(
       workspaceId,
@@ -194,6 +195,7 @@ open class SecretsRepositoryWriter(
       secretPersistence,
       AirbyteManagedSecretCoordinate.DEFAULT_SECRET_BASE_PREFIX,
       validateAsPartial,
+      credentialValidationProjection,
     )
 
   /**
@@ -222,16 +224,20 @@ open class SecretsRepositoryWriter(
     secretPersistence: SecretPersistence,
     secretBasePrefix: String = AirbyteManagedSecretCoordinate.DEFAULT_SECRET_BASE_PREFIX,
     validateAsPartial: Boolean = false,
+    credentialValidationProjection: ((JsonNode) -> JsonNode)? = null,
   ): JsonNode {
     val configWithSecretPlaceholders =
       SecretsHelpers.SecretReferenceHelpers.configWithTextualSecretPlaceholders(
         fullConfig.originalConfig,
         spec,
       )
+    // The source handler may supply a projection of approved object-valued account references.
+    // Validate that projection, but split and persist only the original reference-bearing config.
+    val configurationToValidate = credentialValidationProjection?.invoke(configWithSecretPlaceholders) ?: configWithSecretPlaceholders
     if (validateAsPartial) {
-      validator.ensurePartial(spec, configWithSecretPlaceholders)
+      validator.ensurePartial(spec, configurationToValidate)
     } else {
-      validator.ensure(spec, configWithSecretPlaceholders)
+      validator.ensure(spec, configurationToValidate)
     }
 
     val updatedSplitConfig: SplitSecretConfig =

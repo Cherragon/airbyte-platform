@@ -23,6 +23,7 @@ import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.WorkspaceId
 import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialDeliveryMode
+import io.airbyte.domain.models.credentials.CredentialMaterialType
 import io.airbyte.domain.models.credentials.CredentialProfile
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
@@ -319,6 +320,13 @@ class CredentialProfileCatalogue
         }
         require(profile.materialFieldTypes.isEmpty() || profile.mode == CredentialDeliveryMode.MATERIAL) {
           "Credential profile ${profile.id} defines material types for a token credential"
+        }
+        val objectFields = profile.materialFieldTypes.filterValues { it == CredentialMaterialType.OBJECT }.keys
+        require(profile.materialValidationValues.keys == objectFields) {
+          "Credential profile ${profile.id} must define exactly one nonsecret validation value for each object field"
+        }
+        require(profile.materialValidationValues.values.all { it.isObject && AccountCredentialReferences.findInUserInput(it).isEmpty() }) {
+          "Credential profile ${profile.id} has an invalid object validation value"
         }
         profile.secretFields.values.forEach { part ->
           val coordinate = AccountCredentialReference(UUID(0, 0), profile.id, part).coordinate

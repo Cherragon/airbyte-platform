@@ -41,6 +41,18 @@ class SourceCredentialBindings(
       throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
     }
 
+  /** A schema-validation-only projection of the already bound source configuration. */
+  fun configurationForValidation(
+    sourceDefinitionId: UUID,
+    configuration: JsonNode,
+    masked: JsonNode,
+  ): JsonNode =
+    try {
+      credentialBindingService.configurationForValidation(sourceDefinitionId, configuration, masked)
+    } catch (e: CredentialBindingRejectedException) {
+      throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
+    }
+
   /** The connected accounts a saved config uses, or null if it uses none. */
   fun describe(configuration: JsonNode?): List<SourceCredentialBinding> =
     AccountCredentialReferences
