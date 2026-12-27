@@ -23,7 +23,6 @@ class V2_1_0_054__ManagedRuntimeRelease : BaseJavaMigration() {
       )
       """.trimIndent(),
     )
-    ctx.execute("ALTER TABLE actor_definition_version ADD COLUMN managed_runtime_pin JSONB")
     ctx.execute(
       """
       CREATE TABLE managed_runtime_approval (

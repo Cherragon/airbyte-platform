@@ -38,23 +38,10 @@ data class ManagedConnectorRelease(
   fun pinnedSource(): String = "${ManagedRuntimeInventory.qualified(sourceImage)}@$sourceDigest"
 }
 
-data class ManagedBuilderRelease(
-  val approvalId: String,
-  val workspaceId: UUID,
-  val projectId: UUID,
-  val manifestSha256: String,
-  val specSha256: String,
-  val runtimeReleaseId: String,
-)
-
 data class ManagedRuntimeDocument(
   val releases: List<ManagedRuntimeRelease> = emptyList(),
   val connectors: List<ManagedConnectorRelease> = emptyList(),
-  val builder: List<ManagedBuilderRelease> = emptyList(),
 )
-
-/** A project with managed approvals was changed to a manifest or specification that none of them covers. */
-class ManagedBuilderNotApprovedException : IllegalStateException("The builder project does not have an approved managed manifest/spec release.")
 
 @Singleton
 class ManagedRuntimeInventory(
@@ -70,7 +57,6 @@ class ManagedRuntimeInventory(
   private val registered: Unit by lazy {
     document.releases.forEach { versions.registerManagedRuntimeRelease(it) }
     document.connectors.forEach { versions.registerManagedApproval(it.approvalId, digest(Jsons.jsonNode(it))) }
-    document.builder.forEach { versions.registerManagedApproval(it.approvalId, digest(Jsons.jsonNode(it))) }
   }
 
   fun register() {
@@ -100,19 +86,6 @@ class ManagedRuntimeInventory(
     return document.connectors.any { it.definitionId == definitionId && it.profileId == profileId && it.profileSha256 == profileSha256 }
   }
 
-  fun approvedBuilder(
-    workspaceId: UUID,
-    projectId: UUID,
-    manifest: JsonNode,
-    spec: JsonNode,
-  ): ManagedBuilderRelease? {
-    register()
-    val approvals = document.builder.filter { it.workspaceId == workspaceId && it.projectId == projectId }
-    if (approvals.isEmpty()) return null
-    return approvals.singleOrNull { it.manifestSha256 == digest(manifest) && it.specSha256 == digest(spec) }
-      ?: throw ManagedBuilderNotApprovedException()
-  }
-
   companion object {
     private val encoder =
       ObjectMapper()
@@ -137,7 +110,7 @@ class ManagedRuntimeInventory(
           .distinct()
           .size == doc.releases.size,
       ) { "Duplicate runtime release IDs." }
-      val approvalIds = doc.connectors.map { it.approvalId } + doc.builder.map { it.approvalId }
+      val approvalIds = doc.connectors.map { it.approvalId }
       require(approvalIds.all(idPattern::matches) && approvalIds.distinct().size == approvalIds.size) { "Invalid or duplicate approval IDs." }
       doc.releases.forEach { release ->
         require(idPattern.matches(release.releaseId) && release.repository.length <= 512 && repository.matches(release.repository)) {
@@ -180,18 +153,6 @@ class ManagedRuntimeInventory(
             },
         ) { "Missing or unsupported resolved authenticator approval." }
       }
-      doc.builder.forEach {
-        require(
-          versions.containsKey(it.runtimeReleaseId) && hex.matches(it.manifestSha256) && hex.matches(it.specSha256),
-        ) { "Invalid builder release." }
-      }
-      require(
-        doc.builder
-          .map {
-            listOf(it.workspaceId, it.projectId, it.manifestSha256, it.specSha256)
-          }.distinct()
-          .size == doc.builder.size,
-      ) { "Ambiguous builder approvals." }
       return doc
     }
 

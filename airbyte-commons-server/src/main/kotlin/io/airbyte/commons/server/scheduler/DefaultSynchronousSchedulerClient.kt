@@ -81,7 +81,6 @@ class DefaultSynchronousSchedulerClient(
         )
       }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
-    selection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val sourceConfig =
       if (source.sourceId == null) {
@@ -198,7 +197,6 @@ class DefaultSynchronousSchedulerClient(
         )
       }
     val injectedConfig = configInjector.injectConfig(configWithOauthParams, source.sourceDefinitionId)
-    selection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val sourceConfig =
       secretReferenceService.getConfigWithSecretReferences(

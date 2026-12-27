@@ -20,7 +20,7 @@ source, workload, control and data-plane contracts.
 - Connector profiles map credential parts to connector fields, pin allowed values and required public
   fields, and are tied to exact release approvals. Profiles are compatibility metadata, not access grants.
   Only one renewable credential is supported per source. Unsupported custom authentication, unqualified
-  releases and managed Builder reads fail closed until separately supported.
+  releases and Connector Builder connectors are refused.
 
 ## Native JSON material
 

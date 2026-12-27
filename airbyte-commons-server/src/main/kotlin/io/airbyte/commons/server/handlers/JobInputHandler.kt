@@ -133,7 +133,7 @@ open class JobInputHandler(
           )
         attemptSyncConfig.sourceConfiguration = sourceCredentialSelection?.let { selection ->
           val inlined = credentialProfiles.inlinedConfiguration(source, selection)
-          credentialProfiles.verifyExecutableConfiguration(selection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
+          configInjector.injectConfig(inlined, source.sourceDefinitionId)
         } ?: getSourceConfiguration(source).toInlined().value
       } else if (ConfigType.RESET_CONNECTION == jobConfigType) {
         val resetConnection = job.config.resetConnection

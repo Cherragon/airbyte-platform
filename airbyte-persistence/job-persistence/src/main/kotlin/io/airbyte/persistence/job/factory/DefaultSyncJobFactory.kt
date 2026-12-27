@@ -11,6 +11,7 @@ import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.ConfigInjector
 import io.airbyte.config.persistence.ConfigNotFoundException
 import io.airbyte.config.persistence.domain.StreamRefresh
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.DestinationService
@@ -142,11 +143,7 @@ class DefaultSyncJobFactory(
 
     // The immutable managed selection is based on the stored source, not on
     // mutable OAuth/config injections applied while preparing a workload.
-    if (sourceVersion.additionalProperties["managedRuntimePin"] == null &&
-      io.airbyte.config.secrets.AccountCredentialReferences
-        .find(sourceConnection.configuration)
-        .isEmpty()
-    ) {
+    if (AccountCredentialReferences.find(sourceConnection.configuration).isEmpty()) {
       val sourceConfiguration =
         oAuthConfigSupplier.injectSourceOAuthParameters(
           sourceConnection.sourceDefinitionId,
@@ -157,7 +154,7 @@ class DefaultSyncJobFactory(
       sourceConnection.withConfiguration(configInjector.injectConfig(sourceConfiguration, sourceConnection.sourceDefinitionId))
     }
 
-    val sourceImageName = ActorDefinitionVersionHelper.getDockerImageName(sourceVersion)
+    val sourceImageName = sourceVersion.dockerRepository + ":" + sourceVersion.dockerImageTag
     val destinationImageName = destinationVersion.dockerRepository + ":" + destinationVersion.dockerImageTag
 
     val sourceImageVersionDefault =
@@ -207,6 +204,6 @@ class DefaultSyncJobFactory(
     if (dockerRepository == null || dockerImageTag == null) {
       return true
     }
-    return imageName == ActorDefinitionVersionHelper.getDockerImageName(imageVersionDefault)
+    return imageName == "$dockerRepository:$dockerImageTag"
   }
 }

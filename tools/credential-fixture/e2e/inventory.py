@@ -133,7 +133,7 @@ def main():
     pinned = (WORK / "runtime-image").read_text().strip()
     repository, version, sha = re.fullmatch(r"(.+):([\d.]+)@(sha256:[0-9a-f]{64})", pinned).groups()
     release = {"releaseId": f"cdk-{version}-{sha[7:19]}", "major": int(version.split(".")[0]), "version": version, "repository": repository, "digest": sha}
-    inventory = {"releases": [release], "connectors": [], "builder": []}
+    inventory = {"releases": [release], "connectors": []}
     if "--runtime-only" not in sys.argv:
         profiles = [p for p in yaml.safe_load(PROFILES.read_text()) if p["id"] in CONNECTORS]
         runtime = local_runtime(sha)

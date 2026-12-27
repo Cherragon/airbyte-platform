@@ -113,23 +113,6 @@ class CredentialProfileCatalogue
       return inlined
     }
 
-    fun verifyExecutableConfiguration(
-      selection: JsonNode,
-      configuration: JsonNode,
-    ): JsonNode {
-      val builderPin = selection.path("builderPin")
-      if (builderPin.isObject &&
-        (
-          !configuration.path("__injected_declarative_manifest").isObject ||
-            ManagedRuntimeInventory.digest(configuration.path("__injected_declarative_manifest")) != builderPin.path("manifestSha256").textValue() ||
-            listOf("__injected_components_py", "__injected_components_py_checksums").any(configuration::has)
-        )
-      ) {
-        rejected("The builder manifest does not match the approved executable.")
-      }
-      return configuration
-    }
-
     private fun secretCoordinates(resolved: ConfigWithSecretReferences) =
       resolved.referencedSecrets.mapValues { (_, reference) ->
         mapOf(
@@ -167,42 +150,6 @@ class CredentialProfileCatalogue
       pinSourceConfiguration: Boolean = false,
     ): JsonNode? {
       val references = AccountCredentialReferences.find(source.configuration)
-      val builderPin = version.additionalProperties["managedRuntimePin"]?.let { Jsons.jsonNode(it) }
-      if (builderPin != null) {
-        if (source.workspaceId == null || version.versionId == null ||
-          source.sourceDefinitionId != version.actorDefinitionId
-        ) {
-          rejected("Builder release identity is incomplete.")
-        }
-        if (references.isNotEmpty()) rejected("Managed builder credential admission is not enabled.")
-        if (listOf("__injected_components_py", "__injected_components_py_checksums").any(source.configuration::has)) {
-          rejected("Managed builder custom components are not approved.")
-        }
-        val approval =
-          inventory?.document?.builder?.singleOrNull {
-            it.approvalId == builderPin.path("approvalId").textValue() && it.workspaceId == source.workspaceId
-          } ?: rejected("The builder release is not approved for this workspace.")
-        val runtime = inventory?.runtime(approval.runtimeReleaseId) ?: rejected("The builder runtime is no longer approved.")
-        if (runtime.image() != sourceImage || sourceImage != builderPin.path("image").textValue() ||
-          approval.runtimeReleaseId != builderPin.path("runtimeReleaseId").textValue() ||
-          approval.manifestSha256 != builderPin.path("manifestSha256").textValue() ||
-          approval.specSha256 != builderPin.path("specSha256").textValue() ||
-          approval.specSha256 != ManagedRuntimeInventory.digest(Jsons.jsonNode(version.spec))
-        ) {
-          rejected("The managed builder release does not match its approval.")
-        }
-        return Jsons.jsonNode(
-          mapOf(
-            "version" to 3,
-            "sourceId" to source.sourceId?.toString(),
-            "workspaceId" to source.workspaceId.toString(),
-            "definitionId" to source.sourceDefinitionId.toString(),
-            "definitionVersionId" to version.versionId.toString(),
-            "pinnedSourceImage" to sourceImage,
-            "builderPin" to builderPin,
-          ) + configurationIdentity(source, pinSourceConfiguration),
-        )
-      }
       if (references.isEmpty()) return null
       val definitionId = source.sourceDefinitionId ?: rejected("Missing source definition identity.")
       if (version.actorDefinitionId != definitionId || version.versionId == null || source.workspaceId == null) {

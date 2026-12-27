@@ -60,7 +60,7 @@ Gmail runs as release 0.0.52 with the `gmail.token.top-level` profile. Later rel
 ## Exact runtime approval (descriptor v2)
 
 Set
-`CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` to a JSON document with three lists:
+`CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` to a JSON document with two lists:
 
 * `releases`: `releaseId`, `major`, `version` (plain CDK semver), `repository`
   (explicit registry), `digest` (OCI manifest digest).
@@ -70,13 +70,10 @@ Set
   `manifestSha256` (SHA-256 of the actual published manifest bytes), and
   `authenticators` (a mapping from resolved JSON Pointer to the authenticator type).
   Material profiles must not select a shared runtime.
-* `builder`: `approvalId`, `workspaceId`, `projectId`, `manifestSha256` (canonical
-  manifest JSON), `specSha256`, `runtimeReleaseId`. An approved Builder definition is
-  immutable; publish a new approved definition for rotation. Managed Builder test-read
-  and connected-account use are refused until a separately qualified Manifest Server
-  and explicit admission exist.
 
-IDs cannot be reused for altered artifacts or changed credential profiles. All managed workload selections also pin the database-owned source configuration revision and resolved secret coordinates; a changed configuration requires a new owner-provisioned source. The unscoped Builder base-image endpoint only returns the ordinary upstream base. To request an approved managed base, supply workspaceId, builderProjectId and the same pre-injection spec used for publication. Remove/change approvals to refuse old queued
+Any other key is refused. Connectors from the Connector Builder cannot be approved, so they cannot use a connected account.
+
+IDs cannot be reused for altered artifacts or changed credential profiles. All managed workload selections also pin the database-owned source configuration revision and resolved secret coordinates; a changed configuration requires a new owner-provisioned source. Remove/change approvals to refuse old queued
 work, then enqueue new work explicitly. The upstream default-by-major records are not
 modified by this inventory. Standard connectors continue to use the existing path.
 The isolated proof installs `<work-dir>/inventory.json`, which `e2e/inventory.py` measures.

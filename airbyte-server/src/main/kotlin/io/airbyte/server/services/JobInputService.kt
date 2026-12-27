@@ -462,7 +462,7 @@ class JobInputService(
           source.configuration
         } else {
           val inlined = credentialProfiles.inlinedConfiguration(source, sourceCredentialSelection)
-          credentialProfiles.verifyExecutableConfiguration(sourceCredentialSelection, configInjector.injectConfig(inlined, source.sourceDefinitionId))
+          configInjector.injectConfig(inlined, source.sourceDefinitionId)
         },
       destinationConfiguration = destination.configuration,
       jobRunConfig =
@@ -725,7 +725,6 @@ class JobInputService(
     credentialSelection: JsonNode? = null,
   ): CheckConnectionInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
-    credentialSelection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val inlinedConfigWithSecrets: InlinedConfigWithSecretRefs =
       if (actorId == null) {
@@ -816,7 +815,6 @@ class JobInputService(
     credentialSelection: JsonNode? = null,
   ): DiscoverCommandInput.DiscoverCatalogInput {
     val injectedConfig: JsonNode = configInjector.injectConfig(configuration, definitionId)
-    credentialSelection?.let { credentialProfiles.verifyExecutableConfiguration(it, injectedConfig) }
 
     val inlinedConfigWithSecrets: InlinedConfigWithSecretRefs =
       if (actorId == null) {

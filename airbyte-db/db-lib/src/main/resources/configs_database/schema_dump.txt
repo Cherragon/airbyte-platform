@@ -114,7 +114,6 @@ create table "public"."actor_definition_version" (
   "supports_file_transfer" boolean not null default false,
   "supports_data_activation" boolean not null default false,
   "connector_ipc_options" jsonb,
-  "managed_runtime_pin" jsonb,
   constraint "actor_definition_version_pkey" primary key ("id"),
   constraint "actor_definition_version_actor_definition_id_version_key" unique ("actor_definition_id", "docker_image_tag")
 );

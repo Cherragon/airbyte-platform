@@ -23,8 +23,6 @@ import io.airbyte.commons.server.handlers.OpenApiConfigHandler
 import io.airbyte.commons.server.handlers.OperationsHandler
 import io.airbyte.commons.server.handlers.WebBackendCheckUpdatesHandler
 import io.airbyte.data.services.PermissionService
-import io.airbyte.domain.services.auth.AuthorizationDataService
-import io.airbyte.domain.services.auth.BuilderAuthorizationDataService
 import io.airbyte.server.apis.controllers.ConnectorBuilderAssistApiController
 import io.airbyte.server.apis.controllers.ConnectorBuilderProjectApiController
 import io.airbyte.server.apis.controllers.DeploymentMetadataApiController
@@ -106,7 +104,7 @@ abstract class RemainingHelperAuthorizationHttpContract {
     Files.writeString(specification, """{"openapi":"3.0.0","info":{"title":"fixture","version":"1"},"paths":{}}""")
     val grants = mockk<PermissionService>()
     try {
-      RemainingOperationHttpSupport(cloud, controllers, setOf(RULE, DEPLOYMENT_RULE, BASE_IMAGE_RULE), security).run(
+      RemainingOperationHttpSupport(cloud, controllers, setOf(RULE, DEPLOYMENT_RULE), security).run(
         configure = { context, business ->
           business.forEach { instance ->
             when (instance) {
@@ -145,9 +143,6 @@ abstract class RemainingHelperAuthorizationHttpContract {
                   WebBackendCronExpressionDescription(cronExpression = "0 * * * * ?", description = "fixture", nextExecutions = emptyList())
             }
           }
-          // Strict mocks: a request that names no project must not look one up.
-          context.registerSingleton(AuthorizationDataService::class.java, mockk<AuthorizationDataService>())
-          context.registerSingleton(BuilderAuthorizationDataService::class.java, mockk<BuilderAuthorizationDataService>())
           context.registerSingleton(
             OperationPermissions::class.java,
             OperationPermissions(grants, RoleResolver(mockk(), mockk(), mockk(), mockk()), security),
@@ -187,7 +182,7 @@ abstract class RemainingHelperAuthorizationHttpContract {
       ),
       Scenario("/api/v1/openapi", method = "GET"),
       Scenario("/api/v1/operations/check", """{"operatorType":"webhook"}"""),
-      Scenario("/api/v1/connector_builder_projects/get_base_image", """{"manifest":{}}""", rule = BASE_IMAGE_RULE),
+      Scenario("/api/v1/connector_builder_projects/get_base_image", """{"manifest":{}}"""),
       Scenario(
         "/api/v1/connector_builder_projects/contribute/generate",
         """{"name":"fixture","connector_image_name":"source-fixture","connector_description":"fixture","github_token":"fixture","manifest_yaml":"version: 1","base_image":"fixture:1","contribution_description":"fixture"}""",
@@ -200,8 +195,5 @@ abstract class RemainingHelperAuthorizationHttpContract {
   companion object {
     const val RULE = "io.airbyte.server.auth.AuthenticatedMetadataRule"
     const val DEPLOYMENT_RULE = "io.airbyte.server.auth.DeploymentMetadataRule"
-
-    /** Follows [RULE] while the request names no project, which is what this contract sends. */
-    const val BASE_IMAGE_RULE = "io.airbyte.server.auth.BuilderBaseImageRule"
   }
 }
