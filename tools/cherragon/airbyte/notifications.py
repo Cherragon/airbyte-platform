@@ -37,7 +37,9 @@ def https_address(value: str, setting: str, *, path: str = "") -> str:
         or parts.fragment
         or parts.path.rstrip("/") != path
     ):
-        raise InstallationError(f"{setting} must be an HTTPS address ending in {path or 'the host'}")
+        raise InstallationError(
+            f"{setting} must be an HTTPS address ending in {path or 'the host'}"
+        )
     return value.rstrip("/")
 
 
@@ -63,22 +65,30 @@ class Airbyte:
         self.token = None
         self.opener = build_opener(HTTPSHandler(context=tls), NoRedirects())
 
-    def call(self, method: str, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def call(
+        self, method: str, path: str, body: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
         headers = {"Accept": "application/json"}
         if self.token:
             headers["Authorization"] = f"Bearer {self.token}"
         if body is not None:
             headers["Content-Type"] = "application/json"
         payload = None if body is None else json.dumps(body).encode()
-        request = Request(self.base + path, data=payload, headers=headers, method=method)
+        request = Request(
+            self.base + path, data=payload, headers=headers, method=method
+        )
         try:
             with self.opener.open(request, timeout=15) as response:
                 raw = response.read()
             answer = json.loads(raw) if raw else {}
         except HTTPError as error:
-            raise InstallationError(f"{method} {path} returned HTTP {error.code}") from None
+            raise InstallationError(
+                f"{method} {path} returned HTTP {error.code}"
+            ) from None
         except (OSError, URLError, ValueError) as error:
-            raise InstallationError(f"{method} {path} failed ({type(error).__name__})") from None
+            raise InstallationError(
+                f"{method} {path} failed ({type(error).__name__})"
+            ) from None
         if not isinstance(answer, dict):
             raise InstallationError(f"{method} {path} did not return a JSON object")
         return answer
@@ -87,7 +97,11 @@ class Airbyte:
         response = self.call(
             "POST",
             "/applications/token",
-            {"client_id": client_id, "client_secret": client_secret, "grant-type": "client_credentials"},
+            {
+                "client_id": client_id,
+                "client_secret": client_secret,
+                "grant-type": "client_credentials",
+            },
         )
         token = response.get("access_token")
         if not isinstance(token, str) or not token:
@@ -95,7 +109,9 @@ class Airbyte:
         self.token = token
 
 
-def configure_workspace(api: Airbyte, workspace_id: UUID, url: str, *, update: bool) -> None:
+def configure_workspace(
+    api: Airbyte, workspace_id: UUID, url: str, *, update: bool
+) -> None:
     path = f"/workspaces/{workspace_id}"
     workspace = api.call("GET", path)
     if workspace.get("workspaceId") != str(workspace_id):
@@ -105,15 +121,24 @@ def configure_workspace(api: Airbyte, workspace_id: UUID, url: str, *, update: b
     if desired == current:
         return
     if not update:
-        raise InstallationError("Native success and failure notification settings differ")
+        raise InstallationError(
+            "Native success and failure notification settings differ"
+        )
     api.call("PATCH", path, {"notifications": desired})
     confirmed = api.call("GET", path)
-    if confirmed.get("workspaceId") != str(workspace_id) or confirmed.get("notifications") != desired:
-        raise InstallationError("Airbyte did not persist the native workspace notification settings")
+    if (
+        confirmed.get("workspaceId") != str(workspace_id)
+        or confirmed.get("notifications") != desired
+    ):
+        raise InstallationError(
+            "Airbyte did not persist the native workspace notification settings"
+        )
 
 
 def check_workload_route() -> None:
-    origin = https_address(require("AIRBYTE_WORKLOAD_API_ORIGIN"), "AIRBYTE_WORKLOAD_API_ORIGIN")
+    origin = https_address(
+        require("AIRBYTE_WORKLOAD_API_ORIGIN"), "AIRBYTE_WORKLOAD_API_ORIGIN"
+    )
     tls = ssl.create_default_context()
     if ca_file := os.environ.get("AIRBYTE_WORKLOAD_API_CA_FILE"):
         tls.load_verify_locations(cafile=ca_file)
@@ -121,12 +146,18 @@ def check_workload_route() -> None:
     opener = build_opener(HTTPSHandler(context=tls), NoRedirects())
     try:
         with opener.open(origin + path, timeout=15):
-            raise InstallationError("The workload read route accepted an unauthenticated request")
+            raise InstallationError(
+                "The workload read route accepted an unauthenticated request"
+            )
     except HTTPError as error:
         if error.code not in (401, 403):
-            raise InstallationError(f"The workload read route returned HTTP {error.code}") from None
+            raise InstallationError(
+                f"The workload read route returned HTTP {error.code}"
+            ) from None
     except OSError as error:
-        raise InstallationError(f"The workload read route failed ({type(error).__name__})") from None
+        raise InstallationError(
+            f"The workload read route failed ({type(error).__name__})"
+        ) from None
 
 
 def main() -> None:
@@ -134,23 +165,42 @@ def main() -> None:
     parser.add_argument("command", choices=("check", "configure"))
     options = parser.parse_args()
     try:
-        base = https_address(require("AIRBYTE_API_BASE_URL"), "AIRBYTE_API_BASE_URL", path="/api/public/v1")
-        receiver = https_address(require("AIRBYTE_WEBHOOK_ORIGIN"), "AIRBYTE_WEBHOOK_ORIGIN")
+        base = https_address(
+            require("AIRBYTE_API_BASE_URL"),
+            "AIRBYTE_API_BASE_URL",
+            path="/api/public/v1",
+        )
+        receiver = https_address(
+            require("AIRBYTE_WEBHOOK_ORIGIN"), "AIRBYTE_WEBHOOK_ORIGIN"
+        )
         secret = require("AIRBYTE_WEBHOOK_SECRET")
         if not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", secret):
-            raise InstallationError("AIRBYTE_WEBHOOK_SECRET must have 32 to 256 base64url characters")
+            raise InstallationError(
+                "AIRBYTE_WEBHOOK_SECRET must have 32 to 256 base64url characters"
+            )
         workspace_id = UUID(require("AIRBYTE_WORKSPACE_ID"))
         tls = ssl.create_default_context()
         if ca_file := os.environ.get("AIRBYTE_API_CA_FILE"):
             tls.load_verify_locations(cafile=ca_file)
         api = Airbyte(base, tls)
         api.sign_in(require("AIRBYTE_CLIENT_ID"), require("AIRBYTE_CLIENT_SECRET"))
-        configure_workspace(api, workspace_id, receiver + WEBHOOK_ROUTE + secret, update=options.command == "configure")
+        configure_workspace(
+            api,
+            workspace_id,
+            receiver + WEBHOOK_ROUTE + secret,
+            update=options.command == "configure",
+        )
         if options.command == "check":
             check_workload_route()
-        print(f"Verified native success and failure notifications for Airbyte workspace {workspace_id}.")
+        print(
+            f"Verified native success and failure notifications for Airbyte workspace {workspace_id}."
+        )
     except (InstallationError, OSError, ValueError) as error:
-        sys.exit(str(error) if isinstance(error, InstallationError) else f"Invalid installation settings ({type(error).__name__})")
+        sys.exit(
+            str(error)
+            if isinstance(error, InstallationError)
+            else f"Invalid installation settings ({type(error).__name__})"
+        )
 
 
 if __name__ == "__main__":
