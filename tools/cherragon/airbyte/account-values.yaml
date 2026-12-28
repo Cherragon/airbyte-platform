@@ -62,8 +62,6 @@ workloadApiServer:
       value: /etc/airbyte/account-tls/data-ca.pem
     - name: AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH
       value: 00000000-0000-0000-0000-000000000000
-    - name: AIRBYTE_ACCOUNT_ATTEMPT_LEASE
-      value: PT30M
   extraVolumes:
     - *catalogue-volume
     - &ca-volume

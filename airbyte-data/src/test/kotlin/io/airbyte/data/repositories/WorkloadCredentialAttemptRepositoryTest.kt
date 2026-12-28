@@ -71,13 +71,36 @@ class WorkloadCredentialAttemptRepositoryTest : AbstractConfigRepositoryTest() {
     assertNull(attempts.reserve(id, organization, "duplicate"))
   }
 
-  private fun workload(status: WorkloadStatus): String {
-    val id = UUID.randomUUID().toString()
+  @Test
+  fun `only a nonterminal sync for the exact connection blocks disable confirmation`() {
+    val connectionId = UUID.randomUUID()
+    val prefix = "${connectionId}_"
+    workload(WorkloadStatus.pending, "${UUID.randomUUID()}_1_0_sync")
+    workload(WorkloadStatus.running, "${connectionId}x_1_0_sync")
+    workload(WorkloadStatus.pending, "${prefix}1_0_check", WorkloadType.check)
+    workload(WorkloadStatus.success, "${prefix}1_1_sync")
+    assertFalse(attempts.hasUnfinishedSync(prefix))
+
+    val retry = workload(WorkloadStatus.claimed, "${prefix}1_2_sync")
+    assertTrue(attempts.hasUnfinishedSync(prefix))
+    jooqDslContext
+      .update(WORKLOAD)
+      .set(WORKLOAD.STATUS, WorkloadStatus.cancelled)
+      .where(WORKLOAD.ID.eq(retry))
+      .execute()
+    assertFalse(attempts.hasUnfinishedSync(prefix))
+  }
+
+  private fun workload(
+    status: WorkloadStatus,
+    id: String = UUID.randomUUID().toString(),
+    type: WorkloadType = WorkloadType.sync,
+  ): String {
     jooqDslContext
       .insertInto(WORKLOAD)
       .set(WORKLOAD.ID, id)
       .set(WORKLOAD.STATUS, status)
-      .set(WORKLOAD.TYPE, WorkloadType.sync)
+      .set(WORKLOAD.TYPE, type)
       .set(WORKLOAD.INPUT_PAYLOAD, "{}")
       .set(WORKLOAD.LOG_PATH, "")
       .set(WORKLOAD.ORGANIZATION_ID, organization)

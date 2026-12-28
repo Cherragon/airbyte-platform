@@ -50,13 +50,16 @@ def require(setting: str) -> str:
     return value
 
 
-def with_context_webhooks(notifications: dict[str, Any], url: str) -> dict[str, Any]:
-    patched = notifications.copy()
+def webhook_matches(notifications: dict[str, Any], url: str) -> bool:
     for trigger in TRIGGERS:
-        existing = (patched.get(trigger) or {}).copy()
-        existing["webhook"] = {"enabled": True, "url": url}
-        patched[trigger] = existing
-    return patched
+        webhook = (notifications.get(trigger) or {}).get("webhook") or {}
+        if webhook.get("enabled") is not True or webhook.get("url") != url:
+            return False
+    return True
+
+
+def webhook_patch(url: str) -> dict[str, Any]:
+    return {trigger: {"webhook": {"enabled": True, "url": url}} for trigger in TRIGGERS}
 
 
 class Airbyte:
@@ -117,18 +120,16 @@ def configure_workspace(
     if workspace.get("workspaceId") != str(workspace_id):
         raise InstallationError("Airbyte returned a different workspace identity")
     current = workspace.get("notifications") or {}
-    desired = with_context_webhooks(current, url)
-    if desired == current:
+    if webhook_matches(current, url):
         return
     if not update:
         raise InstallationError(
             "Native success and failure notification settings differ"
         )
-    api.call("PATCH", path, {"notifications": desired})
+    api.call("PATCH", path, {"notifications": webhook_patch(url)})
     confirmed = api.call("GET", path)
-    if (
-        confirmed.get("workspaceId") != str(workspace_id)
-        or confirmed.get("notifications") != desired
+    if confirmed.get("workspaceId") != str(workspace_id) or not webhook_matches(
+        confirmed.get("notifications") or {}, url
     ):
         raise InstallationError(
             "Airbyte did not persist the native workspace notification settings"

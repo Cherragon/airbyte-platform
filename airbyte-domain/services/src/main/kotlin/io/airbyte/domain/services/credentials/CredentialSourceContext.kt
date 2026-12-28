@@ -18,6 +18,7 @@ internal data class CredentialSourceContext(
   val definitionId: UUID,
   val groups: Map<String, UUID>,
   val expectedMaterial: Map<String, Map<String, JsonNode>>,
+  val trustedProvisioning: Boolean = false,
 ) {
   fun validate(
     definition: UUID?,
@@ -30,19 +31,24 @@ internal data class CredentialSourceContext(
 
   fun toNode(): JsonNode =
     Jsons.jsonNode(
-      mapOf(
-        "tenant_id" to account.tenantId,
-        "workspace_id" to account.workspaceId,
-        "connection_id" to connectionId,
-        "definition_id" to definitionId,
-        "groups" to groups,
-        "expected_material" to expectedMaterial,
-      ),
+      buildMap {
+        if (trustedProvisioning) put("trusted_provisioning", true)
+        putAll(
+          mapOf(
+            "tenant_id" to account.tenantId,
+            "workspace_id" to account.workspaceId,
+            "connection_id" to connectionId,
+            "definition_id" to definitionId,
+            "groups" to groups,
+            "expected_material" to expectedMaterial,
+          ),
+        )
+      },
     )
 
   companion object {
     private val GROUP = Regex("[A-Za-z0-9_]{1,64}")
-    private val fields = setOf("tenant_id", "workspace_id", "connection_id", "definition_id", "groups", "expected_material")
+    private val fields = setOf("tenant_id", "workspace_id", "connection_id", "definition_id", "groups", "expected_material", "trusted_provisioning")
 
     fun read(config: JsonNode): CredentialSourceContext {
       val node = config.path(AccountCredentialReferences.ADMISSION_CONTEXT)
@@ -62,12 +68,15 @@ internal data class CredentialSourceContext(
           if (!parts.isObject || parts.fields().asSequence().any { (_, value) -> !value.isTextual || value.asText().isBlank() }) rejected()
           profile to parts.fields().asSequence().associate { (part, value) -> part to value }
         }
+      val trust = node.path("trusted_provisioning")
+      if (!trust.isMissingNode && !trust.isBoolean) rejected()
       return CredentialSourceContext(
         CredentialScope(uuid(node.path("tenant_id")), uuid(node.path("workspace_id"))),
         uuid(node.path("connection_id")),
         uuid(node.path("definition_id")),
         parsed,
         material,
+        trust.asBoolean(false),
       )
     }
 

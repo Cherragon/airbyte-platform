@@ -1,25 +1,59 @@
 import unittest
+from uuid import UUID
 
-from notifications import InstallationError, https_address, with_context_webhooks
+from notifications import (
+    InstallationError,
+    configure_workspace,
+    https_address,
+    webhook_matches,
+)
 
 
 class NotificationSettingsTest(unittest.TestCase):
-    def test_updates_sync_webhooks_without_removing_other_workspace_preferences(self):
-        current = {
-            "success": {"email": {"enabled": True}, "webhook": {"enabled": False}},
-            "failure": {"webhook": {"enabled": True, "url": "https://old.example"}},
-            "connectionUpdate": {"email": {"enabled": True}},
-        }
+    def test_checks_normalized_readback_and_patches_only_webhooks(self):
+        workspace_id = UUID("4ec92e70-37dd-4ba0-99e3-9eab62820c26")
         url = (
             "https://contexts.example/v1/webhooks/connectors/airbyte/notifications/test"
         )
-        patched = with_context_webhooks(current, url)
-        self.assertEqual(patched["success"]["email"], {"enabled": True})
-        self.assertEqual(patched["success"]["webhook"], {"enabled": True, "url": url})
-        self.assertEqual(patched["failure"]["webhook"], {"enabled": True, "url": url})
-        self.assertEqual(patched["connectionUpdate"], current["connectionUpdate"])
-        self.assertFalse(current["success"]["webhook"]["enabled"])
-        self.assertEqual(with_context_webhooks(patched, url), patched)
+
+        class Workspace:
+            settings = {
+                "success": {"email": {"enabled": True}},
+                "connectionUpdate": {"email": {"enabled": True}},
+            }
+            patches = []
+
+            def call(self, method, path, body=None):
+                self.assert_path(path)
+                if method == "PATCH":
+                    self.patches.append(body)
+                    for trigger, change in body["notifications"].items():
+                        self.settings.setdefault(
+                            trigger, {"email": {"enabled": False}}
+                        ).update(change)
+                    return {}
+                return {
+                    "workspaceId": str(workspace_id),
+                    "notifications": self.settings,
+                }
+
+            def assert_path(self, path):
+                if path != f"/workspaces/{workspace_id}":
+                    raise AssertionError(path)
+
+        api = Workspace()
+        configure_workspace(api, workspace_id, url, update=True)
+        configure_workspace(api, workspace_id, url, update=False)
+        configure_workspace(api, workspace_id, url, update=True)
+        webhook = {"webhook": {"enabled": True, "url": url}}
+        self.assertEqual(
+            api.patches, [{"notifications": {"success": webhook, "failure": webhook}}]
+        )
+        self.assertTrue(api.settings["success"]["email"]["enabled"])
+        self.assertFalse(api.settings["failure"]["email"]["enabled"])
+        self.assertTrue(api.settings["connectionUpdate"]["email"]["enabled"])
+        api.settings["failure"]["webhook"]["enabled"] = False
+        self.assertFalse(webhook_matches(api.settings, url))
 
     def test_requires_a_bound_https_origin_for_the_notification_receiver(self):
         self.assertEqual(

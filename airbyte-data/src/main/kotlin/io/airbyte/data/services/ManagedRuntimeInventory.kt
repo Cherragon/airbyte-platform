@@ -113,12 +113,15 @@ class ManagedRuntimeInventory(
     private fun readInventory(config: AirbyteCredentialAuthorityConfig): String {
       if (config.runtimeInventoryFile.isBlank()) return config.runtimeInventory
       require(config.runtimeInventory.isBlank()) { "Configure only one runtime inventory input." }
-      return Files.newInputStream(Path.of(config.runtimeInventoryFile)).use { file ->
+      return readInventoryFile(config.runtimeInventoryFile)
+    }
+
+    fun readInventoryFile(path: String): String =
+      Files.newInputStream(Path.of(path)).use { file ->
         val bytes = file.readNBytes(MAX_INVENTORY_BYTES + 1)
         require(bytes.size <= MAX_INVENTORY_BYTES) { "Managed runtime inventory is too large." }
         bytes.decodeToString(throwOnInvalidSequence = true)
       }
-    }
 
     private fun authenticatorRoot(path: String): String? {
       if (!path.startsWith("/streams/") || path.length > 2048) return null

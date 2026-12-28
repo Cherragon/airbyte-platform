@@ -23,6 +23,17 @@ data class WorkloadCredentialAttemptRecord(
 
 @JdbcRepository(dialect = Dialect.POSTGRES, dataSource = "config")
 interface WorkloadCredentialAttemptRepository : GenericRepository<WorkloadCredentialAttemptRecord, String> {
+  @Query(
+    """
+    SELECT EXISTS (
+      SELECT 1 FROM workload
+      WHERE starts_with(id, :connectionPrefix)
+        AND type = 'sync' AND status IN ('pending', 'claimed', 'launched', 'running')
+    )
+    """,
+  )
+  fun hasUnfinishedSync(connectionPrefix: String): Boolean
+
   // A single native row write serializes reservation with success, failure and cancellation.
   @Query(
     """

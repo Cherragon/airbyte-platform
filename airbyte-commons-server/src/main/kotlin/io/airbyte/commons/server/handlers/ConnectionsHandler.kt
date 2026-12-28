@@ -37,6 +37,7 @@ import io.airbyte.api.problems.throwable.generated.DestinationCatalogMissingRequ
 import io.airbyte.api.problems.throwable.generated.DestinationCatalogRequiredProblem
 import io.airbyte.api.problems.throwable.generated.MapperValidationProblem
 import io.airbyte.api.problems.throwable.generated.ResourceNotFoundProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.problems.throwable.generated.StreamDoesNotSupportFileTransfersProblem
 import io.airbyte.api.problems.throwable.generated.UnexpectedProblem
 import io.airbyte.api.server.generated.models.ActorDefinitionRequestBody
@@ -169,6 +170,7 @@ import io.airbyte.data.services.shared.ConnectionEvent
 import io.airbyte.data.services.shared.FailedEvent
 import io.airbyte.data.services.shared.FinalStatusEvent
 import io.airbyte.domain.models.OrganizationId
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.featureflag.CheckWithCatalog
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.EnableDestinationCatalogValidation
@@ -254,8 +256,23 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
     private val contextBuilder: ContextBuilder,
     private val catalogDiffService: CatalogDiffService,
     private val entitlementService: EntitlementService,
+    private val credentialAttemptLifecycle: WorkloadCredentialAttemptLifecycle,
   ) {
     private val maxJobLookback = 10
+
+    private fun confirmManagedCancellation(connectionId: UUID) {
+      val activeJobs = jobPersistence.getRunningJobForConnection(connectionId)
+      if (activeJobs.isNotEmpty() || credentialAttemptLifecycle.hasUnfinishedSync(connectionId)) {
+        eventRunner.startNewCancellation(connectionId)
+      }
+      // Temporal's workflow state can be unknown during a query failure. The native rows
+      // are the authority for whether cancellation is complete, including on a repeated disable.
+      if (jobPersistence.getRunningJobForConnection(connectionId).isNotEmpty() ||
+        credentialAttemptLifecycle.hasUnfinishedSync(connectionId)
+      ) {
+        throw StateConflictProblem("The connection is inactive and its native cancellation has not completed.", null)
+      }
+    }
 
     /**
      * Modifies the given StandardSync by applying changes from a partially-filled ConnectionUpdate
@@ -937,11 +954,9 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
 
       eventRunner.update(connectionId)
       if (connectionPatch.status == ConnectionStatus.INACTIVE &&
-        jobPersistence.getRunningJobForConnection(connectionId).isNotEmpty() &&
         sourceService.getSourceConnection(sync.sourceId).configuration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true
       ) {
-        val cancellation = eventRunner.startNewCancellation(connectionId)
-        check(cancellation.failingReason == null) { "Airbyte could not cancel the inactive connection's running job." }
+        confirmManagedCancellation(connectionId)
       }
 
       val updatedRead = buildConnectionRead(connectionId)

@@ -11,6 +11,7 @@ import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -40,6 +41,19 @@ class CredentialBindingServiceTest {
       ordinary,
       CredentialBindingService(ENABLED.copy(enabled = false), catalogue()).applyBindings(POSTGRES, false, null, ordinary, emptyList()),
     )
+  }
+
+  @Test
+  fun `only managed provisioning can stamp trusted source provenance`() {
+    val input = config() as com.fasterxml.jackson.databind.node.ObjectNode
+    val context = input.path(AccountCredentialReferences.ADMISSION_CONTEXT) as com.fasterxml.jackson.databind.node.ObjectNode
+    context.put("trusted_provisioning", true)
+    assertThrows<CredentialBindingRejectedException> {
+      service.applyBindings(POSTGRES, false, null, input, listOf(binding))
+    }
+
+    val stored = service.applyBindings(POSTGRES, false, null, config(), listOf(binding))
+    assertTrue(CredentialSourceContext.read(stored).trustedProvisioning)
   }
 
   @Test

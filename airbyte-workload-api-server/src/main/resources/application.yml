@@ -94,7 +94,11 @@ airbyte:
     account-workload-token: ${AIRBYTE_ACCOUNT_WORKLOAD_TOKEN:}
     account-rpc-ca-file: ${AIRBYTE_ACCOUNT_RPC_CA_FILE:}
     account-deployment-epoch: ${AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH:}
-    account-attempt-lease: ${AIRBYTE_ACCOUNT_ATTEMPT_LEASE:PT30M}
+    account-attempt-lease: ${AIRBYTE_ACCOUNT_ATTEMPT_LEASE:}
+    account-check-timeout-seconds: ${ACTIVITY_CHECK_TIMEOUT:10}
+    account-discover-timeout-seconds: ${ACTIVITY_DISCOVERY_TIMEOUT:30}
+    account-sync-timeout-days: ${SYNC_JOB_MAX_TIMEOUT_DAYS:3}
+    legacy-adoptions-file: ${AIRBYTE_ACCOUNT_LEGACY_ADOPTIONS_FILE:}
     data-url: ${CREDENTIAL_AUTHORITY_DATA_URL:}
     ca-file: ${CREDENTIAL_AUTHORITY_CA_FILE:}
     allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}

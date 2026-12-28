@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.junit.jupiter.api.io.TempDir
+import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -56,6 +58,64 @@ class CredentialAttemptServiceTest {
         attempts = intent.attempts.map { it.copy(identity = it.identity.copy(attemptId = attemptId)) },
       )
     }
+  }
+
+  @Test
+  fun `native validation and sync operations get distinct bounded leases`() {
+    assertEquals(java.time.Duration.ofMinutes(10), service.leaseFor(CredentialOperation.CHECK))
+    assertEquals(java.time.Duration.ofMinutes(10), service.leaseFor(CredentialOperation.DISCOVER))
+    assertEquals(java.time.Duration.ofHours(72), service.leaseFor(CredentialOperation.READ))
+    val limited =
+      CredentialAttemptService(
+        ENABLED.copy(accountAttemptLease = java.time.Duration.ofHours(48), accountSyncTimeoutDays = 4, accountCheckTimeoutSeconds = 900),
+        catalogue,
+        definitions,
+        sources,
+        connections,
+        lifecycle,
+      )
+    assertEquals(java.time.Duration.ofHours(48), limited.leaseFor(CredentialOperation.READ))
+    assertEquals(java.time.Duration.ofMinutes(15), limited.leaseFor(CredentialOperation.CHECK))
+  }
+
+  @Test
+  fun `unverified older source cannot establish access`() {
+    val error = assertThrows<CredentialBindingRejectedException> { service.open(sync(trusted = false), listOf(loginRequest), null) }
+    assertEquals("The legacy managed source and native connection must be verified for Account cutover.", error.message)
+    verify(exactly = 0) { lifecycle.open(any(), any(), any()) }
+  }
+
+  @Test
+  fun `legacy adoption admits only the verified source configuration and native relationship`(
+    @TempDir dir: Path,
+  ) {
+    val job = sync(trusted = false)
+    val saved = sources.getSourceConnection(SOURCE)
+    val snapshot = dir.resolve("adoptions.json")
+    java.nio.file.Files.writeString(
+      snapshot,
+      Jsons.serialize(
+        listOf(
+          LegacyManagedSourceAdoptions.Entry(
+            SOURCE,
+            WORKSPACE,
+            io.airbyte.data.services.ManagedRuntimeInventory
+              .digest(saved.configuration),
+            connectionId,
+            destinationId,
+          ),
+        ),
+      ),
+    )
+    val adopted =
+      CredentialAttemptService(ENABLED.copy(legacyAdoptionsFile = snapshot.toString()), catalogue, definitions, sources, connections, lifecycle)
+    assertEquals(attemptId, adopted.open(job, listOf(loginRequest), null).single().attemptId)
+    val wrongDestination = UUID.randomUUID()
+    val changed = job.copy(inputPayload = job.inputPayload.replace(destinationId.toString(), wrongDestination.toString()))
+    every { connections.getStandardSync(connectionId) } returns
+      StandardSync().withSourceId(SOURCE).withDestinationId(wrongDestination).withStatus(StandardSync.Status.ACTIVE)
+    assertThrows<CredentialBindingRejectedException> { adopted.open(changed, listOf(loginRequest), null) }
+    verify(exactly = 1) { lifecycle.open(any(), any(), any()) }
   }
 
   @Test
@@ -198,6 +258,7 @@ class CredentialAttemptServiceTest {
   private fun withContext(
     config: JsonNode,
     definition: UUID,
+    trusted: Boolean = true,
   ): JsonNode =
     config.deepCopy<com.fasterxml.jackson.databind.node.ObjectNode>().also {
       it.set<JsonNode>(
@@ -208,6 +269,7 @@ class CredentialAttemptServiceTest {
           definition,
           mapOf("login" to BINDING),
           if (definition == POSTGRES) mapOf("postgres.login" to mapOf("username" to json("\"reader\""))) else emptyMap(),
+          trustedProvisioning = trusted,
         ).toNode(),
       )
     }
@@ -217,12 +279,13 @@ class CredentialAttemptServiceTest {
     custom: String = "false",
     definition: UUID = POSTGRES,
     operation: CredentialOperation = CredentialOperation.READ,
+    trusted: Boolean = true,
   ): CredentialJob {
     val config =
       json(
         """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""",
       )
-    val correlated = withContext(config, POSTGRES)
+    val correlated = withContext(config, POSTGRES, trusted)
     val launcher = launcher(correlated, POSTGRES, null, custom)
     val actor = """"actorContext":{"actorDefinitionId":"$definition","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
     val input =

@@ -42,18 +42,22 @@ data class CredentialQualificationCandidate(
 
     @JvmStatic
     fun main(args: Array<String>) {
-      require(args.size == 1) { "Supply one qualification candidate JSON file." }
+      require(args.size in 1..2) { "Supply a candidate file and the approved runtime inventory for renewable credentials." }
       val json =
-        Files.newInputStream(Path.of(args.single())).use { input ->
+        Files.newInputStream(Path.of(args.first())).use { input ->
           val bytes = input.readNBytes(MAX_CANDIDATE_BYTES + 1)
           require(bytes.size <= MAX_CANDIDATE_BYTES) { "Connector qualification candidate is too large." }
           bytes.decodeToString(throwOnInvalidSequence = true)
         }
-      val candidate = validate(json)
+      val approvedInventory = args.getOrNull(1)?.let(ManagedRuntimeInventory::readInventoryFile)
+      val candidate = validate(json, approvedInventory)
       println(candidate.connector.approvalId)
     }
 
-    fun validate(json: String): CredentialQualificationCandidate {
+    fun validate(
+      json: String,
+      approvedInventory: String? = null,
+    ): CredentialQualificationCandidate {
       require(json.toByteArray().size <= MAX_CANDIDATE_BYTES) { "Connector qualification candidate is too large." }
       val candidate: CredentialQualificationCandidate = mapper.readValue(json)
       require(candidate.schemaVersion == 1 && candidate.status == "candidate")
@@ -72,6 +76,12 @@ data class CredentialQualificationCandidate(
       require(!hasSelectedBranch || candidate.selectors.isNotEmpty())
       require((profile.mode == CredentialDeliveryMode.RENEWABLE_TOKEN) == (candidate.runtime != null))
       require(release.runtimeReleaseId == candidate.runtime?.releaseId)
+      candidate.runtime?.let { runtime ->
+        val approved = requireNotNull(approvedInventory) { "An approved runtime inventory is required for renewable qualification." }
+        require(ManagedRuntimeInventory.parse(approved).releases.singleOrNull { it.releaseId == runtime.releaseId } == runtime) {
+          "The candidate runtime differs from the approved repository, version, release ID or digest."
+        }
+      }
 
       // Match the measured approval ID. Material release payloads omit these optional fields.
       val approvalPayload: ObjectNode = Jsons.jsonNode(release).deepCopy()

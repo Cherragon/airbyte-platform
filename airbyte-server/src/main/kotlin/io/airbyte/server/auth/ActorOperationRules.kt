@@ -229,10 +229,20 @@ class DestinationReadOrWorkerRule(
 
 @Singleton
 class DestinationWriteRule(
-  data: AuthorizationDataService,
-  permissions: OperationPermissions,
+  private val data: AuthorizationDataService,
+  private val permissions: OperationPermissions,
 ) : ActorOperationRule(data, permissions, false, destinationWriteRoles) {
   override fun readInput(args: Array<out Any?>): ActorOperationInput = destinationInput(args)
+
+  override fun authorize(
+    caller: Authentication,
+    input: OperationInput,
+  ) {
+    super.authorize(caller, input)
+    if (input is ActorOperationInput.Saved && data.isManagedDestination(input.actorId)) {
+      permissions.requireManagedSourceProvisioner(caller)
+    }
+  }
 }
 
 @Singleton

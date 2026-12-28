@@ -39,4 +39,5 @@ tasks.register<JavaExec>("validateCredentialCandidate") {
   classpath = sourceSets.main.get().runtimeClasspath
   mainClass.set("io.airbyte.domain.services.credentials.CredentialQualificationCandidate")
   providers.gradleProperty("credentialCandidateFile").orNull?.let { args(it) }
+  providers.gradleProperty("credentialRuntimeInventory").orNull?.let { args(it) }
 }

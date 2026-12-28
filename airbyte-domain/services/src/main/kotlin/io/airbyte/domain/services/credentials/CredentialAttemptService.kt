@@ -27,6 +27,7 @@ import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
 import java.nio.file.Files
 import java.nio.file.Path
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.UUID
@@ -44,6 +45,8 @@ class CredentialAttemptService(
   private val attemptLifecycle: WorkloadCredentialAttemptLifecycle,
 ) {
   private val caCertificate: String? by lazy { config.caFile.takeIf { it.isNotBlank() }?.let { Files.readString(Path.of(it)) } }
+
+  private val legacyAdoptions by lazy { LegacyManagedSourceAdoptions.load(config.legacyAdoptionsFile) }
 
   fun endpoint(): CredentialAuthorityEndpoint = CredentialAuthorityEndpoint(config.dataUrl.trimEnd('/'), caCertificate, config.allowHttp)
 
@@ -82,6 +85,16 @@ class CredentialAttemptService(
     return establish(job, requests, source, selection, organizationId)
   }
 
+  internal fun leaseFor(operation: CredentialOperation): Duration {
+    val nativeTimeout =
+      when (operation) {
+        CredentialOperation.CHECK -> maxOf(Duration.ofMinutes(10), Duration.ofSeconds(config.accountCheckTimeoutSeconds))
+        CredentialOperation.DISCOVER -> maxOf(Duration.ofMinutes(10), Duration.ofSeconds(config.accountDiscoverTimeoutSeconds))
+        CredentialOperation.READ -> Duration.ofDays(config.accountSyncTimeoutDays)
+      }
+    return config.accountAttemptLease?.let { minOf(it, nativeTimeout) } ?: nativeTimeout
+  }
+
   private fun establish(
     job: CredentialJob,
     requests: List<CredentialAttemptRequest>,
@@ -93,6 +106,16 @@ class CredentialAttemptService(
       throw CredentialBindingRejectedException("An Account credential requires a persisted source.")
     }
     val context = CredentialSourceContext.read(source.configuration)
+    if (!context.trustedProvisioning) {
+      legacyAdoptions.requireAdopted(
+        source.sourceId,
+        job.workspaceId,
+        source.configuration,
+        source.connectionId,
+        source.destinationId,
+        job.operation,
+      )
+    }
     context.validate(source.definitionId, requests.map { it.bindingId })
     val profiles = requests.associateWith { approvedProfile(it, source) }
     if (profiles.values.count { it.mode == CredentialDeliveryMode.RENEWABLE_TOKEN } > 1) {
@@ -121,7 +144,7 @@ class CredentialAttemptService(
         .getOrElse { throw CredentialAuthorityUnavailableException("Configure the Airbyte Account deployment epoch.") }
     val proposed =
       CredentialAttemptIntent(
-        expiresAt = Instant.now().plus(config.attemptLease).toEpochMilli(),
+        expiresAt = Instant.now().plus(leaseFor(job.operation)).toEpochMilli(),
         attempts =
           requests.sortedBy { it.bindingId }.map { request ->
             AccountAttempt(

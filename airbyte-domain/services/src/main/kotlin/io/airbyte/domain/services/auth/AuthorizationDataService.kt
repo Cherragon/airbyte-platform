@@ -152,6 +152,10 @@ class AuthorizationDataService(
     return WorkspaceAndOrganization(actor.workspaceId, organizationId)
   }
 
+  fun isManagedSource(sourceId: UUID): Boolean = actorRepository.isManagedSource(sourceId)
+
+  fun isManagedDestination(destinationId: UUID): Boolean = actorRepository.isManagedDestination(destinationId)
+
   fun savedSourceWorkspaceAndOrganization(sourceId: UUID): WorkspaceAndOrganization {
     val workspaceId = actorRepository.findSourceWorkspaceId(sourceId).orElseThrow { AuthorizationResourceNotFoundException() }
     return workspaceAndOrganization(workspaceId)

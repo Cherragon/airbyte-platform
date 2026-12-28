@@ -98,7 +98,9 @@ class CredentialBindingService(
     }
     val correlation = CredentialSourceContext.read(configuration)
     correlation.validate(definitionId, bindings.map { it.bindingId })
-    if (correlation.expectedMaterial.isNotEmpty() || bindings.map { it.profileId }.distinct().size != bindings.size) {
+    if (correlation.trustedProvisioning || correlation.expectedMaterial.isNotEmpty() ||
+      bindings.map { it.profileId }.distinct().size != bindings.size
+    ) {
       throw CredentialBindingRejectedException("Invalid credential binding metadata.")
     }
     val profiles = bindings.map { profileFor(it, definitionId) }
@@ -145,6 +147,7 @@ class CredentialBindingService(
         AccountCredentialReferences.ADMISSION_CONTEXT,
         correlation
           .copy(
+            trustedProvisioning = true,
             expectedMaterial =
               checks.filterValues { parts ->
                 parts.isNotEmpty()

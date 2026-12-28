@@ -74,7 +74,16 @@ class PublicConnectionDeleteRule(
 class PublicConnectionPatchRule(
   data: AuthorizationDataService,
   permissions: OperationPermissions,
-) : PublicResourceRule(data, permissions, PublicResourceKind.CONNECTION, publicWriteRoles)
+) : PublicResourceRule(data, permissions, PublicResourceKind.CONNECTION, publicWriteRoles) {
+  override fun authorize(
+    caller: Authentication,
+    input: OperationInput,
+  ) {
+    super.authorize(caller, input)
+    val sourceId = data.savedConnectionReferences((input as PublicResourceInput).id).sourceId
+    if (data.isManagedSource(sourceId)) permissions.requireManagedSourceProvisioner(caller)
+  }
+}
 
 data class PublicWorkspaceUpdateInput(
   val id: UUID,

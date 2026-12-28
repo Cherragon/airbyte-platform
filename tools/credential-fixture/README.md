@@ -7,10 +7,12 @@ The Python CDK qualifier emits a typed version 1 JSON candidate with `status: "c
 Validate one candidate without registering or activating it:
 
 ```bash
-./gradlew :oss:airbyte-domain:services:validateCredentialCandidate -PcredentialCandidateFile=/path/to/candidate.json
+./gradlew :oss:airbyte-domain:services:validateCredentialCandidate \
+  -PcredentialCandidateFile=/path/to/candidate.json \
+  -PcredentialRuntimeInventory=/path/to/operator-approved-runtime.json
 ```
 
-Operator-approved activation uses the existing runtime inventory. A version 1 approved inventory has `schemaVersion: 1` and `status: "approved"`; unversioned deployed inventories remain readable. Candidate artifacts are rejected at activation. Review fixture and provider evidence before copying exact connector and runtime entries into the approved inventory and supplying the matching profiles. Keep the previous approved file for rollback.
+Renewable candidates require the independently approved runtime inventory at validation. The complete runtime repository, version, release ID and OCI digest must match that inventory. A runtime-only approved inventory is sufficient for this check. Material candidates can omit the runtime inventory. Operator-approved activation uses the existing runtime inventory. A version 1 approved inventory has `schemaVersion: 1` and `status: "approved"`; unversioned deployed inventories remain readable. Candidate artifacts are rejected at activation. Review fixture and provider evidence before copying exact connector and runtime entries into the approved inventory and supplying the matching profiles. Keep the previous approved file for rollback.
 
 ## Exact runtime approval (descriptor v2)
 

@@ -14,7 +14,10 @@ Configure the workload API and cron with `CREDENTIAL_AUTHORITY_ENABLED=true`, th
 | `AIRBYTE_ACCOUNT_WORKLOAD_TOKEN` | Account's independently registered Airbyte token, sourced from a secret |
 | `AIRBYTE_ACCOUNT_RPC_CA_FILE` | Optional PEM CA bundle for the RPC listener |
 | `AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH` | Account's Airbyte deployment UUID, needed by the workload API when establishing attempts |
-| `AIRBYTE_ACCOUNT_ATTEMPT_LEASE` | Workload API lease duration, default `PT30M`. Set it within Account's policy maximum and long enough for qualified renewable workloads |
+| `AIRBYTE_ACCOUNT_ATTEMPT_LEASE` | Optional Airbyte cap, in ISO 8601 duration format. Keep it at or below Account’s configured installation maximum and at least as long as the required renewable sync duration |
+| `AIRBYTE_ACCOUNT_LEGACY_ADOPTIONS_FILE` | Optional workload API path to a read-only cutover snapshot for verified legacy sources |
+
+Airbyte gives CHECK and DISCOVER at least ten minutes or the respective configured native activity timeout if longer. READ derives its lease from `SYNC_JOB_MAX_TIMEOUT_DAYS` (three days by default). Keep these values aligned between workers and the workload API. A configured lease cap limits each operation. Match Account’s policy maximum to the deployment’s native READ timeout before enabling renewable syncs.
 
 The workload API uses `CREDENTIAL_AUTHORITY_CA_FILE` for the private data listener certificate trust. The Airbyte server uses the data origin and existing profiles and inventory configuration. The machine token belongs only on the workload API and cron. Workload containers receive a scoped ephemeral attempt capability through the existing initializer. Static material uses the private `/resolve` endpoint and renewable credentials use `/token`. Both retain the existing authentication and typed response formats.
 
@@ -22,7 +25,11 @@ Airbyte calls the two attempt methods on `cherragon.account.v1.CherragonCredenti
 
 ## Cutover and result delivery
 
-Drain or cancel old workloads before enabling direct Account access. Verify legacy source associations against authoritative provisioning records because pre-cutover Platform rows do not record the provisioning principal. Keep unverifiable records inactive for repair. The workload-only schema change adds the recovery fields and a partial index. It does not rewrite existing sources or connections.
+Drain or cancel old workloads before enabling direct Account access. Pre-cutover source rows lack a trusted provisioning stamp, so Airbyte rejects their credential attempts unless their record appears in the workload API’s read-only cutover snapshot. Reconcile each source against authoritative provisioning records, including the exact Account tenant, workspace, resource and bindings, approved source configuration, and authorized native connection and destination. Keep unverifiable connections inactive for repair.
+
+The snapshot is a JSON array with one record per verified source. Each record contains `sourceId`, `workspaceId`, `sourceConfigurationSha256`, `connectionId` and `destinationId`. For the digest, canonicalize the exact reference-bearing persisted source configuration as compact UTF-8 JSON with recursively sorted object keys, preserving array order, number and string values. Hash the canonical bytes with SHA-256 and use lowercase hex. Include the private correlation metadata in this digest. Source CHECK and DISCOVER verify the exact source and configuration. READ also verifies the exact native connection and destination. Mount the snapshot on workload API and roll the workload API deployment when changing the snapshot. Keep this file under deployment operator control. New managed sources acquire the trusted stamp through privileged creation.
+
+Canceling a managed connection leaves it inactive while a native job or sync workload is still nonterminal. Repeating the disable is safe and rechecks native state. The workload schema change adds recovery fields and a partial index, preserving existing IDs and checkpoints.
 
 Airbyte retains native checkpointing, destination delivery and result notification. The current notifier records failed deliveries without durable webhook redelivery. Contexts can reconcile exact jobs through the existing native result APIs. A lost manual submission response cannot be recovered by adopting the most recent scheduled job. The existing S3 landing layout can contain output from multiple attempts. Treat ambiguous partial output as unverified and validate recovery independently before rollout.
 

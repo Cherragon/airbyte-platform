@@ -82,6 +82,9 @@ class WorkloadCredentialAttemptLifecycle(
     persistence.pending(workloadId, organizationId)?.let(::settle)
   }
 
+  /** Native sync IDs begin with the Airbyte connection UUID followed by an underscore. */
+  fun hasUnfinishedSync(connectionId: UUID): Boolean = persistence.hasUnfinishedSync("${connectionId}_")
+
   fun recoverTerminalAttempts() {
     if (!config.enabled) return
     persistence.claimPending(4).forEach(::settle)

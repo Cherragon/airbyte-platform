@@ -205,6 +205,7 @@ import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.StreamStatusesService
 import io.airbyte.data.services.WorkspaceService
 import io.airbyte.domain.models.OrganizationId
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.domain.services.entitlements.ConnectorConfigEntitlementService
 import io.airbyte.domain.services.secrets.SecretPersistenceService
 import io.airbyte.domain.services.secrets.SecretReferenceService
@@ -274,6 +275,7 @@ import io.airbyte.api.server.generated.models.JobConfigType as KotlinJobConfigTy
 import io.airbyte.api.server.generated.models.SyncMode as ApiSyncMode
 
 internal class ConnectionsHandlerTest {
+  private val credentialAttemptLifecycle = mockk<WorkloadCredentialAttemptLifecycle>(relaxed = true)
   private lateinit var jobPersistence: JobPersistence
   private lateinit var uuidGenerator: Supplier<UUID>
   private lateinit var connectionsHandler: ConnectionsHandler
@@ -565,6 +567,7 @@ internal class ConnectionsHandlerTest {
         contextBuilder,
         catalogDiffService,
         entitlementService,
+        credentialAttemptLifecycle,
       )
 
     destinationHandler =
@@ -2934,7 +2937,7 @@ internal class ConnectionsHandlerTest {
         source.configuration = jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to emptyMap<String, String>()))
         every { sourceService.getSourceConnection(sourceId) } returns source
         every { connectionService.getStandardSync(connectionId) } returns standardSync
-        every { jobPersistence.getRunningJobForConnection(connectionId) } returns listOf(mockk<Job>())
+        every { jobPersistence.getRunningJobForConnection(connectionId) } returnsMany listOf(listOf(mockk<Job>()), emptyList())
         every { eventRunner.startNewCancellation(connectionId) } returns ManualOperationResult(jobId = 1L)
 
         val scheduleData = apiPojoConverters.internalToConnectionRead(standardSync).scheduleData
@@ -2949,6 +2952,43 @@ internal class ConnectionsHandlerTest {
           eventRunner.update(connectionId)
           eventRunner.startNewCancellation(connectionId)
         }
+      }
+
+      @Test
+      fun `managed disable retains inactivity when Temporal reports success before a queued job is terminal`() {
+        source.configuration = jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to emptyMap<String, String>()))
+        every { sourceService.getSourceConnection(sourceId) } returns source
+        every { connectionService.getStandardSync(connectionId) } returns standardSync
+        val queued = mockk<Job> { every { status } returns JobStatus.QUEUED }
+        every { jobPersistence.getRunningJobForConnection(connectionId) } returnsMany
+          listOf(listOf(queued), listOf(queued), listOf(queued), emptyList())
+        every { eventRunner.startNewCancellation(connectionId) } returns ManualOperationResult(jobId = 1L)
+
+        val update = ConnectionUpdate(connectionId = connectionId, status = ConnectionStatus.INACTIVE)
+        org.junit.jupiter.api.assertThrows<io.airbyte.api.problems.throwable.generated.StateConflictProblem> {
+          connectionsHandler.updateConnection(update, null, false)
+        }
+        assertEquals(StandardSync.Status.INACTIVE, standardSync.status)
+        assertEquals(ConnectionStatus.INACTIVE, connectionsHandler.updateConnection(update, null, false).status)
+        verify(exactly = 2) { eventRunner.startNewCancellation(connectionId) }
+      }
+
+      @Test
+      fun `managed disable waits for its native workload even after the retry job becomes terminal`() {
+        source.configuration = jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to emptyMap<String, String>()))
+        every { sourceService.getSourceConnection(sourceId) } returns source
+        every { connectionService.getStandardSync(connectionId) } returns standardSync
+        every { jobPersistence.getRunningJobForConnection(connectionId) } returns emptyList()
+        every { credentialAttemptLifecycle.hasUnfinishedSync(connectionId) } returnsMany listOf(true, true, false, false)
+        every { eventRunner.startNewCancellation(connectionId) } returns ManualOperationResult(failingReason = "Temporal state unavailable")
+
+        val update = ConnectionUpdate(connectionId = connectionId, status = ConnectionStatus.INACTIVE)
+        org.junit.jupiter.api.assertThrows<io.airbyte.api.problems.throwable.generated.StateConflictProblem> {
+          connectionsHandler.updateConnection(update, null, false)
+        }
+        assertEquals(StandardSync.Status.INACTIVE, standardSync.status)
+        assertEquals(ConnectionStatus.INACTIVE, connectionsHandler.updateConnection(update, null, false).status)
+        verify(exactly = 1) { eventRunner.startNewCancellation(connectionId) }
       }
 
       @Test
