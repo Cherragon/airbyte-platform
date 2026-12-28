@@ -34,6 +34,7 @@ import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.metrics.MetricClient
 import io.airbyte.validation.json.JsonValidationException
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.micronaut.transaction.TransactionOperations
 import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.jooq.Condition
@@ -46,6 +47,7 @@ import org.jooq.Record1
 import org.jooq.Result
 import org.jooq.impl.DSL
 import java.io.IOException
+import java.sql.Connection
 import java.time.OffsetDateTime
 import java.util.Map.entry
 import java.util.Optional
@@ -65,6 +67,7 @@ class DestinationServiceJooqImpl
     actorDefinitionVersionUpdater: ActorDefinitionVersionUpdater,
     metricClient: MetricClient,
     actorPaginationServiceHelper: ActorServicePaginationHelper,
+    @param:Named("config") private val transactions: TransactionOperations<Connection>? = null,
   ) : DestinationService {
     private val database: ExceptionWrappingDatabase
     private val featureFlagClient: FeatureFlagClient
@@ -325,7 +328,9 @@ class DestinationServiceJooqImpl
       allowManagedDestination: Boolean,
       prepareConfiguration: () -> Unit,
     ) {
-      database.transaction { ctx ->
+      checkNotNull(transactions).executeWrite { status ->
+        // Secret-reference repositories join this named Micronaut transaction.
+        val ctx = DSL.using(status.connection, org.jooq.SQLDialect.POSTGRES)
         advanceDestinationConfigurationRevision(ctx, destination.destinationId, expectedRevision)
         // This statement runs after the revision update, so it sees any managed attachment
         // that committed before the update won the revision check.

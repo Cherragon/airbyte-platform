@@ -69,6 +69,7 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater,
         metricClient,
         actorPaginationServiceHelper,
+        configTransactions,
       )
     this.sourceServiceJooqImpl =
       SourceServiceJooqImpl(

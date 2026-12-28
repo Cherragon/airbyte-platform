@@ -52,12 +52,18 @@ import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.config.secrets.SecretsHelpers.SecretReferenceHelpers
 import io.airbyte.config.secrets.SecretsRepositoryWriter
 import io.airbyte.config.secrets.buildConfigWithSecretRefsJava
+import io.airbyte.config.secrets.persistence.NoOpSecretPersistence
 import io.airbyte.config.secrets.persistence.SecretPersistence
 import io.airbyte.data.helpers.ActorDefinitionVersionUpdater
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.services.DestinationService
+import io.airbyte.data.services.impls.data.SecretConfigServiceDataImpl
+import io.airbyte.data.services.impls.data.SecretReferenceServiceDataImpl
+import io.airbyte.data.services.impls.jooq.DestinationServiceJooqImpl
+import io.airbyte.data.services.shared.ActorServicePaginationHelper
 import io.airbyte.data.services.shared.DestinationConnectionWithCount
 import io.airbyte.data.services.shared.WorkspaceResourceCursorPagination
+import io.airbyte.db.Database
 import io.airbyte.domain.models.ActorId
 import io.airbyte.domain.models.SecretReferenceScopeType
 import io.airbyte.domain.models.SecretStorage
@@ -67,21 +73,36 @@ import io.airbyte.domain.services.entitlements.ConnectorConfigEntitlementService
 import io.airbyte.domain.services.secrets.SecretPersistenceService
 import io.airbyte.domain.services.secrets.SecretReferenceService
 import io.airbyte.domain.services.secrets.SecretStorageService
+import io.airbyte.featureflag.FeatureFlagClient
+import io.airbyte.featureflag.ReadSecretReferenceIdsInConfigs
+import io.airbyte.metrics.MetricClient
 import io.airbyte.persistence.job.factory.OAuthConfigSupplier
 import io.airbyte.protocol.models.v0.ConnectorSpecification
+import io.airbyte.test.utils.BaseConfigDatabaseTest
 import io.airbyte.validation.json.JsonSchemaValidator
+import io.micronaut.context.ApplicationContext
+import io.micronaut.data.connection.jdbc.advice.DelegatingDataSource
+import io.micronaut.inject.qualifiers.Qualifiers
+import io.micronaut.transaction.TransactionOperations
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import org.jooq.SQLDialect
+import org.jooq.impl.DSL
 import org.junit.jupiter.api.Assertions
 import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Nested
+import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
+import java.sql.Connection
 import java.util.Optional
 import java.util.UUID
 import java.util.function.Supplier
+import javax.sql.DataSource
 import io.airbyte.api.server.generated.models.ScopedResourceRequirements as JavaScopedResourceRequirements
 
 internal class DestinationHandlerTest {
@@ -1692,6 +1713,179 @@ internal class DestinationHandlerTest {
       currentUserService,
       connectorConfigEntitlementService,
     )
+
+  @Nested
+  @Tag("destination-db")
+  inner class SingleConfigConnection : BaseConfigDatabaseTest() {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    @Timeout(30)
+    fun `destination updates persist actual secret references using one config connection`(managed: Boolean) {
+      val target = requireNotNull(database)
+      val workspace = UUID.randomUUID()
+      val organization = UUID.randomUUID()
+      val group = UUID.randomUUID()
+      val destination = UUID.randomUUID()
+      val definition = standardDestinationDefinition.destinationDefinitionId
+      val storageId = UUID.randomUUID()
+      val userId = UUID.randomUUID()
+      val jdbc =
+        target.query { ctx ->
+          ctx.execute("INSERT INTO organization(id, name, email) VALUES (?, 'test', 'operator@example.invalid')", organization)
+          ctx.execute("INSERT INTO dataplane_group(id, organization_id, name) VALUES (?, ?, 'test')", group, organization)
+          ctx.execute(
+            "INSERT INTO workspace(id, name, slug, initial_setup_complete, organization_id, dataplane_group_id) VALUES (?, 'test', ?, true, ?, ?)",
+            workspace,
+            workspace.toString(),
+            organization,
+            group,
+          )
+          ctx.execute("INSERT INTO actor_definition(id, name, actor_type) VALUES (?, 'test', 'destination')", definition)
+          ctx.execute(
+            "INSERT INTO actor(id, workspace_id, actor_definition_id, name, configuration, actor_type) VALUES (?, ?, ?, 'test', '{}'::jsonb, 'destination')",
+            destination,
+            workspace,
+            definition,
+          )
+          ctx.execute(
+            "INSERT INTO secret_storage(id, scope_type, scope_id, descriptor, storage_type, created_by, updated_by) VALUES (?, 'workspace', ?, 'test', 'local_testing', ?, ?)",
+            storageId,
+            workspace,
+            userId,
+            userId,
+          )
+          if (managed) {
+            val sourceDefinition = UUID.randomUUID()
+            val source = UUID.randomUUID()
+            ctx.execute("INSERT INTO actor_definition(id, name, actor_type) VALUES (?, 'source', 'source')", sourceDefinition)
+            ctx.execute(
+              """INSERT INTO actor(id, workspace_id, actor_definition_id, name, configuration, actor_type)
+               VALUES (?, ?, ?, 'source', '{"__credential_admission":{}}'::jsonb, 'source')""",
+              source,
+              workspace,
+              sourceDefinition,
+            )
+            ctx.execute(
+              """INSERT INTO connection(id, source_id, destination_id, name, namespace_definition, catalog, status)
+               VALUES (?, ?, ?, 'managed', 'source', '{}'::jsonb, 'active')""",
+              UUID.randomUUID(),
+              source,
+              destination,
+            )
+          }
+          ctx.connectionResult { it.metaData.url }
+        }
+
+      ApplicationContext
+        .builder()
+        .packages("io.micronaut", "io.airbyte.data.repositories", "io.airbyte.data.services.impls.data")
+        .properties(
+          mapOf(
+            "datasources.config.url" to jdbc,
+            "datasources.config.username" to "docker",
+            "datasources.config.password" to "docker",
+            "datasources.config.driver-class-name" to "org.postgresql.Driver",
+            "datasources.config.dialect" to "POSTGRES",
+            "datasources.config.maximum-pool-size" to 1,
+            "datasources.config.connection-timeout" to 1500,
+          ),
+        ).start()
+        .use { context ->
+          @Suppress("UNCHECKED_CAST")
+          val transactions = context.getBean(TransactionOperations::class.java, Qualifiers.byName("config")) as TransactionOperations<Connection>
+          val datasource = context.getBean(DataSource::class.java, Qualifiers.byName("config"))
+          val rawDatasource = (datasource as? DelegatingDataSource)?.targetDataSource ?: datasource
+          val legacyDatabase = Database(DSL.using(rawDatasource, SQLDialect.POSTGRES))
+          val native =
+            DestinationServiceJooqImpl(
+              legacyDatabase,
+              mockk(relaxed = true),
+              mockk(),
+              actorDefinitionVersionUpdater,
+              mockk(relaxed = true),
+              ActorServicePaginationHelper(legacyDatabase),
+              transactions,
+            )
+          destinationService =
+            object : DestinationService by native {
+              override fun getStandardDestinationDefinition(destinationDefinitionId: UUID) = standardDestinationDefinition
+            }
+
+          destinationDefinitionVersion.withSpec(
+            ConnectorSpecification().withConnectionSpecification(
+              Jsons.deserialize(
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "apiKey": {"type": "string", "airbyte_secret": true},
+                    "hostname": {"type": "string"}
+                  },
+                  "required": ["apiKey", "hostname"]
+                }
+                """.trimIndent(),
+              ),
+            ),
+          )
+          val payload = Jsons.jsonNode(mapOf("apiKey" to "fixture-only", "hostname" to "test.example.invalid"))
+          every { configurationUpdate.destination(destination, "updated", payload) } answers {
+            native.getDestinationConnection(destination).withName("updated").withConfiguration(payload)
+          }
+          every { actorDefinitionVersionHelper.getDestinationVersion(any(), workspace, destination) } returns destinationDefinitionVersion
+          every {
+            actorDefinitionVersionHelper.getDestinationVersionWithOverrideStatus(any(), workspace, destination)
+          } returns destinationDefinitionVersionWithOverrideStatus
+          every { oAuthConfigSupplier.maskDestinationOAuthParameters(definition, workspace, payload, any()) } returns payload
+          every { workspaceHelper.getOrganizationForWorkspace(workspace) } returns organization
+          every { currentUserService.getCurrentUserIdIfExists() } returns Optional.empty()
+          every { secretsProcessor.prepareSecretsForOutput(any(), any()) } returns emptyObject()
+          actorDefinitionHandlerHelper = mockk()
+          every { actorDefinitionHandlerHelper.getVersionBreakingChanges(any()) } returns Optional.empty()
+
+          val storage = mockk<SecretStorage>()
+          every { storage.id } returns SecretStorageId(storageId)
+          every { secretStorageService.getByWorkspaceId(WorkspaceId(workspace)) } returns storage
+          val persistence = NoOpSecretPersistence()
+          every { secretPersistenceService.getPersistenceFromWorkspaceId(WorkspaceId(workspace)) } returns persistence
+          val flags = mockk<FeatureFlagClient>(relaxed = true)
+          every { flags.boolVariation(ReadSecretReferenceIdsInConfigs, any()) } returns true
+          val metric = mockk<MetricClient>(relaxed = true)
+          secretsRepositoryWriter = SecretsRepositoryWriter(persistence, metric)
+          val referenceRows = context.getBean(SecretReferenceServiceDataImpl::class.java)
+          secretReferenceService =
+            SecretReferenceService(
+              referenceRows,
+              context.getBean(SecretConfigServiceDataImpl::class.java),
+              flags,
+              workspaceHelper,
+              secretPersistenceService,
+              mockk(),
+              metric,
+            )
+
+          createDestinationHandler(Configs.AirbyteEdition.COMMUNITY).updateDestination(
+            DestinationUpdate(destinationId = destination, name = "updated", connectionConfiguration = payload),
+            allowManagedDestination = managed,
+          )
+          val saved = native.getDestinationConnection(destination)
+          Assertions.assertEquals("updated", saved.name)
+          val referenceId =
+            UUID.fromString(
+              saved.configuration
+                .path("apiKey")
+                .path("_secret_reference_id")
+                .asText(),
+            )
+          Assertions.assertEquals(
+            referenceId,
+            referenceRows
+              .listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination)
+              .single()
+              .id.value,
+          )
+        }
+    }
+  }
 
   companion object {
     private const val API_KEY_FIELD = "apiKey"

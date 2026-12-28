@@ -528,12 +528,15 @@ class DestinationHandler
       val maskedConfig = oAuthConfigSupplier.maskDestinationOAuthParameters(destinationDefinitionId, workspaceId, configurationJson, spec)
       val secretStorageId = Optional.ofNullable(secretStorageService.getByWorkspaceId(WorkspaceId(workspaceId))).map { obj -> obj.id.value }
 
+      val priorConfiguration by lazy {
+        if (expectedRevision == null) null else getPersistedConfigWithSecretReferences(destinationId, workspaceId)
+      }
       val validatedConfig =
         validateSecretCoordinateInput(
           maskedConfig,
           spec.connectionSpecification,
           secretStorageId.map { SecretStorageId(it) }.orElse(null),
-        ) { getPersistedConfigWithSecretReferences(destinationId, workspaceId) }
+        ) { priorConfiguration }
 
       val destinationConnection =
         DestinationConnection()
@@ -556,9 +559,33 @@ class DestinationHandler
           emptySet()
         }
 
+      // Resolve config-database reads before taking the actor write lock. The guarded
+      // write only prepares secret material and writes transaction-scoped reference rows.
+      val previous = priorConfiguration
+      val secretPersistence = secretPersistenceService.getPersistenceFromWorkspaceId(WorkspaceId(workspaceId))
+      val rawConfig =
+        processConfigSecrets(
+          validatedConfig,
+          spec.connectionSpecification,
+          secretStorageId.map { SecretStorageId(it) }.orElse(null),
+        )
+      val userId = if (secretStorageId.isPresent) currentUserService.getCurrentUserIdIfExists().map(::UserId).orElse(null) else null
+
       var reprocessedConfig: ConfigWithProcessedSecrets? = null
       val prepareConfiguration = {
-        var updatedConfig: JsonNode = persistConfigRawSecretValues(validatedConfig, secretStorageId, workspaceId, spec, destinationId, isDraft)
+        var updatedConfig =
+          if (previous == null) {
+            secretsRepositoryWriter.createFromConfig(workspaceId, rawConfig, secretPersistence)
+          } else {
+            secretsRepositoryWriter.updateFromConfig(
+              workspaceId,
+              previous,
+              rawConfig,
+              spec.connectionSpecification,
+              secretPersistence,
+              validateAsPartial = isDraft,
+            )
+          }
 
         if (secretStorageId.isPresent) {
           val processed =
@@ -574,7 +601,7 @@ class DestinationHandler
                 processed,
                 ActorId(destinationId),
                 SecretStorageId(secretStorageId.get()),
-                currentUserService.getCurrentUserIdIfExists().map { obj -> UserId(obj) }.orElse(null),
+                userId,
               ).value
         }
 
@@ -615,55 +642,6 @@ class DestinationHandler
         .map { destination ->
           secretReferenceService.getConfigWithSecretReferences(ActorId(destinationId), destination.configuration, WorkspaceId(workspaceId))
         }.orElse(null)
-
-    /**
-     * Persists raw secret values for the given config. Creates or updates depending on whether a prior
-     * config exists.
-     *
-     * @return new config with secret values replaced with secret coordinate nodes.
-     */
-    private fun persistConfigRawSecretValues(
-      config: JsonNode,
-      secretStorageId: Optional<UUID>,
-      workspaceId: UUID,
-      spec: ConnectorSpecification,
-      destinationId: UUID,
-      isDraft: Boolean,
-    ): JsonNode {
-      val secretPersistence = secretPersistenceService.getPersistenceFromWorkspaceId(WorkspaceId(workspaceId))
-      val processedConfig =
-        processConfigSecrets(
-          config,
-          spec.connectionSpecification,
-          secretStorageId.map { obj -> SecretStorageId(obj) }.orElse(null),
-        )
-      val previousConfig =
-        destinationService
-          .getDestinationConnectionIfExists(destinationId)
-          .map { obj: DestinationConnection -> obj.configuration }
-      if (previousConfig.isPresent) {
-        val priorConfigWithSecretReferences =
-          secretReferenceService.getConfigWithSecretReferences(
-            ActorId(destinationId),
-            previousConfig.get(),
-            WorkspaceId(workspaceId),
-          )
-        return secretsRepositoryWriter.updateFromConfig(
-          workspaceId,
-          priorConfigWithSecretReferences,
-          processedConfig,
-          spec.connectionSpecification,
-          secretPersistence,
-          validateAsPartial = isDraft,
-        )
-      } else {
-        return secretsRepositoryWriter.createFromConfig(
-          workspaceId,
-          processedConfig,
-          secretPersistence,
-        )
-      }
-    }
 
     @JvmOverloads
     fun buildDestinationRead(
