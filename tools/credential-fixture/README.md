@@ -1,66 +1,20 @@
-# Credential fixture
+# Credential qualification and fixture tooling
 
-`fixture.py` is a stand-in for the connection owner’s batch admission, the account data endpoints, and the parts of Gmail that the Gmail
-connector uses. It holds made-up accounts (`bindings.example.json`), hands out short-lived access and
-records each call, so tests can check what Airbyte did. It is for local use only.
+`e2e/inventory.py` measures the small fixture catalogue using persisted connector specifications and published artifacts. Its default output is a candidate inventory for review. `--runtime-only` emits a runtime bootstrap file with zero approved connectors. `--approve-fixture` explicitly generates an approved inventory for the isolated fixture. The joint fixture uses the real Account workload RPC and data listener.
 
-```bash
-python3 tools/credential-fixture/test_fixture.py
-```
+The Python CDK qualifier emits a typed version 1 JSON candidate with `status: "candidate"`, `profile`, `connector`, optional `runtime`, `evidence`, and `selectors`. Profile hashes include typed defaults and canonically ordered object keys. Approval IDs use the profile ID followed by the first 12 hex characters of the canonical connector payload digest, omitting `approvalId` and absent or empty optional runtime fields. The CDK and Platform share the [golden vectors](../../airbyte-domain/services/src/test/resources/credentials/cq-version-1-golden.json).
 
-## Proving it through Airbyte
-
-`e2e/` runs a separate Airbyte in its own kind cluster, with the fixture emulating the owner and Account. The proof registers each authorized
-connection with its persisted source, independently observes actual workload identity and pinned
-release evidence from the test database, and settles on terminal status. Airbyte cannot open or end
-individual attempts. The fixture-only control endpoints must never be deployed.
-
-1. Build the service images and tag each one `airbyte/<service>:credentials-e2e`
-   (`./gradlew :oss:airbyte-<service>:dockerCopyDistribution`, then
-   `docker build -f airbyte-<service>/Dockerfile airbyte-<service>/build/airbyte/docker`).
-2. Build the shared runtime from the Python CDK's `Dockerfile` and tag it
-   `cherragon/source-declarative-manifest:7.53.100-r3`, or name another tag in `RUNTIME_IMAGE`.
-   Connectors keep their published images. A source that renews tokens runs its own manifest on this one.
-3. Start it. The first install approves only the runtime, because Airbyte has no specifications to measure yet:
+Validate one candidate without registering or activating it:
 
 ```bash
-tools/credential-fixture/e2e/up.sh <work-dir>
+./gradlew :oss:airbyte-domain:services:validateCredentialCandidate -PcredentialCandidateFile=/path/to/candidate.json
 ```
 
-4. Select the connector releases, measure and approve them, and install again with those approvals:
-
-```bash
-python3 tools/credential-fixture/e2e/prove.py <work-dir> versions
-```
-
-```bash
-python3 tools/credential-fixture/e2e/inventory.py <work-dir>
-```
-
-```bash
-tools/credential-fixture/e2e/up.sh <work-dir> install
-```
-
-5. Select the releases again, because each install puts a connector that no source uses yet back on Airbyte's
-   default release, and then run the scenarios:
-
-```bash
-python3 tools/credential-fixture/e2e/prove.py <work-dir> versions
-```
-
-```bash
-python3 tools/credential-fixture/e2e/prove.py <work-dir>
-```
-
-Gmail runs as release 0.0.52 with the `gmail.token.top-level` profile. Later releases choose their login with a
-`SelectiveAuthenticator`, and the shared runtime does not accept those.
-
-`up.sh` describes how to remove everything again.
+Operator-approved activation uses the existing runtime inventory. A version 1 approved inventory has `schemaVersion: 1` and `status: "approved"`; unversioned deployed inventories remain readable. Candidate artifacts are rejected at activation. Review fixture and provider evidence before copying exact connector and runtime entries into the approved inventory and supplying the matching profiles. Keep the previous approved file for rollback.
 
 ## Exact runtime approval (descriptor v2)
 
-Set
-`CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` to a JSON document with two lists:
+Use `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` for a bounded JSON file or the legacy `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY` for inline JSON. Configure one input. The document has two lists:
 
 * `releases`: `releaseId`, `major`, `version` (plain CDK semver), `repository`
   (explicit registry), `digest` (OCI manifest digest).
@@ -71,13 +25,12 @@ Set
   `authenticators` (a mapping from resolved JSON Pointer to the authenticator type).
   Material profiles must not select a shared runtime.
 
-Any other key is refused. Connectors from the Connector Builder cannot be approved, so they cannot use a connected account.
+Unknown members are refused. Connectors from the Connector Builder cannot be approved, so they cannot use a connected account.
 
 IDs cannot be reused for altered artifacts or changed credential profiles. All managed workload selections also pin the database-owned source configuration revision and resolved secret coordinates; a changed configuration requires a new owner-provisioned source. Remove/change approvals to refuse old queued
 work, then enqueue new work explicitly. The upstream default-by-major records are not
 modified by this inventory. Standard connectors continue to use the existing path.
 The isolated proof installs `<work-dir>/inventory.json`, which `e2e/inventory.py` measures.
-Name another file in `CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE` to use that instead.
 The installer checks its loaded runtime's digest against that inventory; source and
 runtime manifest digests must be measured rather than invented.
 
@@ -88,7 +41,7 @@ runtime_release_id, runtime_version, manifest_sha256, credential_ref, authentica
 `oauth` holds the single-attempt data endpoint, tenant/workspace/attempt IDs,
 short-lived capability, expiry and optional CA path. No capability appears in the
 queued selection. The CDK will not infer permission from a config placeholder.
-Custom/dynamic components, selective/compound/unqualified auth bindings, session
+Selected branches use the resolved leaf JSON Pointer, including `/authenticator/authenticators/<option>`, and the matching concrete type. The profile digest pins the selector value, and each requester approves one leaf. Custom and dynamic components, unqualified auth bindings, session
 query/body injection, API-key query/body injection, single-use updater and client
 credential/profile assertion grants are not qualified for the shared token adapter.
 Approved simple bearer and header API-key/session forms preserve header formatting.

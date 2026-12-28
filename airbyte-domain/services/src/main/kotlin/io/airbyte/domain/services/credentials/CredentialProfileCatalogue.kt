@@ -254,7 +254,7 @@ class CredentialProfileCatalogue
         return profiles
       }
 
-      private fun validate(profile: CredentialProfile) {
+      internal fun validate(profile: CredentialProfile) {
         require(profile.secretFields.isNotEmpty()) { "Credential profile ${profile.id} has no secret fields" }
         require(profile.expectedMaterialFields.all { (field, part) -> profile.secretFields[field] == part }) {
           "Credential profile ${profile.id} checks a material field it does not supply"

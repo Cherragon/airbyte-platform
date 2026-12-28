@@ -21,7 +21,7 @@ import java.util.UUID
 class CredentialBindingServiceTest {
   private val service = CredentialBindingService(ENABLED, catalogue())
   private val binding = CredentialBindingRequest(BINDING, "postgres.login")
-  private val context = CredentialAdmissionContext(ACCOUNT, UUID(9, 9), POSTGRES, mapOf("login" to BINDING), emptyMap())
+  private val context = CredentialSourceContext(ACCOUNT, UUID(9, 9), POSTGRES, mapOf("login" to BINDING), emptyMap())
 
   private fun config() =
     Jsons.jsonNode(
@@ -55,7 +55,7 @@ class CredentialBindingServiceTest {
     )
     assertEquals(
       "reader",
-      CredentialAdmissionContext
+      CredentialSourceContext
         .read(stored)
         .expectedMaterial
         .getValue(binding.profileId)

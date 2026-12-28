@@ -90,14 +90,17 @@ airbyte:
       signature-secret: ${AB_JWT_SIGNATURE_SECRET:}
   credential-authority:
     enabled: ${CREDENTIAL_AUTHORITY_ENABLED:false}
-    control-url: ${CREDENTIAL_AUTHORITY_CONTROL_URL:}
-    control-token: ${CREDENTIAL_AUTHORITY_CONTROL_TOKEN:}
-    control-ca-file: ${CREDENTIAL_AUTHORITY_CONTROL_CA_FILE:}
+    account-rpc-url: ${AIRBYTE_ACCOUNT_RPC_URL:}
+    account-workload-token: ${AIRBYTE_ACCOUNT_WORKLOAD_TOKEN:}
+    account-rpc-ca-file: ${AIRBYTE_ACCOUNT_RPC_CA_FILE:}
+    account-deployment-epoch: ${AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH:}
+    account-attempt-lease: ${AIRBYTE_ACCOUNT_ATTEMPT_LEASE:PT30M}
     data-url: ${CREDENTIAL_AUTHORITY_DATA_URL:}
     ca-file: ${CREDENTIAL_AUTHORITY_CA_FILE:}
     allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}
     profiles-file: ${CREDENTIAL_AUTHORITY_PROFILES_FILE:}
     runtime-inventory: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY:}
+    runtime-inventory-file: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE:}
   secret:
     persistence: "no_op"
   cloud:

@@ -10,6 +10,9 @@ dependencies {
   implementation(libs.bundles.micronaut.annotation)
   implementation(libs.bundles.jackson)
   implementation(libs.jooq)
+  implementation(libs.grpc.netty.shaded)
+  implementation(libs.grpc.protobuf)
+  implementation(libs.grpc.stub)
   implementation(libs.micronaut.cache.caffeine)
   implementation(libs.bundles.micronaut.data.jdbc)
   implementation(project(":oss:airbyte-config:config-models"))
@@ -28,4 +31,12 @@ dependencies {
 
   testImplementation(libs.mockk)
   testImplementation(libs.assertj.core)
+}
+
+tasks.register<JavaExec>("validateCredentialCandidate") {
+  group = "verification"
+  description = "Validate one CDK qualification candidate against the Platform artifact contract"
+  classpath = sourceSets.main.get().runtimeClasspath
+  mainClass.set("io.airbyte.domain.services.credentials.CredentialQualificationCandidate")
+  providers.gradleProperty("credentialCandidateFile").orNull?.let { args(it) }
 }

@@ -37,6 +37,7 @@ import io.airbyte.config.Permission
 import io.airbyte.config.StandardSync
 import io.airbyte.config.StandardSyncOperation
 import io.airbyte.config.StandardWorkspace
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.auth.TokenType
 import io.airbyte.data.repositories.ActorRepository
 import io.airbyte.data.repositories.ConnectionOwnersAuthorizationMetadata
@@ -238,6 +239,25 @@ class ActorConnectionRulesTest {
     every { f.data.canUseActorDefinition(DEFINITION, OWNER) } returns true
     assertDoesNotThrow { rule.authorize(f.caller, rule.readInput(arrayOf(request))) }
     verify { f.data.requireActorDefinitionType(DEFINITION, true) }
+  }
+
+  @Test
+  fun `a workspace source editor cannot provision managed credentials`() {
+    val fixture = Fixture()
+    val rule = SourceWriteRule(fixture.data, fixture.permissions)
+    val request =
+      SourceCreate(
+        sourceDefinitionId = DEFINITION,
+        connectionConfiguration = Jsons.jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to emptyMap<String, String>())),
+        workspaceId = WORKSPACE,
+        name = "managed",
+      )
+    val input = rule.readInput(arrayOf(request))
+    assertThrows(ForbiddenProblem::class.java) { rule.authorize(fixture.caller, input) }
+    val internal =
+      io.micronaut.security.authentication.Authentication
+        .build("airbyte-server", mapOf(TokenType.INTERNAL_CLIENT.toClaim()))
+    assertDoesNotThrow { rule.authorize(internal, input) }
   }
 
   @Test

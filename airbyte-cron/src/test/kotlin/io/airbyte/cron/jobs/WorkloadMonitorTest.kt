@@ -57,6 +57,7 @@ class WorkloadMonitorTest {
         timeProvider = Optional.of { _: ZoneId -> currentTime },
         deletionBatchSizeLimit = 100,
         featureFlagClient = featureFlagClient,
+        credentialLifecycle = mockk(relaxed = true),
       )
   }
 

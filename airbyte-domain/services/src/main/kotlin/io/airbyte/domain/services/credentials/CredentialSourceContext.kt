@@ -12,7 +12,7 @@ import io.airbyte.domain.models.credentials.CredentialScope
 import java.util.UUID
 
 /** Correlation supplied by the owner of the connection. It is never an authorization grant. */
-internal data class CredentialAdmissionContext(
+internal data class CredentialSourceContext(
   val account: CredentialScope,
   val connectionId: UUID,
   val definitionId: UUID,
@@ -44,7 +44,7 @@ internal data class CredentialAdmissionContext(
     private val GROUP = Regex("[A-Za-z0-9_]{1,64}")
     private val fields = setOf("tenant_id", "workspace_id", "connection_id", "definition_id", "groups", "expected_material")
 
-    fun read(config: JsonNode): CredentialAdmissionContext {
+    fun read(config: JsonNode): CredentialSourceContext {
       val node = config.path(AccountCredentialReferences.ADMISSION_CONTEXT)
       if (!node.isObject || node.fieldNames().asSequence().any { it !in fields }) rejected()
       val groups = node.path("groups")
@@ -62,7 +62,7 @@ internal data class CredentialAdmissionContext(
           if (!parts.isObject || parts.fields().asSequence().any { (_, value) -> !value.isTextual || value.asText().isBlank() }) rejected()
           profile to parts.fields().asSequence().associate { (part, value) -> part to value }
         }
-      return CredentialAdmissionContext(
+      return CredentialSourceContext(
         CredentialScope(uuid(node.path("tenant_id")), uuid(node.path("workspace_id"))),
         uuid(node.path("connection_id")),
         uuid(node.path("definition_id")),

@@ -1,26 +1,14 @@
 # Managed connector credentials and runtime
 
-Status: implemented; the joint proof with Contexts and Account is still open.
-See [delegated credential admission](delegated-credential-admission.md) for the normative
-source, workload, control and data-plane contracts.
+See [Account credentials in native Airbyte workloads](account-workload-credentials.md) for source correlation, workload preparation and recovery configuration.
 
 ## Responsibilities
 
-- The connection owner authorizes the specific knowledge connection and credential groups,
-  attaches existing binding references to a published source, admits actual CHECK/DISCOVER/READ
-  workloads and settles their attempts on terminal outcome.
-- Account owns connected accounts, secret material, token issuance and revocation. Airbyte never
-  stores provider refresh tokens, lists credentials or grants itself access.
-- Airbyte stores reference coordinates plus correlation metadata, verifies the persisted source,
-  exact approved connector/runtime release and manifest, requests a batch receipt from the owner,
-  and passes the admitted attempt to its trusted init and CDK.
-- Ordinary nonmanaged connectors remain unaffected. No per-source image rebuild or manifest patch
-  is required for qualified declarative sources. Native material uses the approved original image;
-  eligible renewable token connectors use the approved common runtime with the untouched manifest.
-- Connector profiles map credential parts to connector fields, pin allowed values and required public
-  fields, and are tied to exact release approvals. Profiles are compatibility metadata, not access grants.
-  Only one renewable credential is supported per source. Unsupported custom authentication, unqualified
-  releases and Connector Builder connectors are refused.
+- Contexts authorizes the Context connection through the existing Account attachment API and provisions approved Airbyte resources.
+- Account owns credential-use policy, custody, material access, token issuance and revocation.
+- Airbyte verifies the persisted source, connector release, profile, runtime and manifest. Airbyte establishes and settles credential attempts as its own Account workload.
+- Static material runs on the approved original connector image. Eligible renewable connectors run their unchanged manifests on the approved shared CDK runtime.
+- Profiles map material and constrain the connector's public configuration. The existing attached-use relationship authorizes Account access.
 
 ## Native JSON material
 

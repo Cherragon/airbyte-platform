@@ -35,15 +35,15 @@ internal class AirbyteCredentialAuthorityConfigOverridesTest {
     val expected =
       AirbyteCredentialAuthorityConfig(
         enabled = true,
-        controlUrl = "https://accounts.example.com",
-        controlToken = "test-control-token",
-        controlCaFile = "/etc/control-ca.pem",
+        accountRpcUrl = "https://accounts.example.com",
+        accountWorkloadToken = "test-airbyte-token",
+        accountRpcCaFile = "/etc/account-rpc-ca.pem",
         dataUrl = "https://credentials.example.com",
         caFile = "/etc/ca.pem",
         profilesFile = "/etc/profiles.yaml",
       )
     assertEquals(expected, config)
-    assertFalse("test-control-token" in config.toString())
+    assertFalse("test-airbyte-token" in config.toString())
   }
 
   @Test
@@ -54,12 +54,7 @@ internal class AirbyteCredentialAuthorityConfigOverridesTest {
 
   @Test
   fun testIncompleteSettingsAreRefused() {
-    listOf<(AirbyteCredentialAuthorityConfig) -> AirbyteCredentialAuthorityConfig>(
-      { it.copy(controlUrl = "") },
-      { it.copy(controlToken = "") },
-      { it.copy(dataUrl = "") },
-    ).forEach { change -> assertThrows(IllegalArgumentException::class.java) { change(config) } }
-    // None of it matters while the feature is off.
-    config.copy(enabled = false, controlUrl = "", controlToken = "", dataUrl = "")
+    assertThrows(IllegalArgumentException::class.java) { config.copy(dataUrl = "") }
+    config.copy(enabled = false, dataUrl = "")
   }
 }

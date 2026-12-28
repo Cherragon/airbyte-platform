@@ -151,6 +151,7 @@ import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.StatePersistence
 import io.airbyte.config.persistence.StreamGenerationRepository
 import io.airbyte.config.persistence.helper.CatalogGenerationSetter
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.repositories.WebhookConfigNotFoundException
 import io.airbyte.data.repositories.entities.ConnectionTimelineEvent
@@ -935,6 +936,13 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
       persistConnection(sync)
 
       eventRunner.update(connectionId)
+      if (connectionPatch.status == ConnectionStatus.INACTIVE &&
+        jobPersistence.getRunningJobForConnection(connectionId).isNotEmpty() &&
+        sourceService.getSourceConnection(sync.sourceId).configuration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true
+      ) {
+        val cancellation = eventRunner.startNewCancellation(connectionId)
+        check(cancellation.failingReason == null) { "Airbyte could not cancel the inactive connection's running job." }
+      }
 
       val updatedRead = buildConnectionRead(connectionId)
       log.debug { "final connectionRead: $updatedRead" }

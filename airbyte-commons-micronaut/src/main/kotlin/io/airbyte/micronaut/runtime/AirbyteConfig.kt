@@ -825,13 +825,13 @@ interface SecretsManagerConfig {
  */
 @ConfigurationProperties(CREDENTIAL_AUTHORITY_PREFIX)
 data class AirbyteCredentialAuthorityConfig(
-  /** Whether connection-scoped managed credential admission may be requested. */
+  /** Whether workloads can use Account-managed credentials. */
   val enabled: Boolean = false,
-  /** Connection owner’s admission endpoint. */
-  val controlUrl: String = "",
-  val controlToken: String = "",
-  /** PEM certificates to trust at the control address. Blank means the usual public ones. */
-  val controlCaFile: String = "",
+  val accountRpcUrl: String = "",
+  val accountWorkloadToken: String = "",
+  val accountRpcCaFile: String = "",
+  val accountDeploymentEpoch: String = "",
+  val accountAttemptLease: Duration = Duration.ofMinutes(30),
   /** Where jobs collect secrets and tokens. */
   val dataUrl: String = "",
   /** PEM certificates that jobs trust at the data address. Blank means the usual public ones. */
@@ -842,13 +842,11 @@ data class AirbyteCredentialAuthorityConfig(
   val profilesFile: String = "",
   /** Explicit, deployment-owned runtime and source release approvals as JSON. */
   val runtimeInventory: String = "",
+  val runtimeInventoryFile: String = "",
 ) {
   init {
+    require(!accountAttemptLease.isNegative && !accountAttemptLease.isZero) { "The Account attempt lease must be positive." }
     if (enabled) {
-      require(controlUrl.startsWith("https://") || (allowHttp && controlUrl.startsWith("http://"))) {
-        "$CREDENTIAL_AUTHORITY_PREFIX.control-url must be an admission endpoint"
-      }
-      require(controlToken.isNotBlank()) { "$CREDENTIAL_AUTHORITY_PREFIX.control-token is required" }
       require(dataUrl.startsWith("https://") || (allowHttp && dataUrl.startsWith("http://"))) {
         "$CREDENTIAL_AUTHORITY_PREFIX.data-url must be an HTTPS address"
       }
@@ -856,7 +854,8 @@ data class AirbyteCredentialAuthorityConfig(
   }
 
   override fun toString(): String =
-    "AirbyteCredentialAuthorityConfig(enabled=$enabled, controlUrl=$controlUrl, controlToken=${controlToken.mask()}, dataUrl=$dataUrl)"
+    "AirbyteCredentialAuthorityConfig(enabled=$enabled, accountRpcUrl=$accountRpcUrl, " +
+      "accountWorkloadToken=${accountWorkloadToken.mask()}, dataUrl=$dataUrl)"
 }
 
 @ConfigurationProperties(SECRET_PREFIX)

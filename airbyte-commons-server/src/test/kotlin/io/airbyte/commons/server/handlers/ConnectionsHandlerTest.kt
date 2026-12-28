@@ -127,6 +127,7 @@ import io.airbyte.commons.server.services.CatalogDiffService
 import io.airbyte.commons.server.support.CurrentUserService
 import io.airbyte.commons.server.validation.CatalogValidator
 import io.airbyte.commons.server.validation.ValidationError
+import io.airbyte.commons.temporal.ManualOperationResult
 import io.airbyte.config.ActorCatalog
 import io.airbyte.config.ActorCatalogWithUpdatedAt
 import io.airbyte.config.ActorDefinitionVersion
@@ -187,6 +188,7 @@ import io.airbyte.config.persistence.StatePersistence
 import io.airbyte.config.persistence.StreamGenerationRepository
 import io.airbyte.config.persistence.domain.Generation
 import io.airbyte.config.persistence.helper.CatalogGenerationSetter
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.config.secrets.JsonSecretsProcessor
 import io.airbyte.config.secrets.SecretsRepositoryReader
 import io.airbyte.config.secrets.SecretsRepositoryWriter
@@ -458,6 +460,7 @@ internal class ConnectionsHandlerTest {
         .withBreakingChange(false)
 
     jobPersistence = mockk(relaxUnitFun = true)
+    every { jobPersistence.getRunningJobForConnection(any()) } returns emptyList()
     streamRefreshesHandler = mockk(relaxUnitFun = true)
     catalogService = mockk(relaxUnitFun = true)
     uuidGenerator = mockk(relaxUnitFun = true)
@@ -2924,6 +2927,28 @@ internal class ConnectionsHandlerTest {
         assertEquals(expectedRead, actualConnectionRead)
         verify { connectionService.writeStandardSync(expectedPersistedSync) }
         verify { eventRunner.update(connectionUpdate.connectionId) }
+      }
+
+      @Test
+      fun `disabling a managed connection cancels the active native job and keeps the configured schedule`() {
+        source.configuration = jsonNode(mapOf(AccountCredentialReferences.ADMISSION_CONTEXT to emptyMap<String, String>()))
+        every { sourceService.getSourceConnection(sourceId) } returns source
+        every { connectionService.getStandardSync(connectionId) } returns standardSync
+        every { jobPersistence.getRunningJobForConnection(connectionId) } returns listOf(mockk<Job>())
+        every { eventRunner.startNewCancellation(connectionId) } returns ManualOperationResult(jobId = 1L)
+
+        val scheduleData = apiPojoConverters.internalToConnectionRead(standardSync).scheduleData
+        val update = ConnectionUpdate(connectionId = connectionId, status = ConnectionStatus.INACTIVE)
+        val read = connectionsHandler.updateConnection(update, null, false)
+
+        assertEquals(ConnectionStatus.INACTIVE, read.status)
+        assertEquals(ConnectionScheduleType.BASIC, read.scheduleType)
+        assertEquals(scheduleData, read.scheduleData)
+        io.mockk.verifyOrder {
+          connectionService.writeStandardSync(match { it.status == StandardSync.Status.INACTIVE })
+          eventRunner.update(connectionId)
+          eventRunner.startNewCancellation(connectionId)
+        }
       }
 
       @Test

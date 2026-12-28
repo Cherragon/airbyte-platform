@@ -89,6 +89,12 @@ class OperationPermissions(
     throw ForbiddenProblem()
   }
 
+  /** Managed provisioners are trusted to choose the target of credentials held by Account. */
+  fun requireManagedSourceProvisioner(caller: Authentication) {
+    if (!securityEnabled) throw ForbiddenProblem()
+    requireGlobal(caller, setOf(AuthRoleConstants.ADMIN), setOf(OperationCaller.INTERNAL_CLIENT, OperationCaller.USER))
+  }
+
   fun requireDataplaneIdentity(
     caller: Authentication,
     serviceAccountId: UUID,

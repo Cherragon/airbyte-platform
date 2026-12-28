@@ -54,8 +54,7 @@ private val profileHashes =
 internal val ENABLED =
   AirbyteCredentialAuthorityConfig(
     enabled = true,
-    controlUrl = "https://authority/control/v1",
-    controlToken = "token",
+    accountDeploymentEpoch = UUID(8, 8).toString(),
     dataUrl = "https://authority",
     runtimeInventory =
       """

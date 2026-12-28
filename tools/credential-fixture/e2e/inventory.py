@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Measures the exact releases that the proof uses, and writes them as approvals.
+"""Measures exact releases for operator review.
 
-Usage: inventory.py <work-dir> [--runtime-only]
+Usage: inventory.py <work-dir> [--runtime-only | --approve-fixture]
 
-Reads the runtime from up.sh, the specifications from the running Airbyte, and everything else from the
-published images. Writes <work-dir>/inventory.json for the next `up.sh <work-dir> install`.
+Reads the runtime pin, persisted connector specifications and original manifests. Writes
+<work-dir>/candidate-inventory.json unless the operator explicitly selects --approve-fixture.
+--runtime-only contains no connector approvals and can bootstrap the isolated fixture.
 The first install has no specifications to read yet, so --runtime-only approves just the runtime.
 
 PROFILES_FILE names another profiles file than the bundled one. RUNTIME_IMAGE is the runtime in the local Docker, unless
@@ -14,18 +15,24 @@ if its digest is the one in <work-dir>/runtime-image. AIRBYTE_NAMESPACE is where
 Needs docker, kubectl and PyYAML.
 """
 
+import argparse
 import hashlib
 import json
 import os
 import re
 import subprocess
-import sys
 import tarfile
 from pathlib import Path
 
 import yaml
 
-WORK = Path(sys.argv[1]).resolve()
+PARSER = argparse.ArgumentParser(description=__doc__)
+PARSER.add_argument("work_dir", type=Path)
+MODE = PARSER.add_mutually_exclusive_group()
+MODE.add_argument("--runtime-only", action="store_true")
+MODE.add_argument("--approve-fixture", action="store_true")
+ARGS = PARSER.parse_args()
+WORK = ARGS.work_dir.resolve()
 BUNDLED = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
 PROFILES = Path(os.environ.get("PROFILES_FILE") or BUNDLED)
 NAMESPACE = os.environ.get("AIRBYTE_NAMESPACE") or "airbyte"
@@ -69,7 +76,7 @@ print(json.dumps(found))
 
 
 def run(*command, text=None):
-    return subprocess.run(command, input=text, capture_output=True, check=True).stdout
+    return subprocess.run(command, input=text, capture_output=True, check=True, timeout=120).stdout
 
 
 def digest(value):
@@ -141,12 +148,14 @@ def main():
     pinned = (WORK / "runtime-image").read_text().strip()
     repository, version, sha = re.fullmatch(r"(.+):([\d.]+)@(sha256:[0-9a-f]{64})", pinned).groups()
     release = {"releaseId": f"cdk-{version}-{sha[7:19]}", "major": int(version.split(".")[0]), "version": version, "repository": repository, "digest": sha}
-    inventory = {"releases": [release], "connectors": []}
-    if "--runtime-only" not in sys.argv:
+    approved = ARGS.runtime_only or ARGS.approve_fixture
+    inventory = {"schemaVersion": 1, "status": "approved" if approved else "candidate", "releases": [release], "connectors": []}
+    if not ARGS.runtime_only:
         profiles = [p for p in yaml.safe_load(PROFILES.read_text()) if p["id"] in CONNECTORS]
         runtime = local_runtime(sha)
         inventory["connectors"] = [connector(p, release["releaseId"], runtime) for p in profiles]
-    (WORK / "inventory.json").write_text(json.dumps(inventory, indent=2))
+    name = "inventory.json" if approved else "candidate-inventory.json"
+    (WORK / name).write_text(json.dumps(inventory, indent=2, sort_keys=True) + "\n")
     print(json.dumps(inventory, indent=2))
 
 
