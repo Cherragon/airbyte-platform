@@ -4,6 +4,7 @@
 
 package io.airbyte.commons.server.handlers
 
+import com.fasterxml.jackson.databind.JsonNode
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.api.problems.throwable.generated.LicenseEntitlementProblem
 import io.airbyte.api.problems.throwable.generated.StateConflictProblem
@@ -1786,6 +1787,7 @@ internal class DestinationHandlerTest {
 
       ApplicationContext
         .builder()
+        .enableDefaultPropertySources(false)
         .packages("io.micronaut", "io.airbyte.data.repositories", "io.airbyte.data.services.impls.data")
         .properties(
           mapOf(
@@ -1814,9 +1816,22 @@ internal class DestinationHandlerTest {
               ActorServicePaginationHelper(legacyDatabase),
               transactions,
             )
+          var afterOlderCommit: (() -> Unit)? = null
           destinationService =
             object : DestinationService by native {
               override fun getStandardDestinationDefinition(destinationDefinitionId: UUID) = standardDestinationDefinition
+
+              override fun updateDestinationConfiguration(
+                destination: DestinationConnection,
+                expectedRevision: UUID,
+                allowManagedDestination: Boolean,
+                prepareConfiguration: () -> Unit,
+              ) {
+                native.updateDestinationConfiguration(destination, expectedRevision, allowManagedDestination, prepareConfiguration)
+                if (destination.name == "older") {
+                  requireNotNull(afterOlderCommit).invoke()
+                }
+              }
             }
 
           destinationDefinitionVersion.withSpec(
@@ -1827,6 +1842,7 @@ internal class DestinationHandlerTest {
                   "type": "object",
                   "properties": {
                     "apiKey": {"type": "string", "airbyte_secret": true},
+                    "secondaryKey": {"type": "string", "airbyte_secret": true},
                     "hostname": {"type": "string"}
                   },
                   "required": ["apiKey", "hostname"]
@@ -1836,14 +1852,14 @@ internal class DestinationHandlerTest {
             ),
           )
           val payload = Jsons.jsonNode(mapOf("apiKey" to "fixture-only", "hostname" to "test.example.invalid"))
-          every { configurationUpdate.destination(destination, "updated", payload) } answers {
-            native.getDestinationConnection(destination).withName("updated").withConfiguration(payload)
+          every { configurationUpdate.destination(destination, any(), any()) } answers {
+            native.getDestinationConnection(destination).withName(secondArg<String>()).withConfiguration(thirdArg<JsonNode>())
           }
           every { actorDefinitionVersionHelper.getDestinationVersion(any(), workspace, destination) } returns destinationDefinitionVersion
           every {
             actorDefinitionVersionHelper.getDestinationVersionWithOverrideStatus(any(), workspace, destination)
           } returns destinationDefinitionVersionWithOverrideStatus
-          every { oAuthConfigSupplier.maskDestinationOAuthParameters(definition, workspace, payload, any()) } returns payload
+          every { oAuthConfigSupplier.maskDestinationOAuthParameters(definition, workspace, any(), any()) } answers { thirdArg() }
           every { workspaceHelper.getOrganizationForWorkspace(workspace) } returns organization
           every { currentUserService.getCurrentUserIdIfExists() } returns Optional.empty()
           every { secretsProcessor.prepareSecretsForOutput(any(), any()) } returns emptyObject()
@@ -1871,7 +1887,8 @@ internal class DestinationHandlerTest {
               metric,
             )
 
-          createDestinationHandler(Configs.AirbyteEdition.COMMUNITY).updateDestination(
+          val handler = createDestinationHandler(Configs.AirbyteEdition.COMMUNITY)
+          handler.updateDestination(
             DestinationUpdate(destinationId = destination, name = "updated", connectionConfiguration = payload),
             allowManagedDestination = managed,
           )
@@ -1910,6 +1927,39 @@ internal class DestinationHandlerTest {
           Assertions.assertEquals(revision, afterFailure.configurationRevision())
           Assertions.assertEquals(saved.configuration, afterFailure.configuration)
           Assertions.assertEquals(reference, referenceRows.listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination).single())
+
+          val newerPayload =
+            Jsons.jsonNode(mapOf("apiKey" to "new-primary", "secondaryKey" to "new-secondary", "hostname" to "test.example.invalid"))
+          afterOlderCommit = {
+            handler.updateDestination(
+              DestinationUpdate(destinationId = destination, name = "newer", connectionConfiguration = newerPayload),
+              allowManagedDestination = managed,
+            )
+          }
+          handler.updateDestination(
+            DestinationUpdate(destinationId = destination, name = "older", connectionConfiguration = payload),
+            allowManagedDestination = managed,
+          )
+
+          val newer = native.getDestinationConnection(destination)
+          Assertions.assertEquals("newer", newer.name)
+          val referencesByPath =
+            referenceRows.listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination).associateBy { it.hydrationPath }
+          Assertions.assertEquals(setOf("$.apiKey", "$.secondaryKey"), referencesByPath.keys)
+          for (field in listOf("apiKey", "secondaryKey")) {
+            val persistedId =
+              newer.configuration
+                .path(field)
+                .path("_secret_reference_id")
+                .asText()
+            Assertions.assertEquals(
+              referencesByPath
+                .getValue("$." + field)
+                .id.value
+                .toString(),
+              persistedId,
+            )
+          }
         }
     }
   }
