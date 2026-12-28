@@ -7,8 +7,9 @@ Reads the runtime from up.sh, the specifications from the running Airbyte, and e
 published images. Writes <work-dir>/inventory.json for the next `up.sh <work-dir> install`.
 The first install has no specifications to read yet, so --runtime-only approves just the runtime.
 
-PROFILES_FILE names another profiles file than the bundled one. RUNTIME_IMAGE is the local tag of the runtime, unless it
-is the one that e2e/up.sh builds. Either is used only if its digest is the one that up.sh pinned.
+PROFILES_FILE names another profiles file than the bundled one. RUNTIME_IMAGE is the runtime in the local Docker, unless
+it is the one that e2e/up.sh builds: a tag, or <repository>@<digest> after pulling a published one. Either is used only
+if its digest is the one in <work-dir>/runtime-image. AIRBYTE_NAMESPACE is where Airbyte runs, if not in "airbyte".
 
 Needs docker, kubectl and PyYAML.
 """
@@ -27,6 +28,7 @@ import yaml
 WORK = Path(sys.argv[1]).resolve()
 BUNDLED = Path(__file__).parents[3] / "airbyte-domain/services/src/main/resources/credential-profiles.yaml"
 PROFILES = Path(os.environ.get("PROFILES_FILE") or BUNDLED)
+NAMESPACE = os.environ.get("AIRBYTE_NAMESPACE") or "airbyte"
 RUNTIMES = [os.environ.get("RUNTIME_IMAGE"), "cherragon/source-declarative-manifest:e2e-trust"]
 # Each profile that the proof uses, with the release that it is approved for.
 CONNECTORS = {
@@ -88,9 +90,15 @@ def manifest_digest(image):
     return found
 
 
+def registry_digests(image):
+    """The digests under which Docker pulled the image. `docker save` does not keep them."""
+    found = subprocess.run(["docker", "image", "inspect", image, "--format", "{{json .RepoDigests}}"], capture_output=True)
+    return [name.partition("@")[2] for name in json.loads(found.stdout.strip() or "[]")]
+
+
 def local_runtime(sha):
     for image in filter(None, RUNTIMES):
-        if manifest_digest(image) == sha:
+        if sha in registry_digests(image) or manifest_digest(image) == sha:
             return image
     raise SystemExit(f"No local image is the pinned runtime {sha}. Set RUNTIME_IMAGE to its tag.")
 
@@ -98,7 +106,7 @@ def local_runtime(sha):
 def spec_of(image):
     repository, tag = image.split(":")
     query = f"SELECT spec FROM actor_definition_version WHERE docker_repository = '{repository}' AND docker_image_tag = '{tag}'"
-    kubectl = ["kubectl", "--kubeconfig", str(WORK / "kubeconfig"), "-n", "airbyte", "exec", "airbyte-db-0", "--"]
+    kubectl = ["kubectl", "--kubeconfig", str(WORK / "kubeconfig"), "-n", NAMESPACE, "exec", "airbyte-db-0", "--"]
     rows = run(*kubectl, "psql", "-U", "airbyte", "-d", "db-airbyte", "-Atc", query).decode().splitlines()
     if len(rows) != 1:
         raise SystemExit(f"Airbyte has {len(rows)} versions for {image}. Run `prove.py <work-dir> versions` first.")
