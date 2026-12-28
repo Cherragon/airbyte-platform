@@ -831,7 +831,7 @@ data class AirbyteCredentialAuthorityConfig(
   val accountWorkloadToken: String = "",
   val accountRpcCaFile: String = "",
   val accountDeploymentEpoch: String = "",
-  val accountAttemptLease: Duration = Duration.ofMinutes(30),
+  val accountAttemptLease: Duration? = null,
   /** Where jobs collect secrets and tokens. */
   val dataUrl: String = "",
   /** PEM certificates that jobs trust at the data address. Blank means the usual public ones. */
@@ -844,8 +844,11 @@ data class AirbyteCredentialAuthorityConfig(
   val runtimeInventory: String = "",
   val runtimeInventoryFile: String = "",
 ) {
+  val attemptLease: Duration
+    get() = accountAttemptLease ?: Duration.ofMinutes(30)
+
   init {
-    require(!accountAttemptLease.isNegative && !accountAttemptLease.isZero) { "The Account attempt lease must be positive." }
+    require(!attemptLease.isNegative && !attemptLease.isZero) { "The Account attempt lease must be positive." }
     if (enabled) {
       require(dataUrl.startsWith("https://") || (allowHttp && dataUrl.startsWith("http://"))) {
         "$CREDENTIAL_AUTHORITY_PREFIX.data-url must be an HTTPS address"

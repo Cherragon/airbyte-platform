@@ -1,0 +1,25 @@
+# Replace the host and the Helm release prefix in the backend service name.
+# Apply to the Airbyte namespace on an ingress controller reachable by Contexts.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: airbyte-workload-read
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+spec:
+  ingressClassName: nginx
+  tls:
+    - hosts: [airbyte-workload.example.internal]
+      secretName: airbyte-workload-read-tls
+  rules:
+    - host: airbyte-workload.example.internal
+      http:
+        paths:
+          - path: /api/v1/workload/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}[^/]*$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: airbyte-workload-api-server-svc
+                port:
+                  number: 8001

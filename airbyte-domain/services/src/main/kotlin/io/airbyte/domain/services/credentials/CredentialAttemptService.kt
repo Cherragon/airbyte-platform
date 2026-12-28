@@ -121,7 +121,7 @@ class CredentialAttemptService(
         .getOrElse { throw CredentialAuthorityUnavailableException("Configure the Airbyte Account deployment epoch.") }
     val proposed =
       CredentialAttemptIntent(
-        expiresAt = Instant.now().plus(config.accountAttemptLease).toEpochMilli(),
+        expiresAt = Instant.now().plus(config.attemptLease).toEpochMilli(),
         attempts =
           requests.sortedBy { it.bindingId }.map { request ->
             AccountAttempt(

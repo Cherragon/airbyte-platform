@@ -1,0 +1,91 @@
+# Copy into deployment configuration and replace the example hosts and epoch.
+# This overlay uses Secret references for the registered Airbyte workload token.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+  hosts:
+    - host: airbyte-api.example.internal
+      paths:
+        - path: /api
+          pathType: Prefix
+          backend: server
+  tls:
+    - secretName: airbyte-api-tls
+      hosts: [airbyte-api.example.internal]
+
+server:
+  extraEnv:
+    - name: CREDENTIAL_AUTHORITY_ENABLED
+      value: "true"
+    - &data-origin
+      name: CREDENTIAL_AUTHORITY_DATA_URL
+      value: https://account-credentials.example.internal
+    - &profiles
+      name: CREDENTIAL_AUTHORITY_PROFILES_FILE
+      value: /etc/airbyte/account/profiles.yaml
+    - &inventory
+      name: CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE
+      value: /etc/airbyte/account/inventory.json
+  extraVolumes:
+    - &catalogue-volume
+      name: account-catalogue
+      configMap:
+        name: airbyte-account-catalogue
+  extraVolumeMounts:
+    - &catalogue-mount
+      name: account-catalogue
+      mountPath: /etc/airbyte/account
+      readOnly: true
+
+workloadApiServer:
+  extraEnv:
+    - name: CREDENTIAL_AUTHORITY_ENABLED
+      value: "true"
+    - *data-origin
+    - *profiles
+    - *inventory
+    - &rpc-origin
+      name: AIRBYTE_ACCOUNT_RPC_URL
+      value: https://account-rpc.example.internal
+    - &workload-token
+      name: AIRBYTE_ACCOUNT_WORKLOAD_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: airbyte-account-workload
+          key: token
+    - &rpc-ca
+      name: AIRBYTE_ACCOUNT_RPC_CA_FILE
+      value: /etc/airbyte/account-tls/rpc-ca.pem
+    - name: CREDENTIAL_AUTHORITY_CA_FILE
+      value: /etc/airbyte/account-tls/data-ca.pem
+    - name: AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH
+      value: 00000000-0000-0000-0000-000000000000
+    - name: AIRBYTE_ACCOUNT_ATTEMPT_LEASE
+      value: PT30M
+  extraVolumes:
+    - *catalogue-volume
+    - &ca-volume
+      name: account-ca
+      configMap:
+        name: airbyte-account-ca
+  extraVolumeMounts:
+    - *catalogue-mount
+    - &ca-mount
+      name: account-ca
+      mountPath: /etc/airbyte/account-tls
+      readOnly: true
+
+cron:
+  extraEnv:
+    - name: CREDENTIAL_AUTHORITY_ENABLED
+      value: "true"
+    - *data-origin
+    - *rpc-origin
+    - *workload-token
+    - *rpc-ca
+  extraVolumes:
+    - *ca-volume
+  extraVolumeMounts:
+    - *ca-mount
