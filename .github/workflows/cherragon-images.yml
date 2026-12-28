@@ -1,0 +1,90 @@
+# Publishes Cherragon's ten platform images to ghcr.io, for amd64 and arm64.
+#
+# - Only a person starts it, and only from main: Actions > Cherragon images > Run workflow.
+# - A pull request that changes the build gets the same build without the push.
+# - Every run has its own tag, so a published tag never changes.
+
+name: Cherragon images
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/cherragon-images.yml"
+      - "tools/cherragon/images.hcl"
+      - "airbyte-*/Dockerfile"
+      - "airbyte-db/db-lib/Dockerfile"
+
+permissions: {}
+
+concurrency:
+  group: cherragon-images-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  images:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write # GitHub reduces this to read for a pull request from a fork.
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Name this build
+        run: echo "TAG=${GITHUB_SHA::12}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h /
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: corretto
+          java-version: "21"
+
+      # Compiling needs Docker as well: jOOQ reads the schema from a PostgreSQL container.
+      - name: Build the applications
+        run: |
+          ./gradlew --no-scan --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx6g -Xss4m" \
+            :oss:airbyte-server:dockerCopyDistribution \
+            :oss:airbyte-workers:dockerCopyDistribution \
+            :oss:airbyte-cron:dockerCopyDistribution \
+            :oss:airbyte-bootloader:dockerCopyDistribution \
+            :oss:airbyte-workload-launcher:dockerCopyDistribution \
+            :oss:airbyte-workload-api-server:dockerCopyDistribution \
+            :oss:airbyte-container-orchestrator:dockerCopyDistribution \
+            :oss:airbyte-connector-sidecar:dockerCopyDistribution \
+            :oss:airbyte-workload-init-container:dockerCopyDistribution \
+            :oss:airbyte-db:db-lib:dockerCopyDistribution
+
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build the images without publishing
+        if: github.event_name == 'pull_request'
+        run: REVISION="$GITHUB_SHA" docker buildx bake --file tools/cherragon/images.hcl --set '*.output=type=cacheonly'
+
+      - name: Build and publish the images
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          REVISION="$GITHUB_SHA" docker buildx bake --file tools/cherragon/images.hcl --push --metadata-file images.json
+          {
+            echo "Set these in Cherragon Contexts to install this build:"
+            echo
+            echo '```'
+            echo "AIRBYTE_IMAGE_REGISTRY=ghcr.io/cherragon"
+            echo "AIRBYTE_IMAGE_TAG=$TAG"
+            echo '```'
+            echo
+            echo "| Image | Digest |"
+            echo "|---|---|"
+            jq -r 'to_entries[] | select(.value | type == "object" and has("image.name")) | "| \(.value["image.name"]) | \(.value["containerimage.digest"]) |"' images.json
+          } >> "$GITHUB_STEP_SUMMARY"
