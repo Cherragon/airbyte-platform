@@ -185,6 +185,7 @@ internal class BootloaderTest {
         actorDefinitionVersionUpdater,
         metricClient,
         actorPaginationServiceHelper,
+        configTransactions,
       )
     val sourceService =
       SourceServiceJooqImpl(
@@ -393,6 +394,7 @@ internal class BootloaderTest {
         actorDefinitionVersionUpdater,
         metricClient,
         actorServicePaginationHelper,
+        configTransactions,
       )
     val workspaceService =
       WorkspaceServiceJooqImpl(
@@ -726,6 +728,7 @@ internal class BootloaderTest {
         actorDefinitionVersionUpdater,
         metricClient,
         actorServicePaginationHelper,
+        configTransactions,
       )
     val configsDatabaseInitializationTimeoutMs = TimeUnit.SECONDS.toMillis(60L)
     val configDatabaseInitializer =

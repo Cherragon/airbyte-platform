@@ -99,6 +99,7 @@ class JooqTestDbSetupHelper : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater,
         metricClient,
         actorPaginationServiceHelper,
+        configTransactions,
       )
     this.sourceServiceJooqImpl =
       SourceServiceJooqImpl(

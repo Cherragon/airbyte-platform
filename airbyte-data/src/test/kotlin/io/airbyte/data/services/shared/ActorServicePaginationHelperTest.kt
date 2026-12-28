@@ -89,6 +89,7 @@ internal class ActorServicePaginationHelperTest : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater,
         metricClient,
         paginationHelper,
+        configTransactions,
       )
     this.connectionServiceJooqImpl = ConnectionServiceJooqImpl(database!!, configTransactions)
   }

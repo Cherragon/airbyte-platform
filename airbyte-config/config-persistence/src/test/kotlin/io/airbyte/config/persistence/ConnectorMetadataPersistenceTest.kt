@@ -116,6 +116,7 @@ internal class ConnectorMetadataPersistenceTest : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater!!,
         metricClient,
         actorServicePaginationHelper,
+        configTransactions,
       )
 
     workspaceService =

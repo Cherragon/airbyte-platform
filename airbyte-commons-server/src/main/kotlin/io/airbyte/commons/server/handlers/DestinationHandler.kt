@@ -529,7 +529,7 @@ class DestinationHandler
       val secretStorageId = Optional.ofNullable(secretStorageService.getByWorkspaceId(WorkspaceId(workspaceId))).map { obj -> obj.id.value }
 
       val priorConfiguration by lazy {
-        if (expectedRevision == null) null else getPersistedConfigWithSecretReferences(destinationId, workspaceId)
+        if (expectedRevision == null) null else getPersistedConfigWithSecretReferences(destinationId, workspaceId, expectedRevision)
       }
       val validatedConfig =
         validateSecretCoordinateInput(
@@ -594,7 +594,6 @@ class DestinationHandler
               spec.connectionSpecification,
               SecretStorageId(secretStorageId.get()),
             )
-          reprocessedConfig = processed
           updatedConfig =
             secretReferenceService
               .createAndInsertSecretReferencesWithStorageId(
@@ -603,6 +602,11 @@ class DestinationHandler
                 SecretStorageId(secretStorageId.get()),
                 userId,
               ).value
+          if (expectedRevision == null) {
+            reprocessedConfig = processed
+          } else {
+            secretReferenceService.cleanupDanglingSecretReferences(destinationId, SecretReferenceScopeType.ACTOR, processed)
+          }
         }
 
         destinationConnection.configuration = updatedConfig
@@ -629,19 +633,20 @@ class DestinationHandler
       }
     }
 
-    /**
-     * Returns the destination's currently stored config with its secret references resolved, or null
-     * when the destination does not exist yet.
-     */
     private fun getPersistedConfigWithSecretReferences(
       destinationId: UUID,
       workspaceId: UUID,
-    ): ConfigWithSecretReferences? =
-      destinationService
-        .getDestinationConnectionIfExists(destinationId)
-        .map { destination ->
-          secretReferenceService.getConfigWithSecretReferences(ActorId(destinationId), destination.configuration, WorkspaceId(workspaceId))
-        }.orElse(null)
+      expectedRevision: UUID,
+    ): ConfigWithSecretReferences {
+      val destination =
+        destinationService
+          .getDestinationConnectionIfExists(destinationId)
+          .orElseThrow { StateConflictProblem("The previous destination configuration is unavailable. Reload and retry.", null) }
+      if (destination.workspaceId != workspaceId || destination.configurationRevision() != expectedRevision) {
+        throw StateConflictProblem("The destination configuration changed. Reload and retry.", null)
+      }
+      return secretReferenceService.getConfigWithSecretReferences(ActorId(destinationId), destination.configuration, WorkspaceId(workspaceId))
+    }
 
     @JvmOverloads
     fun buildDestinationRead(

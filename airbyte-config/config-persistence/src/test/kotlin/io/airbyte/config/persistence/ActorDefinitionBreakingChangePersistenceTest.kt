@@ -106,6 +106,7 @@ internal class ActorDefinitionBreakingChangePersistenceTest : BaseConfigDatabase
           ),
           metricClient,
           actorPaginationServiceHelper,
+          configTransactions,
         ),
       )
 

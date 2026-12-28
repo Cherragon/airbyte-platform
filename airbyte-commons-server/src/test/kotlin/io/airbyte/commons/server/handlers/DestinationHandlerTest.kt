@@ -6,6 +6,7 @@ package io.airbyte.commons.server.handlers
 
 import com.fasterxml.jackson.databind.node.ObjectNode
 import io.airbyte.api.problems.throwable.generated.LicenseEntitlementProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorListFilters
 import io.airbyte.api.server.generated.models.ActorStatus
@@ -57,6 +58,7 @@ import io.airbyte.config.secrets.persistence.SecretPersistence
 import io.airbyte.data.helpers.ActorDefinitionVersionUpdater
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.services.DestinationService
+import io.airbyte.data.services.configurationRevision
 import io.airbyte.data.services.impls.data.SecretConfigServiceDataImpl
 import io.airbyte.data.services.impls.data.SecretReferenceServiceDataImpl
 import io.airbyte.data.services.impls.jooq.DestinationServiceJooqImpl
@@ -65,6 +67,7 @@ import io.airbyte.data.services.shared.DestinationConnectionWithCount
 import io.airbyte.data.services.shared.WorkspaceResourceCursorPagination
 import io.airbyte.db.Database
 import io.airbyte.domain.models.ActorId
+import io.airbyte.domain.models.SecretReferenceCreate
 import io.airbyte.domain.models.SecretReferenceScopeType
 import io.airbyte.domain.models.SecretStorage
 import io.airbyte.domain.models.SecretStorageId
@@ -698,6 +701,11 @@ internal class DestinationHandlerTest {
         destinationDefinitionSpecificationRead.connectionSpecification!!,
       )
     } returns newConfigWithSecretRefIds
+
+    every { destinationService.getDestinationConnectionIfExists(destinationConnection.destinationId) } returns Optional.empty()
+    Assertions.assertThrows(StateConflictProblem::class.java) { destinationHandler.updateDestination(destinationUpdate) }
+    verify(exactly = 0) { destinationService.updateDestinationConfiguration(any(), any(), any(), any()) }
+    every { destinationService.getDestinationConnectionIfExists(destinationConnection.destinationId) } returns Optional.of(destinationConnection)
 
     // ===== WHEN =====
     // Call the method under test.
@@ -1876,13 +1884,32 @@ internal class DestinationHandlerTest {
                 .path("_secret_reference_id")
                 .asText(),
             )
-          Assertions.assertEquals(
-            referenceId,
-            referenceRows
-              .listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination)
-              .single()
-              .id.value,
-          )
+          val reference = referenceRows.listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination).single()
+          Assertions.assertEquals(referenceId, reference.id.value)
+
+          val revision = requireNotNull(saved.configurationRevision())
+          val forcedFailure = IllegalStateException("Forced failure after replacing the secret reference")
+          val failure =
+            Assertions.assertThrows(IllegalStateException::class.java) {
+              native.updateDestinationConfiguration(saved, revision, managed) {
+                val replacement =
+                  referenceRows.createAndReplace(
+                    SecretReferenceCreate(
+                      secretConfigId = reference.secretConfigId,
+                      scopeType = SecretReferenceScopeType.ACTOR,
+                      scopeId = destination,
+                      hydrationPath = reference.hydrationPath,
+                    ),
+                  )
+                Assertions.assertNotEquals(reference.id, replacement.id)
+                throw forcedFailure
+              }
+            }
+          Assertions.assertSame(forcedFailure, failure)
+          val afterFailure = native.getDestinationConnection(destination)
+          Assertions.assertEquals(revision, afterFailure.configurationRevision())
+          Assertions.assertEquals(saved.configuration, afterFailure.configuration)
+          Assertions.assertEquals(reference, referenceRows.listByScopeTypeAndScopeId(SecretReferenceScopeType.ACTOR, destination).single())
         }
     }
   }

@@ -178,6 +178,7 @@ open class RepositoryTestSetup {
           actorDefinitionUpdate,
           mockk(),
           mockk(),
+          configTransactions,
         )
 
       val destinationDefinitionId = UUID.randomUUID()

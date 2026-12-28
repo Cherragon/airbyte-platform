@@ -122,6 +122,7 @@ internal class WorkspacePersistenceTest : BaseConfigDatabaseTest() {
           actorDefinitionVersionUpdater,
           metricClient,
           actorPaginationServiceHelper,
+          configTransactions,
         ),
       )
     workspacePersistence = WorkspacePersistence(database!!)

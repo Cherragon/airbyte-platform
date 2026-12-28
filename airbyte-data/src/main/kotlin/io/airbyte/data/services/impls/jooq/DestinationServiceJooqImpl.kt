@@ -67,7 +67,7 @@ class DestinationServiceJooqImpl
     actorDefinitionVersionUpdater: ActorDefinitionVersionUpdater,
     metricClient: MetricClient,
     actorPaginationServiceHelper: ActorServicePaginationHelper,
-    @param:Named("config") private val transactions: TransactionOperations<Connection>? = null,
+    @param:Named("config") private val transactions: TransactionOperations<Connection>,
   ) : DestinationService {
     private val database: ExceptionWrappingDatabase
     private val featureFlagClient: FeatureFlagClient
@@ -328,7 +328,7 @@ class DestinationServiceJooqImpl
       allowManagedDestination: Boolean,
       prepareConfiguration: () -> Unit,
     ) {
-      checkNotNull(transactions).executeWrite { status ->
+      transactions.executeWrite { status ->
         // Secret-reference repositories join this named Micronaut transaction.
         val ctx = DSL.using(status.connection, org.jooq.SQLDialect.POSTGRES)
         advanceDestinationConfigurationRevision(ctx, destination.destinationId, expectedRevision)
