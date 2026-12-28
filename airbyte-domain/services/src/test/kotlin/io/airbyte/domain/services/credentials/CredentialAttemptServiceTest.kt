@@ -9,6 +9,8 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.config.SourceConnection
 import io.airbyte.config.StandardSync
 import io.airbyte.config.secrets.AccountCredentialReferences
+import io.airbyte.config.secrets.SecretCoordinate
+import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.data.services.ActorDefinitionService
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.domain.models.credentials.CredentialAttemptRequest
@@ -30,7 +32,8 @@ import java.time.ZoneOffset
 import java.util.UUID
 
 class CredentialAttemptServiceTest {
-  private val catalogue = catalogue()
+  private val nativeReferences = mutableMapOf<String, SecretReferenceConfig>()
+  private val catalogue = catalogue(nativeReferences = { nativeReferences.toMap() })
   private val lifecycle = mockk<WorkloadCredentialAttemptLifecycle>()
   private val connections = mockk<ConnectionService>()
   private val connectionId = UUID(7, 7)
@@ -89,32 +92,40 @@ class CredentialAttemptServiceTest {
   fun `legacy adoption admits only the verified source configuration and native relationship`(
     @TempDir dir: Path,
   ) {
-    val job = sync(trusted = false)
+    val storage = UUID.randomUUID()
+    val reference = UUID.randomUUID()
+    val path = "$.ordinary_secret"
+    val coordinate = SecretCoordinate.fromFullCoordinate("airbyte_workspace_fixture_v1")
+    nativeReferences[path] = SecretReferenceConfig(coordinate, storage, reference)
+    val job = sync(trusted = false, ordinarySecret = reference)
     val saved = sources.getSourceConnection(SOURCE)
     val snapshot = dir.resolve("adoptions.json")
+    val digest =
+      LegacyManagedSourceAdoptions.exportDigest(
+        LegacyManagedSourceAdoptions.SourceExport(
+          saved.configuration,
+          mapOf(path to LegacyManagedSourceAdoptions.NativeReference(coordinate.fullCoordinate, storage, reference)),
+        ),
+      )
     java.nio.file.Files.writeString(
       snapshot,
-      Jsons.serialize(
-        listOf(
-          LegacyManagedSourceAdoptions.Entry(
-            SOURCE,
-            WORKSPACE,
-            io.airbyte.data.services.ManagedRuntimeInventory
-              .digest(saved.configuration),
-            connectionId,
-            destinationId,
-          ),
-        ),
-      ),
+      Jsons.serialize(listOf(LegacyManagedSourceAdoptions.Entry(SOURCE, WORKSPACE, digest, connectionId, destinationId))),
     )
     val adopted =
       CredentialAttemptService(ENABLED.copy(legacyAdoptionsFile = snapshot.toString()), catalogue, definitions, sources, connections, lifecycle)
     assertEquals(attemptId, adopted.open(job, listOf(loginRequest), null).single().attemptId)
+
     val wrongDestination = UUID.randomUUID()
     val changed = job.copy(inputPayload = job.inputPayload.replace(destinationId.toString(), wrongDestination.toString()))
     every { connections.getStandardSync(connectionId) } returns
       StandardSync().withSourceId(SOURCE).withDestinationId(wrongDestination).withStatus(StandardSync.Status.ACTIVE)
     assertThrows<CredentialBindingRejectedException> { adopted.open(changed, listOf(loginRequest), null) }
+
+    every { connections.getStandardSync(connectionId) } returns
+      StandardSync().withSourceId(SOURCE).withDestinationId(destinationId).withStatus(StandardSync.Status.ACTIVE)
+    nativeReferences[path] = SecretReferenceConfig(SecretCoordinate.fromFullCoordinate("changed-native-coordinate"), storage, reference)
+    val newlyQueued = sync(trusted = false, ordinarySecret = reference)
+    assertThrows<CredentialBindingRejectedException> { adopted.open(newlyQueued, listOf(loginRequest), null) }
     verify(exactly = 1) { lifecycle.open(any(), any(), any()) }
   }
 
@@ -280,18 +291,27 @@ class CredentialAttemptServiceTest {
     definition: UUID = POSTGRES,
     operation: CredentialOperation = CredentialOperation.READ,
     trusted: Boolean = true,
+    ordinarySecret: UUID? = null,
   ): CredentialJob {
     val config =
       json(
         """{"host":"db","port":5432,"username":{"_secret":"account:$BINDING/postgres.login#username"},"password": {"_secret": "account:$BINDING/postgres.login#password"}}""",
       )
+    ordinarySecret?.let {
+      (config as com.fasterxml.jackson.databind.node.ObjectNode).set<JsonNode>("ordinary_secret", json("""{"_secret_reference_id":"$it"}"""))
+    }
     val correlated = withContext(config, POSTGRES, trusted)
     val launcher = launcher(correlated, POSTGRES, null, custom)
+    val inlined =
+      catalogue.inlinedConfiguration(
+        sources.getSourceConnection(SOURCE),
+        json(launcher).path(CredentialProfileCatalogue.JOB_SELECTION),
+      )
     val actor = """"actorContext":{"actorDefinitionId":"$definition","actorId":"$SOURCE","workspaceId":"$WORKSPACE"}"""
     val input =
       when (operation) {
         CredentialOperation.READ ->
-          """{"sourceConfiguration": ${if (destination) "{}" else correlated}, "destinationConfiguration": $correlated,
+          """{"sourceConfiguration": ${if (destination) "{}" else inlined}, "destinationConfiguration": $correlated,
         "connectionContext": ${nativeConnectionContext(definition)}, "sourceLauncherConfig": $launcher}"""
         CredentialOperation.DISCOVER ->
           """{"discoverCatalogInput":{"connectionConfiguration":$correlated,$actor},"launcherConfig":$launcher}"""

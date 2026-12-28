@@ -41,3 +41,12 @@ tasks.register<JavaExec>("validateCredentialCandidate") {
   providers.gradleProperty("credentialCandidateFile").orNull?.let { args(it) }
   providers.gradleProperty("credentialRuntimeInventory").orNull?.let { args(it) }
 }
+
+
+tasks.register<JavaExec>("digestLegacyManagedSource") {
+  group = "verification"
+  description = "Hash an authoritative reference-only export for managed source cutover"
+  classpath = sourceSets.main.get().runtimeClasspath
+  mainClass.set("io.airbyte.domain.services.credentials.LegacyManagedSourceAdoptions")
+  providers.gradleProperty("legacySourceExport").orNull?.let { args(it) }
+}

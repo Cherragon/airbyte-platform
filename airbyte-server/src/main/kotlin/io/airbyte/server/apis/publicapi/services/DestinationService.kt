@@ -27,6 +27,7 @@ import io.airbyte.server.apis.publicapi.errorHandlers.ConfigClientErrorHandler
 import io.airbyte.server.apis.publicapi.helpers.toInternal
 import io.airbyte.server.apis.publicapi.mappers.DestinationReadMapper
 import io.airbyte.server.apis.publicapi.mappers.DestinationsResponseMapper
+import io.airbyte.server.auth.ManagedDestinationWriteAccess
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.micronaut.context.annotation.Secondary
 import jakarta.inject.Singleton
@@ -79,6 +80,7 @@ class DestinationServiceImpl(
   private val connectorDefinitionSpecificationHandler: ConnectorDefinitionSpecificationHandler,
   private val currentUserService: CurrentUserService,
   private val airbyteApiConfig: AirbyteApiConfig,
+  private val managedDestinationWriteAccess: ManagedDestinationWriteAccess? = null,
 ) : DestinationService {
   /**
    * Creates a destination.
@@ -170,7 +172,7 @@ class DestinationServiceImpl(
     val result =
       kotlin
         .runCatching {
-          destinationHandler.updateDestination(destinationUpdate)
+          destinationHandler.updateDestination(destinationUpdate, managedDestinationWriteAccess?.allowed() == true)
         }.onFailure {
           log.error(it) { "Error while listing connections for workspaces" }
           ConfigClientErrorHandler.handleError(it)
@@ -198,7 +200,7 @@ class DestinationServiceImpl(
     val result =
       kotlin
         .runCatching {
-          destinationHandler.partialDestinationUpdate(partialDestinationUpdate)
+          destinationHandler.partialDestinationUpdate(partialDestinationUpdate, managedDestinationWriteAccess?.allowed() == true)
         }.onFailure {
           log.error(it) { "Error while listing connections for workspaces" }
           ConfigClientErrorHandler.handleError(it)

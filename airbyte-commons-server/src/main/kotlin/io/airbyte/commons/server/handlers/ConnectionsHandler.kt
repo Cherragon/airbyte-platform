@@ -160,10 +160,12 @@ import io.airbyte.data.repositories.entities.ConnectionTimelineEventMinimal
 import io.airbyte.data.services.CatalogService
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.ConnectionTimelineEventService
+import io.airbyte.data.services.DestinationConfigurationConflict
 import io.airbyte.data.services.DestinationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.StreamStatusesService
 import io.airbyte.data.services.WorkspaceService
+import io.airbyte.data.services.configurationRevision
 import io.airbyte.data.services.shared.ConnectionAutoDisabledReason
 import io.airbyte.data.services.shared.ConnectionAutoUpdatedReason
 import io.airbyte.data.services.shared.ConnectionEvent
@@ -679,7 +681,14 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
         // TODO this is the hook for future check with catalog work
         log.info { "Entered into Dark Launch Code for Check with Catalog for connectionId $connectionId" }
       }
-      persistConnection(standardSync)
+      val managedDestinationRevision =
+        if (sourceConnection.configuration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true) {
+          destinationConnection.configurationRevision()
+            ?: throw StateConflictProblem("The managed destination revision is unavailable.", null)
+        } else {
+          null
+        }
+      persistConnection(standardSync, managedDestinationRevision)
 
       trackNewConnection(standardSync)
 
@@ -1184,9 +1193,18 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
       }
     }
 
-    private fun persistConnection(sync: StandardSync) {
+    private fun persistConnection(
+      sync: StandardSync,
+      managedDestinationRevision: UUID? = null,
+    ) {
       try {
-        connectionService.writeStandardSync(sync)
+        if (managedDestinationRevision == null) {
+          connectionService.writeStandardSync(sync)
+        } else {
+          connectionService.writeManagedStandardSync(sync, managedDestinationRevision)
+        }
+      } catch (e: DestinationConfigurationConflict) {
+        throw StateConflictProblem(e.message, null)
       } catch (e: WebhookConfigNotFoundException) {
         throw BadRequestProblem(e.message, null)
       }

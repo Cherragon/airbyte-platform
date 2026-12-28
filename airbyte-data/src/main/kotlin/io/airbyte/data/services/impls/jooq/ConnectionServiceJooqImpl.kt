@@ -164,6 +164,17 @@ class ConnectionServiceJooqImpl
       }
     }
 
+    override fun writeManagedStandardSync(
+      standardSync: StandardSync,
+      expectedDestinationRevision: UUID,
+    ) {
+      transactions.executeWrite { status ->
+        val ctx = DSL.using(status.connection, org.jooq.SQLDialect.POSTGRES)
+        advanceDestinationConfigurationRevision(ctx, standardSync.destinationId, expectedDestinationRevision)
+        writeStandardSync(standardSync, ctx)
+      }
+    }
+
     /**
      * List connections.
      *

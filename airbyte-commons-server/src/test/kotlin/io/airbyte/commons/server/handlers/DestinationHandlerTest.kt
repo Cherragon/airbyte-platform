@@ -126,6 +126,10 @@ internal class DestinationHandlerTest {
     actorDefinitionVersionHelper = mockk(relaxed = true)
     destinationService = mockk(relaxed = true)
     actorDefinitionHandlerHelper = mockk(relaxed = true)
+    every { destinationService.updateDestinationConfiguration(any(), any(), any(), any()) } answers {
+      arg<() -> Unit>(3)()
+      destinationService.writeDestinationConnectionNoSecrets(firstArg())
+    }
     actorDefinitionVersionUpdater = mockk(relaxed = true)
     workspaceHelper = mockk(relaxed = true)
     licenseEntitlementChecker = mockk(relaxed = true)
@@ -177,6 +181,7 @@ internal class DestinationHandlerTest {
         toInternalResourceRequirements(RESOURCE_ALLOCATION),
       )
 
+    destinationConnection.setAdditionalProperty("configurationRevision", UUID.randomUUID().toString())
     destinationConnectionWithCount = DestinationHelpers.generateDestinationWithCount(destinationConnection)
 
     destinationHandler = createDestinationHandler(Configs.AirbyteEdition.COMMUNITY)
@@ -703,8 +708,10 @@ internal class DestinationHandlerTest {
         destinationDefinitionVersion.spec,
       )
     }
-    // the handler writes a new connection without createdAt; the database fills it in
-    verify { destinationService.writeDestinationConnectionNoSecrets(clone(updatedDestinationWithSecretRefIds).withCreatedAt(null)) }
+    // The persisted config has no caller-side revision or creation timestamp.
+    val written = clone(updatedDestinationWithSecretRefIds).withCreatedAt(null)
+    written.additionalProperties.remove("configurationRevision")
+    verify { destinationService.writeDestinationConnectionNoSecrets(written) }
     verify {
       actorDefinitionVersionHelper.getDestinationVersion(
         standardDestinationDefinition,

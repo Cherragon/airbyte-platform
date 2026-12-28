@@ -319,7 +319,11 @@ object DbConverter {
       .withTombstone(record.get(Tables.ACTOR.TOMBSTONE))
       .withIsDraft(record.get(Tables.ACTOR.IS_DRAFT))
       .withName(record.get(Tables.ACTOR.NAME))
-      .withCreatedAt(record.get(Tables.ACTOR.CREATED_AT).toEpochSecond())
+      .also { destination ->
+        record.field(Tables.ACTOR.CONFIGURATION_REVISION)?.let { field ->
+          record.get(field)?.let { destination.setAdditionalProperty("configurationRevision", it.toString()) }
+        }
+      }.withCreatedAt(record.get(Tables.ACTOR.CREATED_AT).toEpochSecond())
       .withUpdatedAt(record.get(Tables.ACTOR.UPDATED_AT).toEpochSecond())
       .withResourceRequirements(
         if (record.get(Tables.ACTOR.RESOURCE_REQUIREMENTS) == null) {

@@ -30,6 +30,11 @@ interface ConnectionService {
 
   fun writeStandardSync(standardSync: StandardSync)
 
+  fun writeManagedStandardSync(
+    standardSync: StandardSync,
+    expectedDestinationRevision: UUID,
+  )
+
   fun listStandardSyncs(): List<StandardSync>
 
   fun listStandardSyncsUsingOperation(operationId: UUID): List<StandardSync>

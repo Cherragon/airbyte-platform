@@ -5,6 +5,7 @@
 package io.airbyte.commons.server.handlers
 
 import com.fasterxml.jackson.databind.JsonNode
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.server.generated.models.ActorListCursorPaginatedRequestBody
 import io.airbyte.api.server.generated.models.ActorStatus
 import io.airbyte.api.server.generated.models.ActorType
@@ -48,7 +49,9 @@ import io.airbyte.config.secrets.toInlined
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.helpers.ActorDefinitionVersionUpdater
 import io.airbyte.data.helpers.WorkspaceHelper
+import io.airbyte.data.services.DestinationConfigurationConflict
 import io.airbyte.data.services.DestinationService
+import io.airbyte.data.services.configurationRevision
 import io.airbyte.data.services.shared.DEFAULT_PAGE_SIZE
 import io.airbyte.data.services.shared.ResourcesQueryPaginated
 import io.airbyte.data.services.shared.buildFilters
@@ -195,7 +198,10 @@ class DestinationHandler
       }
     }
 
-    fun updateDestination(destinationUpdate: DestinationUpdate): DestinationRead {
+    fun updateDestination(
+      destinationUpdate: DestinationUpdate,
+      allowManagedDestination: Boolean = false,
+    ): DestinationRead {
       if (destinationUpdate.resourceAllocation != null && airbyteEdition == AirbyteEdition.CLOUD) {
         throw BadRequestException(String.format("Setting resource allocation is not permitted on %s", airbyteEdition))
       }
@@ -229,6 +235,8 @@ class DestinationHandler
         updatedDestination.isDraft == true,
         destinationVersion,
         destinationUpdate.resourceAllocation,
+        updatedDestination.configurationRevision() ?: throw StateConflictProblem("The destination revision is unavailable.", null),
+        allowManagedDestination,
       )
 
       // read configuration from db
@@ -238,7 +246,10 @@ class DestinationHandler
       )
     }
 
-    fun partialDestinationUpdate(partialDestinationUpdate: PartialDestinationUpdate): DestinationRead {
+    fun partialDestinationUpdate(
+      partialDestinationUpdate: PartialDestinationUpdate,
+      allowManagedDestination: Boolean = false,
+    ): DestinationRead {
       if (partialDestinationUpdate.resourceAllocation != null && airbyteEdition == AirbyteEdition.CLOUD) {
         throw BadRequestException(String.format("Setting resource allocation is not permitted on %s", airbyteEdition))
       }
@@ -277,6 +288,8 @@ class DestinationHandler
         updatedDestination.isDraft == true,
         destinationVersion,
         partialDestinationUpdate.resourceAllocation,
+        updatedDestination.configurationRevision() ?: throw StateConflictProblem("The destination revision is unavailable.", null),
+        allowManagedDestination,
       )
 
       // read configuration from db
@@ -504,6 +517,8 @@ class DestinationHandler
       isDraft: Boolean,
       destinationVersion: ActorDefinitionVersion,
       resourceRequirements: ScopedResourceRequirements?,
+      expectedRevision: UUID? = null,
+      allowManagedDestination: Boolean = false,
     ) {
       val organizationId = workspaceHelper.getOrganizationForWorkspace(workspaceId)
       licenseEntitlementChecker.ensureEntitled(organizationId, Entitlement.DESTINATION_CONNECTOR, destinationDefinitionId)
@@ -541,31 +556,44 @@ class DestinationHandler
           emptySet()
         }
 
-      var updatedConfig: JsonNode = persistConfigRawSecretValues(validatedConfig, secretStorageId, workspaceId, spec, destinationId, isDraft)
       var reprocessedConfig: ConfigWithProcessedSecrets? = null
+      val prepareConfiguration = {
+        var updatedConfig: JsonNode = persistConfigRawSecretValues(validatedConfig, secretStorageId, workspaceId, spec, destinationId, isDraft)
 
-      if (secretStorageId.isPresent) {
-        reprocessedConfig =
-          processConfigSecrets(
-            updatedConfig,
-            spec.connectionSpecification,
-            SecretStorageId(secretStorageId.get()),
-          )
-        updatedConfig =
-          secretReferenceService
-            .createAndInsertSecretReferencesWithStorageId(
-              reprocessedConfig,
-              ActorId(destinationId),
+        if (secretStorageId.isPresent) {
+          val processed =
+            processConfigSecrets(
+              updatedConfig,
+              spec.connectionSpecification,
               SecretStorageId(secretStorageId.get()),
-              currentUserService.getCurrentUserIdIfExists().map { obj -> UserId(obj) }.orElse(null),
-            ).value
+            )
+          reprocessedConfig = processed
+          updatedConfig =
+            secretReferenceService
+              .createAndInsertSecretReferencesWithStorageId(
+                processed,
+                ActorId(destinationId),
+                SecretStorageId(secretStorageId.get()),
+                currentUserService.getCurrentUserIdIfExists().map { obj -> UserId(obj) }.orElse(null),
+              ).value
+        }
+
+        destinationConnection.configuration = updatedConfig
+        Unit
+      }
+      if (expectedRevision == null) {
+        prepareConfiguration()
+        destinationService.writeDestinationConnectionNoSecrets(destinationConnection)
+      } else {
+        try {
+          destinationService.updateDestinationConfiguration(destinationConnection, expectedRevision, allowManagedDestination, prepareConfiguration)
+        } catch (e: DestinationConfigurationConflict) {
+          throw StateConflictProblem(e.message, null)
+        }
       }
 
-      destinationConnection.configuration = updatedConfig
-      destinationService.writeDestinationConnectionNoSecrets(destinationConnection)
-
-      if (reprocessedConfig != null) {
-        secretReferenceService.cleanupDanglingSecretReferences(ActorId(destinationId).value, SecretReferenceScopeType.ACTOR, reprocessedConfig)
+      reprocessedConfig?.let {
+        secretReferenceService.cleanupDanglingSecretReferences(ActorId(destinationId).value, SecretReferenceScopeType.ACTOR, it)
       }
 
       // Safe to run only after the new config is persisted above.

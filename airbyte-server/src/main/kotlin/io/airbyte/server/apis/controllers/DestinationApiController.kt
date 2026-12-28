@@ -42,6 +42,7 @@ import io.airbyte.server.auth.DestinationDeleteRule
 import io.airbyte.server.auth.DestinationReadOrWorkerRule
 import io.airbyte.server.auth.DestinationReadRule
 import io.airbyte.server.auth.DestinationWriteRule
+import io.airbyte.server.auth.ManagedDestinationWriteAccess
 import io.micronaut.http.HttpStatus
 import io.micronaut.http.annotation.Body
 import io.micronaut.http.annotation.Controller
@@ -56,6 +57,7 @@ open class DestinationApiController(
   private val destinationHandler: DestinationHandler,
   private val schedulerHandler: SchedulerHandler,
   private val destinationDiscoverService: DestinationDiscoverService,
+  private val managedDestinationWriteAccess: ManagedDestinationWriteAccess? = null,
 ) : DestinationApi {
   @ExecuteOn(AirbyteTaskExecutors.SCHEDULER)
   @AuthorizeOperation(
@@ -200,7 +202,7 @@ open class DestinationApiController(
   )
   override fun updateDestination(
     @Body destinationUpdate: DestinationUpdate,
-  ): DestinationRead = execute { destinationHandler.updateDestination(destinationUpdate) }
+  ): DestinationRead = execute { destinationHandler.updateDestination(destinationUpdate, managedDestinationWriteAccess?.allowed() == true) }
 
   @ExecuteOn(AirbyteTaskExecutors.IO)
   @Status(
@@ -233,6 +235,6 @@ open class DestinationApiController(
     if (partialDestinationUpdate.destinationId == null) {
       throw BadRequestProblem(ProblemMessageData().message("destinationId is required"))
     }
-    return execute { destinationHandler.partialDestinationUpdate(partialDestinationUpdate) }
+    return execute { destinationHandler.partialDestinationUpdate(partialDestinationUpdate, managedDestinationWriteAccess?.allowed() == true) }
   }
 }
