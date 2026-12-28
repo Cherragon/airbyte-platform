@@ -1,3 +1,5 @@
+> **Superseded where inconsistent:** implementation now follows [the revision 3 coordinated handoff](airbyte-integration-simplification/ABS-02-P-airbyte-platform-implementer.md). Retain the qualification goals and backlog; do not retain Contexts-mediated credential admission. Historical text below is preserved for traceability.
+
 # CQ-P — Qualification artifact admission and catalogue scale (implementation handoff)
 
 Status: authorized first independent feature workstream. Read [the CQ backlog](../backlog/connector-qualification.md). Coordinate with the Python CDK CQ-C implementer on `feat/connector-qualification`.
