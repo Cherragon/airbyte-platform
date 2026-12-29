@@ -1,4 +1,19 @@
 global:
+  # Reliable terminal SYNC notifications to a single machine receiver.
+  jobNotifications:
+    enabled: false
+    workspaceId: ""
+    targetId: ""
+    # The receiver URL can contain an installation secret. Reference an existing Secret.
+    secretName: ""
+    webhookUrlKey: ""
+    webhookAuthorizationKey: ""
+    kafka:
+      bootstrapServers: ""
+      topic: ""
+      securityProtocol: PLAINTEXT
+      saslMechanism: ""
+      saslJaasConfigKey: ""
   # -- Service Account name override
   serviceAccountName: &service-account-name airbyte-admin
   # -- Edition; "community" or "cloud"

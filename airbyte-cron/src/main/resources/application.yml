@@ -31,6 +31,17 @@ micronaut:
     port: 9001
 
 airbyte:
+  job-notifications:
+    enabled: ${AIRBYTE_JOB_NOTIFICATIONS_ENABLED:false}
+    workspace-id: ${AIRBYTE_JOB_NOTIFICATIONS_WORKSPACE_ID:}
+    target-id: ${AIRBYTE_JOB_NOTIFICATIONS_TARGET_ID:}
+    webhook-url: ${AIRBYTE_JOB_NOTIFICATIONS_WEBHOOK_URL:}
+    webhook-authorization: ${AIRBYTE_JOB_NOTIFICATIONS_WEBHOOK_AUTHORIZATION:}
+    kafka-bootstrap-servers: ${AIRBYTE_JOB_NOTIFICATIONS_KAFKA_BOOTSTRAP_SERVERS:}
+    kafka-topic: ${AIRBYTE_JOB_NOTIFICATIONS_KAFKA_TOPIC:}
+    kafka-security-protocol: ${AIRBYTE_JOB_NOTIFICATIONS_KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+    kafka-sasl-mechanism: ${AIRBYTE_JOB_NOTIFICATIONS_KAFKA_SASL_MECHANISM:}
+    kafka-sasl-jaas-config: ${AIRBYTE_JOB_NOTIFICATIONS_KAFKA_SASL_JAAS_CONFIG:}
   credential-authority:
     enabled: ${CREDENTIAL_AUTHORITY_ENABLED:false}
     account-rpc-url: ${AIRBYTE_ACCOUNT_RPC_URL:}
@@ -245,6 +256,7 @@ jooq:
 
 logger:
   levels:
+    org.apache.kafka: "OFF"
     com.zaxxer.hikari: ERROR
     com.zaxxer.hikari.pool: ERROR
     io.grpc: INFO

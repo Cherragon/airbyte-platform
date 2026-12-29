@@ -54,6 +54,8 @@ import io.airbyte.micronaut.runtime.AirbyteSupportEmailDomainsConfig
 import io.airbyte.micronaut.runtime.AirbyteWorkerConfig
 import io.airbyte.oauth.OAuthImplementationFactory
 import io.airbyte.persistence.job.DefaultJobCreator
+import io.airbyte.persistence.job.JobNotificationSnapshotProvider
+import io.airbyte.persistence.job.JobNotificationTarget
 import io.airbyte.persistence.job.JobNotifier
 import io.airbyte.persistence.job.JobPersistence
 import io.airbyte.persistence.job.factory.DefaultSyncJobFactory
@@ -95,6 +97,7 @@ class ApplicationBeanFactory {
     connectionService: ConnectionService,
     workspaceService: WorkspaceService,
     metricClient: MetricClient,
+    notificationTarget: JobNotificationTarget,
   ): JobNotifier =
     JobNotifier(
       webUrlHelper,
@@ -106,6 +109,7 @@ class ApplicationBeanFactory {
       trackingClient,
       actorDefinitionVersionHelper,
       metricClient,
+      notificationTarget,
     )
 
   @Singleton
@@ -116,6 +120,9 @@ class ApplicationBeanFactory {
     streamRefreshesRepository: StreamRefreshesRepository,
     airbyteWorkerConfig: AirbyteWorkerConfig,
     credentialProfiles: CredentialProfileCatalogue,
+    notificationTarget: JobNotificationTarget,
+    workspaceService: WorkspaceService,
+    webUrlHelper: WebUrlHelper,
   ): DefaultJobCreator =
     DefaultJobCreator(
       jobPersistence,
@@ -124,6 +131,7 @@ class ApplicationBeanFactory {
       streamRefreshesRepository,
       airbyteWorkerConfig.kubeJobConfigVariantOverride,
       credentialProfiles,
+      JobNotificationSnapshotProvider(notificationTarget, workspaceService, webUrlHelper),
     )
 
   @Singleton

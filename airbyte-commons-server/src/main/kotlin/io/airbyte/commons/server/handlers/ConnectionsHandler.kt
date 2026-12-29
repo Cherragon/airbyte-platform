@@ -1437,6 +1437,7 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
       connectionHelper.deleteConnection(connectionId)
       log.info { "Marked connectionId $connectionId as deleted in postgres" }
       eventRunner.forceDeleteConnection(connectionId)
+      jobPersistence.eraseJobNotifications(connectionId)
       log.info { "Force-deleted connectionId $connectionId workflow" }
       streamRefreshesHandler.deleteRefreshesForConnection(connectionId)
       log.info { "Deleted connectionId $connectionId stream refreshes" }

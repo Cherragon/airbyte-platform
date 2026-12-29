@@ -17,6 +17,7 @@ import io.airbyte.micronaut.runtime.AirbyteFlywayConfig
 import io.airbyte.persistence.job.DbPrune
 import io.airbyte.persistence.job.DefaultJobPersistence
 import io.airbyte.persistence.job.DefaultMetadataPersistence
+import io.airbyte.persistence.job.JobNotificationTarget
 import io.airbyte.persistence.job.JobPersistence
 import io.airbyte.persistence.job.MetadataPersistence
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -154,5 +155,6 @@ class BeanFactory {
   @Requires(env = [EnvConstants.CONTROL_PLANE])
   fun dbPrune(
     @Named("jobsDatabase") jobDatabase: Database,
-  ): DbPrune = DbPrune(jobDatabase)
+    target: JobNotificationTarget,
+  ): DbPrune = DbPrune(jobDatabase, notificationTarget = target)
 }

@@ -15,6 +15,7 @@ jax-rs = "3.1.0"
 jna = "5.18.1"
 jooq = "3.19.18"
 junit-jupiter = "6.0.3"
+kafka = "4.4.0"
 keycloak-client = "26.7.3" # should be kept in sync with airbyte-keycloak/Dockerfile base image version
 # The admin-client version won't match keycloak-client directly, but should correspond to the major version:
 # https://mvnrepository.com/artifact/org.keycloak/keycloak-admin-client
@@ -128,6 +129,7 @@ junit-jupiter-api = { module = "org.junit.jupiter:junit-jupiter-api", version.re
 junit-jupiter-engine = { module = "org.junit.jupiter:junit-jupiter-engine", version.ref = "junit-jupiter" }
 junit-jupiter-params = { module = "org.junit.jupiter:junit-jupiter-params", version.ref = "junit-jupiter" }
 junit-jupiter-system-stubs = { module = "uk.org.webcompere:system-stubs-jupiter", version = "2.1.8" }
+kafka-clients = { module = "org.apache.kafka:kafka-clients", version.ref = "kafka" }
 keycloak-admin-client = { module = "org.keycloak:keycloak-admin-client", version.ref = "keycloak-admin-client" }
 keycloak-client-registration-api = { module = "org.keycloak:keycloak-client-registration-api", version.ref = "keycloak-client" }
 kotlin-coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutine" }

@@ -94,6 +94,7 @@ spec:
         {{- include "airbyte.micronaut.envs" . | nindent 8 }}
         {{- include "airbyte.secretsManager.envs" . | nindent 8 }}
         {{- include "airbyte.server.envs" . | nindent 8 }}
+        {{- include "airbyte.jobNotifications.envs" . | nindent 8 }}
         {{- include "airbyte.storage.envs" . | nindent 8 }}
         {{- include "airbyte.temporal.envs" . | nindent 8 }}
         {{- include "airbyte.tracking.envs" . | nindent 8 }}

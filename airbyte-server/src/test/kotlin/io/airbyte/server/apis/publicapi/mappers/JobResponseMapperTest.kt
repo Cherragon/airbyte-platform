@@ -4,16 +4,21 @@
 
 package io.airbyte.server.apis.publicapi.mappers
 
+import com.fasterxml.jackson.annotation.JsonInclude
+import com.fasterxml.jackson.databind.ObjectMapper
 import io.airbyte.api.server.generated.models.JobAggregatedStats
 import io.airbyte.api.server.generated.models.JobConfigType
 import io.airbyte.api.server.generated.models.JobInfoRead
 import io.airbyte.api.server.generated.models.JobRead
 import io.airbyte.api.server.generated.models.JobStatus
+import io.airbyte.persistence.job.JobNotificationStatus
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.EnumSource
+import java.time.Instant
 import java.util.UUID
 
 class JobResponseMapperTest {
@@ -56,6 +61,43 @@ class JobResponseMapperTest {
     val jobResponse = JobResponseMapper.from(jobInfoRead)
 
     assertEquals(jobRead.status.toString(), jobResponse.status.toString())
+  }
+
+  @Test
+  fun `notification delivery preserves native status and whitelists the public wire fields`() {
+    val jobInfo = JobInfoRead(job = getJobRead(JobConfigType.SYNC), attempts = emptyList())
+    val at = Instant.parse("2026-01-01T00:00:10.123456Z")
+    val status =
+      JobNotificationStatus(
+        state = "delivered",
+        eventId = "workspace:connection:1",
+        deliveredVia = "kafka",
+        createdAt = at.minusSeconds(3),
+        lastAttemptAt = at.minusSeconds(1),
+        deliveredAt = at,
+        nextAttemptAt = null,
+        lastErrorCode = null,
+        attemptCount = 1,
+        webhook = JobNotificationStatus.Transport("unknown", 1, at.minusSeconds(2)),
+        kafka = JobNotificationStatus.Transport("acknowledged", 1, at.minusSeconds(1)),
+      )
+    val mapper = ObjectMapper().setSerializationInclusion(JsonInclude.Include.NON_ABSENT)
+    val native = mapper.readTree(mapper.writeValueAsString(JobResponseMapper.from(jobInfo)))
+    val tracked = mapper.readTree(mapper.writeValueAsString(JobResponseMapper.from(jobInfo, status)))
+    val delivery = tracked.path("notificationDelivery")
+
+    assertFalse(native.has("notificationDelivery"))
+    assertEquals("failed", tracked.path("status").asText())
+    assertEquals(
+      setOf("state", "eventId", "deliveredVia", "createdAt", "lastAttemptAt", "deliveredAt", "attemptCount", "webhook", "kafka"),
+      delivery.fieldNames().asSequence().toSet(),
+    )
+    assertEquals("delivered", delivery.path("state").asText())
+    assertEquals("kafka", delivery.path("deliveredVia").asText())
+    assertEquals("2026-01-01T00:00:10.123456Z", delivery.path("deliveredAt").asText())
+    assertEquals("unknown", delivery.path("webhook").path("status").asText())
+    assertEquals("acknowledged", delivery.path("kafka").path("status").asText())
+    assertEquals(1, delivery.path("kafka").path("attempts").asInt())
   }
 
   private fun getJobRead(jobConfigType: JobConfigType): JobRead =

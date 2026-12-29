@@ -9,11 +9,16 @@ import io.airbyte.api.server.generated.models.JobConfigType
 import io.airbyte.api.server.generated.models.JobIdRequestBody
 import io.airbyte.api.server.generated.models.JobListForWorkspacesRequestBody
 import io.airbyte.api.server.generated.models.JobListRequestBody
+import io.airbyte.api.server.generated.models.JobRead
+import io.airbyte.api.server.generated.models.JobStatus
 import io.airbyte.api.server.generated.models.Pagination
 import io.airbyte.commons.server.handlers.JobHistoryHandler
 import io.airbyte.commons.server.handlers.SchedulerHandler
 import io.airbyte.commons.server.support.CurrentUserService
+import io.airbyte.domain.services.auth.AuthorizationDataService
 import io.airbyte.micronaut.runtime.AirbyteApiConfig
+import io.airbyte.persistence.job.JobNotificationStatus
+import io.airbyte.persistence.job.JobNotificationStatusReader
 import io.airbyte.publicApi.server.generated.models.JobResponse
 import io.airbyte.publicApi.server.generated.models.JobTypeEnum
 import io.airbyte.publicApi.server.generated.models.JobsResponse
@@ -22,6 +27,7 @@ import io.airbyte.server.apis.publicapi.errorHandlers.ConfigClientErrorHandler
 import io.airbyte.server.apis.publicapi.filters.JobsFilter
 import io.airbyte.server.apis.publicapi.mappers.JobResponseMapper
 import io.airbyte.server.apis.publicapi.mappers.JobsResponseMapper
+import io.airbyte.server.auth.connectionOwner
 import io.github.oshai.kotlinlogging.KotlinLogging
 import io.micronaut.context.annotation.Secondary
 import jakarta.inject.Singleton
@@ -56,6 +62,7 @@ interface JobService {
 }
 
 private val log = KotlinLogging.logger {}
+private val terminalStatuses = setOf(JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED)
 
 @Singleton
 @Secondary
@@ -65,6 +72,8 @@ class JobServiceImpl(
   private val jobHistoryHandler: JobHistoryHandler,
   private val currentUserService: CurrentUserService,
   private val airbyteApiConfig: AirbyteApiConfig,
+  private val notificationStatusReader: JobNotificationStatusReader,
+  private val authorizationData: AuthorizationDataService,
 ) : JobService {
   /**
    * Starts a sync job for the given connection ID.
@@ -129,7 +138,19 @@ class JobServiceImpl(
           ConfigClientErrorHandler.handleError(it)
         }
     log.debug { HTTP_RESPONSE_BODY_DEBUG_MESSAGE + result }
-    return JobResponseMapper.from(result.getOrNull()!!)
+    val job = result.getOrThrow()
+    return JobResponseMapper.from(job, readNotificationStatus(job.job))
+  }
+
+  private fun readNotificationStatus(job: JobRead): JobNotificationStatus? {
+    if (!notificationStatusReader.enabled || job.configType != JobConfigType.SYNC ||
+      job.status !in terminalStatuses
+    ) {
+      return null
+    }
+    val connectionId = UUID.fromString(job.configId)
+    val owner = connectionOwner(authorizationData, connectionId)
+    return notificationStatusReader.read(job.id, connectionId, owner)
   }
 
   /**

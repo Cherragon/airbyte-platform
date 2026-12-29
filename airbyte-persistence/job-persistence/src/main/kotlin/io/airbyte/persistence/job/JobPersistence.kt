@@ -77,6 +77,8 @@ interface JobPersistence {
     attemptNumber: Int,
   ): SyncStats?
 
+  fun eraseJobNotifications(connectionId: UUID)
+
   fun getJob(jobId: Long): Job
 
   /**

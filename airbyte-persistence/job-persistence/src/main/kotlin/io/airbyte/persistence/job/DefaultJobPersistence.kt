@@ -77,11 +77,19 @@ class DefaultJobPersistence
   internal constructor(
     jobDatabase: Database?,
     private val timeSupplier: Supplier<Instant>,
+    private val notificationTarget: JobNotificationTarget? = null,
+    private val wakeNotification: (Long) -> Unit = {},
   ) : JobPersistence {
     // not static because job history test case manipulates these.
     private val jobDatabase = ExceptionWrappingDatabase(jobDatabase)
 
     constructor(jobDatabase: Database?) : this(jobDatabase, Supplier<Instant> { Instant.now() })
+
+    constructor(jobDatabase: Database?, target: JobNotificationTarget, wakeNotification: (Long) -> Unit) :
+      this(jobDatabase, Supplier<Instant> { Instant.now() }, target, wakeNotification)
+
+    private val notificationIntents =
+      notificationTarget?.takeIf { it.enabled }?.let(::JobNotificationDeliveryRepository)
 
     private val currentTime: LocalDateTime
       get() = LocalDateTime.ofInstant(timeSupplier.get(), ZoneId.systemDefault())
@@ -157,21 +165,80 @@ class DefaultJobPersistence
     }
 
     override fun cancelJob(jobId: Long) {
-      // TODO: stop using LocalDateTime
-      // https://github.com/airbytehq/airbyte-platform-internal/issues/10815
-      jobDatabase.query<Any?> { ctx: DSLContext ->
-        updateJobStatus(ctx, jobId, JobStatus.CANCELLED)
-        null
-      }
+      terminalUpdate(jobId, JobStatus.CANCELLED)
     }
 
     override fun failJob(jobId: Long) {
-      // TODO: stop using LocalDateTime
-      // https://github.com/airbytehq/airbyte-platform-internal/issues/10815
-      jobDatabase.query<Any?> { ctx: DSLContext ->
-        updateJobStatus(ctx, jobId, JobStatus.FAILED)
-        null
-      }
+      terminalUpdate(jobId, JobStatus.FAILED)
+    }
+
+    private fun terminalUpdate(
+      jobId: Long,
+      newStatus: JobStatus,
+      expectedStatus: JobStatus? = null,
+      updateAttempt: ((DSLContext, LocalDateTime) -> Unit)? = null,
+    ): Boolean {
+      val (changed, notify) =
+        jobDatabase.transaction { ctx: DSLContext ->
+          if (notificationIntents != null) lockJob(ctx, jobId)
+          val old = getJob(ctx, jobId)
+          if (expectedStatus != null && old.status != expectedStatus) return@transaction false to false
+
+          val now = currentTime
+          val changed =
+            if (expectedStatus == null) {
+              if (!old.isJobInTerminalState()) updateJobStatus(ctx, jobId, newStatus, now, old)
+              !old.isJobInTerminalState()
+            } else {
+              updateJobStatusIfCurrentStatus(ctx, jobId, expectedStatus, newStatus) > 0
+            }
+          updateAttempt?.invoke(ctx, now)
+          val notify = changed && notificationIntents != null && insertNotificationIntent(ctx, jobId)
+          changed to notify
+        }
+      if (notify) wakeNotification(jobId)
+      return changed
+    }
+
+    private fun lockJob(
+      ctx: DSLContext,
+      jobId: Long,
+    ) {
+      ctx
+        .select(Tables.JOBS.ID)
+        .from(Tables.JOBS)
+        .where(Tables.JOBS.ID.eq(jobId))
+        .forUpdate()
+        .fetch()
+    }
+
+    private fun insertNotificationIntent(
+      ctx: DSLContext,
+      jobId: Long,
+    ): Boolean {
+      val job = getJob(ctx, jobId)
+      if (job.configType != ConfigType.SYNC || job.config.sync?.workspaceId != notificationTarget?.workspaceId) return false
+      val updatedAt =
+        requireNotNull(
+          ctx
+            .select(Tables.JOBS.UPDATED_AT)
+            .from(Tables.JOBS)
+            .where(Tables.JOBS.ID.eq(jobId))
+            .fetchOne()
+            ?.value1(),
+        )
+      val stats =
+        job.getLastAttempt().orElse(null)?.let {
+          val attemptId = getAttemptId(jobId, it.attemptNumber, ctx)
+          ctx
+            .select(DSL.asterisk())
+            .from(Tables.SYNC_STATS)
+            .where(Tables.SYNC_STATS.ATTEMPT_ID.eq(attemptId))
+            .orderBy(Tables.SYNC_STATS.UPDATED_AT.desc())
+            .limit(1)
+            .fetchOne(syncStatsRecordMapper)
+        }
+      return requireNotNull(notificationIntents).insert(ctx, job, stats, updatedAt)
     }
 
     override fun queueJob(jobId: Long): Boolean =
@@ -193,10 +260,7 @@ class DefaultJobPersistence
         }
       }
 
-    override fun cancelQueuedJob(jobId: Long): Boolean =
-      jobDatabase.query<Boolean> { ctx: DSLContext ->
-        updateJobStatusIfCurrentStatus(ctx, jobId, JobStatus.QUEUED, JobStatus.CANCELLED) > 0
-      }
+    override fun cancelQueuedJob(jobId: Long): Boolean = terminalUpdate(jobId, JobStatus.CANCELLED, expectedStatus = JobStatus.QUEUED)
 
     override fun updateSyncJobOnDemandCapacity(
       jobId: Long,
@@ -207,12 +271,10 @@ class DefaultJobPersistence
         return
       }
 
-      job.config.sync.withUsedOnDemandCapacity(usedOnDemandCapacity)
-
       jobDatabase.query<Any?> { ctx: DSLContext ->
         ctx.execute(
-          "UPDATE jobs SET config = CAST(? as JSONB), updated_at = ? WHERE id = ?",
-          Jsons.serialize(job.config),
+          "UPDATE jobs SET config = jsonb_set(config, '{sync,usedOnDemandCapacity}', to_jsonb(CAST(? AS BOOLEAN))), updated_at = ? WHERE id = ?",
+          usedOnDemandCapacity,
           currentTime,
           jobId,
         )
@@ -227,9 +289,9 @@ class DefaultJobPersistence
       ctx: DSLContext,
       jobId: Long,
       newStatus: JobStatus,
+      now: LocalDateTime = currentTime,
+      job: Job = getJob(ctx, jobId),
     ): LocalDateTime {
-      val now = currentTime
-      val job = getJob(ctx, jobId)
       if (job.isJobInTerminalState()) {
         // If the job is already terminal, no need to set a new status
         return now
@@ -238,7 +300,7 @@ class DefaultJobPersistence
       ctx.execute(
         "UPDATE jobs SET status = CAST(? as JOB_STATUS), updated_at = ? WHERE id = ?",
         toSqlName(newStatus),
-        currentTime,
+        now,
         jobId,
       )
       return now
@@ -270,6 +332,7 @@ class DefaultJobPersistence
       // https://github.com/airbytehq/airbyte-platform-internal/issues/10815
 
       return jobDatabase.transaction { ctx: DSLContext ->
+        if (notificationIntents != null) lockJob(ctx, jobId)
         val job = getJob(ctx, jobId)
         if (job.isJobInTerminalState()) {
           throw JobInTerminalStateException(job.id, job.scope, job.status)
@@ -309,6 +372,7 @@ class DefaultJobPersistence
       // TODO: stop using LocalDateTime
       // https://github.com/airbytehq/airbyte-platform-internal/issues/10815
       jobDatabase.transaction<Any?> { ctx: DSLContext ->
+        if (notificationIntents != null) lockJob(ctx, jobId)
         val now = updateJobStatus(ctx, jobId, JobStatus.INCOMPLETE)
         ctx.execute(
           "UPDATE attempts SET status = CAST(? as ATTEMPT_STATUS), updated_at = ? , ended_at = ? WHERE job_id = ? AND attempt_number = ?",
@@ -328,8 +392,7 @@ class DefaultJobPersistence
     ) {
       // TODO: stop using LocalDateTime
       // https://github.com/airbytehq/airbyte-platform-internal/issues/10815
-      jobDatabase.transaction<Any?> { ctx: DSLContext ->
-        val now = updateJobStatus(ctx, jobId, JobStatus.SUCCEEDED)
+      terminalUpdate(jobId, JobStatus.SUCCEEDED) { ctx, now ->
         ctx.execute(
           "UPDATE attempts SET status = CAST(? as ATTEMPT_STATUS), updated_at = ? , ended_at = ? WHERE job_id = ? AND attempt_number = ?",
           toSqlName(AttemptStatus.SUCCEEDED),
@@ -338,7 +401,6 @@ class DefaultJobPersistence
           jobId,
           attemptNumber,
         )
-        null
       }
     }
 
@@ -557,6 +619,22 @@ class DefaultJobPersistence
             .orderBy(Tables.SYNC_STATS.UPDATED_AT.desc())
             .fetchOne(syncStatsRecordMapper)
         }
+
+    override fun eraseJobNotifications(connectionId: UUID) {
+      jobDatabase.transaction { ctx: DSLContext ->
+        // Take the same job row locks as terminal persistence before scrubbing delivery.
+        ctx.execute(
+          """
+          UPDATE jobs SET config = config #- ARRAY['sync', ?]
+            WHERE scope = ? AND config_type = 'sync' AND jsonb_exists(config->'sync', ?)
+          """.trimIndent(),
+          JOB_NOTIFICATION_SNAPSHOT,
+          connectionId.toString(),
+          JOB_NOTIFICATION_SNAPSHOT,
+        )
+        ctx.execute("DELETE FROM job_notification_delivery WHERE connection_id = ?", connectionId)
+      }
+    }
 
     override fun getJob(jobId: Long): Job = jobDatabase.query { ctx: DSLContext -> getJob(ctx, jobId) }
 
