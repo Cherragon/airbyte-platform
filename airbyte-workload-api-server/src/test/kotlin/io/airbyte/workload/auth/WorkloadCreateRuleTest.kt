@@ -8,18 +8,33 @@ import io.airbyte.api.problems.throwable.generated.ForbiddenProblem
 import io.airbyte.config.StandardWorkspace
 import io.airbyte.data.services.DataplaneGroupService
 import io.airbyte.data.services.WorkspaceService
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.workload.api.domain.WorkloadCreateRequest
 import io.airbyte.workload.handler.WorkloadHandler
+import io.micronaut.inject.BeanDefinitionReference
 import io.micronaut.security.authentication.Authentication
 import io.mockk.Runs
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import java.util.UUID
 
 class WorkloadCreateRuleTest {
+  @Test
+  fun `Micronaut can load the generated create rule definition`() {
+    val rule = WorkloadCreateRule::class.java
+    val definition =
+      Class
+        .forName(rule.packageName + ".\$" + rule.simpleName + "\$Definition")
+        .asSubclass(BeanDefinitionReference::class.java)
+        .getDeclaredConstructor()
+        .newInstance()
+    assertEquals(rule, definition.beanType)
+  }
+
   @Test
   fun `create checks saved workspace owner when organization is omitted`() {
     val workspaceId = UUID.randomUUID()
@@ -37,7 +52,7 @@ class WorkloadCreateRuleTest {
     every { roles.requireDataplane(any(), any()) } answers {
       if (foreignOrganization in secondArg<Collection<UUID>>()) throw ForbiddenProblem()
     }
-    val rule = WorkloadCreateRule(handler, workspaces, groups, roles)
+    val rule = WorkloadCreateRule(handler, workspaces, groups, roles, AirbyteCredentialAuthorityConfig(), false)
     val body = WorkloadCreateRequest(workloadId = "new-workload", workspaceId = workspaceId, dataplaneGroup = groupId.toString())
 
     assertThrows<ForbiddenProblem> {
@@ -56,7 +71,7 @@ class WorkloadCreateRuleTest {
     every { handler.workloadAlreadyExists("new-workload") } returns false
     val roles = mockk<WorkloadRoleCheck>()
     every { roles.requireDataplane(any(), any()) } just Runs
-    val rule = WorkloadCreateRule(handler, workspaces, mockk<DataplaneGroupService>(), roles)
+    val rule = WorkloadCreateRule(handler, workspaces, mockk<DataplaneGroupService>(), roles, AirbyteCredentialAuthorityConfig(), false)
     val body =
       WorkloadCreateRequest(
         workloadId = "new-workload",
