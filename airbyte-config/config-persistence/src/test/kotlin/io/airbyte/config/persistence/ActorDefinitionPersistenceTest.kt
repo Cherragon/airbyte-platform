@@ -126,6 +126,7 @@ internal class ActorDefinitionPersistenceTest : BaseConfigDatabaseTest() {
           ),
           metricClient,
           actorPaginationServiceHelper,
+          configTransactions,
         ),
       )
 

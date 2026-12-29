@@ -23,6 +23,7 @@ micronaut:
 airbyte:
   credential-authority:
     runtime-inventory: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY:}
+    runtime-inventory-file: ${CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE:}
   bootloader:
     auto-upgrade-connectors: ${AUTO_UPGRADE_CONNECTORS_PROTOCOL:false}
     migration-baseline-version: ${BOOTLOADER_MIGRATION_BASELINE_VERSION:0.29.0.001}

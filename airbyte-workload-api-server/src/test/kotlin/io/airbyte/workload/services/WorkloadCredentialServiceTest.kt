@@ -21,6 +21,7 @@ import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.airbyte.domain.models.credentials.CredentialScope
 import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
 import io.airbyte.domain.services.credentials.CredentialAttemptService
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialRequest
 import io.airbyte.workload.api.domain.WorkloadCredentialValueFormat
@@ -40,7 +41,8 @@ import java.util.UUID
 class WorkloadCredentialServiceTest {
   private val handler: WorkloadHandler = mockk()
   private val attempts: CredentialAttemptService = mockk(relaxed = true)
-  private val service = WorkloadCredentialService(handler, attempts)
+  private val lifecycle = mockk<WorkloadCredentialAttemptLifecycle>(relaxed = true)
+  private val service = WorkloadCredentialService(handler, attempts, lifecycle)
   private val request = WorkloadCredentialsOpenRequest("id", listOf(WorkloadCredentialRequest(UUID.randomUUID(), "gmail.oauth", "digest")))
 
   @Test
@@ -48,7 +50,7 @@ class WorkloadCredentialServiceTest {
     val workload = workload(WorkloadStatus.LAUNCHED)
     every { handler.getWorkload("id") } returns workload
     val job = slot<CredentialJob>()
-    every { attempts.open(capture(job), any()) } returns emptyList()
+    every { attempts.open(capture(job), any(), any()) } returns emptyList()
 
     service.open(request)
 
@@ -71,7 +73,7 @@ class WorkloadCredentialServiceTest {
         materialFieldTypes = mapOf("/key" to CredentialMaterialType.OBJECT),
         materialValueFormat = CredentialMaterialValueFormat.JSON_OBJECT,
       )
-    every { attempts.open(any(), any()) } returns listOf(admitted)
+    every { attempts.open(any(), any(), any()) } returns listOf(admitted)
     val receipt = service.open(request).attempts.single()
     assertEquals(WorkloadCredentialValueFormat.JSON_OBJECT, receipt.materialValueFormat)
     assertEquals(mapOf("/key" to "OBJECT"), receipt.materialFieldTypes)
@@ -85,16 +87,17 @@ class WorkloadCredentialServiceTest {
     }
     every { handler.getWorkload("id") } returns workload(WorkloadStatus.RUNNING, WorkloadType.SPEC)
     assertThrows<UnprocessableEntityProblem> { service.open(request) }
-    verify(exactly = 0) { attempts.open(any(), any()) }
+    verify(exactly = 0) { attempts.open(any(), any(), any()) }
   }
 
   @Test
-  fun `a workload canceled during owner admission gets no receipt`() {
+  fun `a workload canceled during Account establishment gets no receipt`() {
     every { handler.getWorkload("id") } returnsMany listOf(workload(WorkloadStatus.LAUNCHED), workload(WorkloadStatus.CANCELLED))
 
     assertThrows<StateConflictProblem> { service.open(request) }
 
-    verify(exactly = 1) { attempts.open(any(), any()) }
+    verify(exactly = 1) { attempts.open(any(), any(), any()) }
+    verify(exactly = 1) { lifecycle.settleTerminal("id", null) }
   }
 
   @Test
@@ -102,13 +105,13 @@ class WorkloadCredentialServiceTest {
     every { handler.getWorkload("id") } returns workload(WorkloadStatus.RUNNING)
 
     listOf(CredentialRefusal.DENIED, CredentialRefusal.INVALID).forEach {
-      every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(it)
+      every { attempts.open(any(), any(), any()) } throws CredentialAuthorityRefusedException(it)
       assertThrows<UnprocessableEntityProblem> { service.open(request) }
     }
-    every { attempts.open(any(), any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.STARTED_TWICE)
+    every { attempts.open(any(), any(), any()) } throws CredentialAuthorityRefusedException(CredentialRefusal.STARTED_TWICE)
     val startedTwice = assertThrows<StateConflictProblem> { service.open(request) }
     assertEquals(CredentialRefusal.STARTED_TWICE.message, (startedTwice.problem.getData() as ProblemMessageData).message)
-    every { attempts.open(any(), any()) } throws CredentialAuthorityUnavailableException("down")
+    every { attempts.open(any(), any(), any()) } throws CredentialAuthorityUnavailableException("down")
     assertThrows<ServiceUnavailableProblem> { service.open(request) }
   }
 

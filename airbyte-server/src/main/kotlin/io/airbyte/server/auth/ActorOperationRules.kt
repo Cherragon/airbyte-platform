@@ -24,6 +24,7 @@ import io.airbyte.api.server.generated.models.SourceUpdate
 import io.airbyte.commons.auth.roles.AuthRoleConstants
 import io.airbyte.commons.auth.route.OperationInput
 import io.airbyte.commons.auth.route.OperationRule
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.domain.services.auth.AuthorizationDataService
 import io.micronaut.security.authentication.Authentication
 import jakarta.inject.Singleton
@@ -43,6 +44,7 @@ sealed interface ActorOperationInput : OperationInput {
   data class Create(
     val workspaceId: UUID,
     val definitionId: UUID,
+    val managedCredentials: Boolean = false,
   ) : ActorOperationInput
 
   data class Workspaces(
@@ -95,6 +97,7 @@ abstract class ActorOperationRule(
         listOf(owner)
       }
       is ActorOperationInput.Create -> {
+        if (request.managedCredentials) permissions.requireManagedSourceProvisioner(caller)
         val owner = data.workspaceAndOrganization(request.workspaceId)
         permissions.requireWorkspaces(caller, listOf(owner), roles, callers)
         data.requireActorDefinitionType(request.definitionId, source)
@@ -129,7 +132,12 @@ private fun sourceInput(args: Array<out Any?>): ActorOperationInput =
         catalogId = Optional.of(body.catalogId),
         hasSchemaCatalog = true,
       )
-    is SourceCreate -> ActorOperationInput.Create(body.workspaceId, body.sourceDefinitionId)
+    is SourceCreate ->
+      ActorOperationInput.Create(
+        body.workspaceId,
+        body.sourceDefinitionId,
+        !body.credentialBindings.isNullOrEmpty() || body.connectionConfiguration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true,
+      )
     is ActorListCursorPaginatedRequestBody -> ActorOperationInput.Workspaces(listOf(body.workspaceId))
     is ListResourcesForWorkspacesRequestBody -> ActorOperationInput.Workspaces(copyIds(body.workspaceIds))
     is UUID -> ActorOperationInput.Saved(body)
@@ -221,10 +229,20 @@ class DestinationReadOrWorkerRule(
 
 @Singleton
 class DestinationWriteRule(
-  data: AuthorizationDataService,
-  permissions: OperationPermissions,
+  private val data: AuthorizationDataService,
+  private val permissions: OperationPermissions,
 ) : ActorOperationRule(data, permissions, false, destinationWriteRoles) {
   override fun readInput(args: Array<out Any?>): ActorOperationInput = destinationInput(args)
+
+  override fun authorize(
+    caller: Authentication,
+    input: OperationInput,
+  ) {
+    super.authorize(caller, input)
+    if (input is ActorOperationInput.Saved && data.isManagedDestination(input.actorId)) {
+      permissions.requireManagedSourceProvisioner(caller)
+    }
+  }
 }
 
 @Singleton

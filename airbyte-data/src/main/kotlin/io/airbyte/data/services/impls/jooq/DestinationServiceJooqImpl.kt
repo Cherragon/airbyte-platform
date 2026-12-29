@@ -14,6 +14,7 @@ import io.airbyte.config.StandardDestinationDefinition
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.helpers.ActorDefinitionVersionUpdater
 import io.airbyte.data.services.ConnectionService
+import io.airbyte.data.services.DestinationConfigurationConflict
 import io.airbyte.data.services.DestinationService
 import io.airbyte.data.services.shared.ActorServicePaginationHelper
 import io.airbyte.data.services.shared.DestinationAndDefinition
@@ -33,6 +34,7 @@ import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.metrics.MetricClient
 import io.airbyte.validation.json.JsonValidationException
 import io.github.oshai.kotlinlogging.KotlinLogging
+import io.micronaut.transaction.TransactionOperations
 import jakarta.inject.Named
 import jakarta.inject.Singleton
 import org.jooq.Condition
@@ -45,6 +47,7 @@ import org.jooq.Record1
 import org.jooq.Result
 import org.jooq.impl.DSL
 import java.io.IOException
+import java.sql.Connection
 import java.time.OffsetDateTime
 import java.util.Map.entry
 import java.util.Optional
@@ -64,6 +67,7 @@ class DestinationServiceJooqImpl
     actorDefinitionVersionUpdater: ActorDefinitionVersionUpdater,
     metricClient: MetricClient,
     actorPaginationServiceHelper: ActorServicePaginationHelper,
+    @param:Named("config") private val transactions: TransactionOperations<Connection>,
   ) : DestinationService {
     private val database: ExceptionWrappingDatabase
     private val featureFlagClient: FeatureFlagClient
@@ -316,6 +320,37 @@ class DestinationServiceJooqImpl
           null
         },
       )
+    }
+
+    override fun updateDestinationConfiguration(
+      destination: DestinationConnection,
+      expectedRevision: UUID,
+      allowManagedDestination: Boolean,
+      prepareConfiguration: () -> Unit,
+    ) {
+      transactions.executeWrite { status ->
+        // Secret-reference repositories join this named Micronaut transaction.
+        val ctx = DSL.using(status.connection, org.jooq.SQLDialect.POSTGRES)
+        advanceDestinationConfigurationRevision(ctx, destination.destinationId, expectedRevision)
+        // This statement runs after the revision update, so it sees any managed attachment
+        // that committed before the update won the revision check.
+        if (!allowManagedDestination &&
+          ctx.fetchExists(
+            ctx
+              .selectOne()
+              .from(Tables.CONNECTION)
+              .join(Tables.ACTOR)
+              .on(Tables.ACTOR.ID.eq(Tables.CONNECTION.SOURCE_ID))
+              .where(Tables.CONNECTION.DESTINATION_ID.eq(destination.destinationId))
+              .and(Tables.CONNECTION.STATUS.isDistinctFrom(StatusType.deprecated))
+              .and(DSL.condition("jsonb_exists({0}, '__credential_admission')", Tables.ACTOR.CONFIGURATION)),
+          )
+        ) {
+          throw DestinationConfigurationConflict()
+        }
+        prepareConfiguration()
+        writeDestinationConnection(mutableListOf(destination), ctx)
+      }
     }
 
     override fun promoteDestinationFromDraft(destinationId: UUID) {
@@ -711,6 +746,7 @@ class DestinationServiceJooqImpl
               .set(Tables.ACTOR.ACTOR_DEFINITION_ID, destinationConnection.destinationDefinitionId)
               .set(Tables.ACTOR.NAME, destinationConnection.name)
               .set(Tables.ACTOR.CONFIGURATION, JSONB.valueOf(Jsons.serialize(destinationConnection.configuration)))
+              .set(Tables.ACTOR.CONFIGURATION_REVISION, UUID.randomUUID())
               .set(Tables.ACTOR.ACTOR_TYPE, ActorType.destination)
               .set(Tables.ACTOR.TOMBSTONE, destinationConnection.tombstone != null && destinationConnection.tombstone)
               .set(Tables.ACTOR.UPDATED_AT, timestamp)
@@ -933,3 +969,23 @@ class DestinationServiceJooqImpl
       }
     }
   }
+
+/** A managed attachment and a destination writer advance the same native actor revision. */
+internal fun advanceDestinationConfigurationRevision(
+  ctx: DSLContext,
+  destinationId: UUID,
+  expectedRevision: UUID,
+) {
+  val actor = Tables.ACTOR
+  val changed =
+    ctx
+      .update(actor)
+      .set(actor.CONFIGURATION_REVISION, UUID.randomUUID())
+      .where(
+        actor.ID.eq(destinationId),
+        actor.ACTOR_TYPE.eq(ActorType.destination),
+        actor.CONFIGURATION_REVISION.eq(expectedRevision),
+        actor.TOMBSTONE.eq(false),
+      ).execute()
+  if (changed != 1) throw DestinationConfigurationConflict()
+}

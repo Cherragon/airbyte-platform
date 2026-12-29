@@ -20,7 +20,9 @@ import io.airbyte.config.helpers.CatalogHelpers
 import io.airbyte.config.helpers.FieldGenerator
 import io.airbyte.data.helpers.ActorDefinitionVersionUpdater
 import io.airbyte.data.services.ConnectionService
+import io.airbyte.data.services.DestinationConfigurationConflict
 import io.airbyte.data.services.SecretPersistenceConfigService
+import io.airbyte.data.services.configurationRevision
 import io.airbyte.data.services.shared.ActorServicePaginationHelper
 import io.airbyte.data.services.shared.SortKey
 import io.airbyte.data.services.shared.WorkspaceResourceCursorPagination.Companion.fromValues
@@ -41,6 +43,7 @@ import java.time.OffsetDateTime
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 
@@ -66,6 +69,7 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater,
         metricClient,
         actorPaginationServiceHelper,
+        configTransactions,
       )
     this.sourceServiceJooqImpl =
       SourceServiceJooqImpl(
@@ -132,6 +136,84 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
     sourceServiceJooqImpl.writeSourceConnectionNoSecrets(changed)
 
     Assertions.assertNotEquals(first, revision(), "Saving a configuration changes it, whatever revision the caller holds")
+  }
+
+  @Test
+  fun `an editor update authorized before managed attachment cannot alter the verified destination`() {
+    val helper = JooqTestDbSetupHelper()
+    helper.setUpDependencies()
+    val source = requireNotNull(helper.source)
+    val destinationId = requireNotNull(helper.destination).destinationId
+    sourceServiceJooqImpl.writeSourceConnectionNoSecrets(
+      source.withConfiguration(
+        jsonNode(
+          mapOf("__credential_admission" to emptyMap<String, String>()),
+        ),
+      ),
+    )
+    val prior = destinationServiceJooqImpl.getDestinationConnection(destinationId).withConfiguration(jsonNode(mapOf("host" to "expected")))
+    destinationServiceJooqImpl.writeDestinationConnectionNoSecrets(prior)
+
+    val editorPrepared = CountDownLatch(1)
+    val managedAttached = CountDownLatch(1)
+    val editor =
+      CompletableFuture.supplyAsync {
+        val editing = destinationServiceJooqImpl.getDestinationConnection(destinationId)
+        val oldRevision = requireNotNull(editing.configurationRevision())
+        editorPrepared.countDown()
+        check(managedAttached.await(10, TimeUnit.SECONDS))
+        Assertions.assertThrows(DestinationConfigurationConflict::class.java) {
+          destinationServiceJooqImpl.updateDestinationConfiguration(editing, oldRevision, false) {
+            error("A stale editor must be refused before preparing any secrets.")
+          }
+        }
+      }
+    try {
+      check(editorPrepared.await(10, TimeUnit.SECONDS))
+      val verified = destinationServiceJooqImpl.getDestinationConnection(destinationId)
+      createConnectionWithName(
+        source,
+        verified,
+        StandardSync.Status.ACTIVE,
+        "managed",
+        managedDestinationRevision = requireNotNull(verified.configurationRevision()),
+      )
+    } finally {
+      managedAttached.countDown()
+    }
+    editor.get(10, TimeUnit.SECONDS)
+    val protected = destinationServiceJooqImpl.getDestinationConnection(destinationId)
+    Assertions.assertEquals("expected", protected.configuration.path("host").asText())
+    Assertions.assertThrows(DestinationConfigurationConflict::class.java) {
+      destinationServiceJooqImpl.updateDestinationConfiguration(protected, requireNotNull(protected.configurationRevision()), false) {
+        error("A managed destination must be refused before preparing any secrets.")
+      }
+    }
+    destinationServiceJooqImpl.updateDestinationConfiguration(protected, requireNotNull(protected.configurationRevision()), true) {
+      protected.configuration = jsonNode(mapOf("host" to "authorized-change"))
+    }
+    Assertions.assertEquals(
+      "authorized-change",
+      destinationServiceJooqImpl
+        .getDestinationConnection(destinationId)
+        .configuration
+        .path("host")
+        .asText(),
+    )
+
+    val ordinaryId = createAdditionalDestination(requireNotNull(helper.workspace).workspaceId, helper).destinationId
+    val ordinary = destinationServiceJooqImpl.getDestinationConnection(ordinaryId)
+    destinationServiceJooqImpl.updateDestinationConfiguration(ordinary, requireNotNull(ordinary.configurationRevision()), false) {
+      ordinary.configuration = jsonNode(mapOf("host" to "ordinary-change"))
+    }
+    Assertions.assertEquals(
+      "ordinary-change",
+      destinationServiceJooqImpl
+        .getDestinationConnection(ordinaryId)
+        .configuration
+        .path("host")
+        .asText(),
+    )
   }
 
   @Test
@@ -864,6 +946,7 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
     destination: DestinationConnection,
     status: StandardSync.Status?,
     connectionName: String?,
+    managedDestinationRevision: UUID? = null,
   ): StandardSync {
     val connectionId = UUID.randomUUID()
     val streams =
@@ -884,7 +967,11 @@ internal class DestinationServiceJooqImplTest : BaseConfigDatabaseTest() {
         .withStatus(status)
         .withTags(mutableListOf<Tag?>())
 
-    connectionServiceJooqImpl.writeStandardSync(connection)
+    if (managedDestinationRevision == null) {
+      connectionServiceJooqImpl.writeStandardSync(connection)
+    } else {
+      connectionServiceJooqImpl.writeManagedStandardSync(connection, managedDestinationRevision)
+    }
     return connection
   }
 

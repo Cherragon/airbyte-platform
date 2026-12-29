@@ -37,6 +37,7 @@ import io.airbyte.api.problems.throwable.generated.DestinationCatalogMissingRequ
 import io.airbyte.api.problems.throwable.generated.DestinationCatalogRequiredProblem
 import io.airbyte.api.problems.throwable.generated.MapperValidationProblem
 import io.airbyte.api.problems.throwable.generated.ResourceNotFoundProblem
+import io.airbyte.api.problems.throwable.generated.StateConflictProblem
 import io.airbyte.api.problems.throwable.generated.StreamDoesNotSupportFileTransfersProblem
 import io.airbyte.api.problems.throwable.generated.UnexpectedProblem
 import io.airbyte.api.server.generated.models.ActorDefinitionRequestBody
@@ -151,6 +152,7 @@ import io.airbyte.config.persistence.ActorDefinitionVersionHelper
 import io.airbyte.config.persistence.StatePersistence
 import io.airbyte.config.persistence.StreamGenerationRepository
 import io.airbyte.config.persistence.helper.CatalogGenerationSetter
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.helpers.WorkspaceHelper
 import io.airbyte.data.repositories.WebhookConfigNotFoundException
 import io.airbyte.data.repositories.entities.ConnectionTimelineEvent
@@ -158,16 +160,19 @@ import io.airbyte.data.repositories.entities.ConnectionTimelineEventMinimal
 import io.airbyte.data.services.CatalogService
 import io.airbyte.data.services.ConnectionService
 import io.airbyte.data.services.ConnectionTimelineEventService
+import io.airbyte.data.services.DestinationConfigurationConflict
 import io.airbyte.data.services.DestinationService
 import io.airbyte.data.services.SourceService
 import io.airbyte.data.services.StreamStatusesService
 import io.airbyte.data.services.WorkspaceService
+import io.airbyte.data.services.configurationRevision
 import io.airbyte.data.services.shared.ConnectionAutoDisabledReason
 import io.airbyte.data.services.shared.ConnectionAutoUpdatedReason
 import io.airbyte.data.services.shared.ConnectionEvent
 import io.airbyte.data.services.shared.FailedEvent
 import io.airbyte.data.services.shared.FinalStatusEvent
 import io.airbyte.domain.models.OrganizationId
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.featureflag.CheckWithCatalog
 import io.airbyte.featureflag.Connection
 import io.airbyte.featureflag.EnableDestinationCatalogValidation
@@ -253,8 +258,23 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
     private val contextBuilder: ContextBuilder,
     private val catalogDiffService: CatalogDiffService,
     private val entitlementService: EntitlementService,
+    private val credentialAttemptLifecycle: WorkloadCredentialAttemptLifecycle,
   ) {
     private val maxJobLookback = 10
+
+    private fun confirmManagedCancellation(connectionId: UUID) {
+      val activeJobs = jobPersistence.getRunningJobForConnection(connectionId)
+      if (activeJobs.isNotEmpty() || credentialAttemptLifecycle.hasUnfinishedSync(connectionId)) {
+        eventRunner.startNewCancellation(connectionId)
+      }
+      // Temporal's workflow state can be unknown during a query failure. The native rows
+      // are the authority for whether cancellation is complete, including on a repeated disable.
+      if (jobPersistence.getRunningJobForConnection(connectionId).isNotEmpty() ||
+        credentialAttemptLifecycle.hasUnfinishedSync(connectionId)
+      ) {
+        throw StateConflictProblem("The connection is inactive and its native cancellation has not completed.", null)
+      }
+    }
 
     /**
      * Modifies the given StandardSync by applying changes from a partially-filled ConnectionUpdate
@@ -661,7 +681,14 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
         // TODO this is the hook for future check with catalog work
         log.info { "Entered into Dark Launch Code for Check with Catalog for connectionId $connectionId" }
       }
-      persistConnection(standardSync)
+      val managedDestinationRevision =
+        if (sourceConnection.configuration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true) {
+          destinationConnection.configurationRevision()
+            ?: throw StateConflictProblem("The managed destination revision is unavailable.", null)
+        } else {
+          null
+        }
+      persistConnection(standardSync, managedDestinationRevision)
 
       trackNewConnection(standardSync)
 
@@ -935,6 +962,11 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
       persistConnection(sync)
 
       eventRunner.update(connectionId)
+      if (connectionPatch.status == ConnectionStatus.INACTIVE &&
+        sourceService.getSourceConnection(sync.sourceId).configuration?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true
+      ) {
+        confirmManagedCancellation(connectionId)
+      }
 
       val updatedRead = buildConnectionRead(connectionId)
       log.debug { "final connectionRead: $updatedRead" }
@@ -1161,9 +1193,18 @@ class ConnectionsHandler // TODO: Worth considering how we might refactor this. 
       }
     }
 
-    private fun persistConnection(sync: StandardSync) {
+    private fun persistConnection(
+      sync: StandardSync,
+      managedDestinationRevision: UUID? = null,
+    ) {
       try {
-        connectionService.writeStandardSync(sync)
+        if (managedDestinationRevision == null) {
+          connectionService.writeStandardSync(sync)
+        } else {
+          connectionService.writeManagedStandardSync(sync, managedDestinationRevision)
+        }
+      } catch (e: DestinationConfigurationConflict) {
+        throw StateConflictProblem(e.message, null)
       } catch (e: WebhookConfigNotFoundException) {
         throw BadRequestProblem(e.message, null)
       }

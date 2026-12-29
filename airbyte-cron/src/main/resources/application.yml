@@ -31,6 +31,13 @@ micronaut:
     port: 9001
 
 airbyte:
+  credential-authority:
+    enabled: ${CREDENTIAL_AUTHORITY_ENABLED:false}
+    account-rpc-url: ${AIRBYTE_ACCOUNT_RPC_URL:}
+    account-workload-token: ${AIRBYTE_ACCOUNT_WORKLOAD_TOKEN:}
+    account-rpc-ca-file: ${AIRBYTE_ACCOUNT_RPC_CA_FILE:}
+    data-url: ${CREDENTIAL_AUTHORITY_DATA_URL:}
+    allow-http: ${CREDENTIAL_AUTHORITY_ALLOW_HTTP:false}
   connector-registry:
     seed-provider: ${CONNECTOR_REGISTRY_SEED_PROVIDER:remote}
     remote:

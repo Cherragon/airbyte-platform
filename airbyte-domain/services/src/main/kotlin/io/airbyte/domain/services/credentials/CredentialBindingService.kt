@@ -49,10 +49,10 @@ class CredentialBindingService(
         throw CredentialBindingRejectedException("Choose a connected account with credentialBindings. The reference at $pointer is not accepted.")
       }
     }
-    return applyDelegated(sourceDefinitionId, isCustomConnector, persisted, configuration, bindings)
+    return applyManagedBindings(sourceDefinitionId, isCustomConnector, persisted, configuration, bindings)
   }
 
-  private fun applyDelegated(
+  private fun applyManagedBindings(
     definitionId: UUID,
     isCustomConnector: Boolean,
     persisted: JsonNode?,
@@ -66,13 +66,13 @@ class CredentialBindingService(
       return configuration
     }
     if (!config.enabled) {
-      throw CredentialBindingRejectedException("Delegated credential admission is not configured.")
+      throw CredentialBindingRejectedException("Managed credentials are not configured.")
     }
     if (persisted != null) {
       // A connection owner provisions a new source for a changed binding or configuration. An
       // editor or connector config-update message must not redirect a saved connection's secrets.
       if (!persisted.has(AccountCredentialReferences.ADMISSION_CONTEXT)) {
-        throw CredentialBindingRejectedException("Create a new source for delegated credential admission.")
+        throw CredentialBindingRejectedException("Create a new source for managed credentials.")
       }
       val normalized =
         configuration.deepCopy<ObjectNode>().also {
@@ -89,16 +89,18 @@ class CredentialBindingService(
       if (normalized != persisted ||
         (bindings.isNotEmpty() && (bindings.size != savedBindings.size || bindings.toSet() != savedBindings))
       ) {
-        throw CredentialBindingRejectedException("A delegated source cannot be reconfigured. Provision an authorized new source.")
+        throw CredentialBindingRejectedException("A managed source cannot be reconfigured. Provision an authorized new source.")
       }
       return persisted
     }
     if (bindings.isEmpty() || isCustomConnector || !configuration.isObject) {
-      throw CredentialBindingRejectedException("Delegated credential admission requires a published source and explicit credential bindings.")
+      throw CredentialBindingRejectedException("Managed credentials require a published source and explicit credential bindings.")
     }
-    val correlation = CredentialAdmissionContext.read(configuration)
+    val correlation = CredentialSourceContext.read(configuration)
     correlation.validate(definitionId, bindings.map { it.bindingId })
-    if (correlation.expectedMaterial.isNotEmpty() || bindings.map { it.profileId }.distinct().size != bindings.size) {
+    if (correlation.trustedProvisioning || correlation.expectedMaterial.isNotEmpty() ||
+      bindings.map { it.profileId }.distinct().size != bindings.size
+    ) {
       throw CredentialBindingRejectedException("Invalid credential binding metadata.")
     }
     val profiles = bindings.map { profileFor(it, definitionId) }
@@ -116,8 +118,7 @@ class CredentialBindingService(
     val checks = mutableMapOf<String, Map<String, JsonNode>>()
     val updated =
       bindings.zip(profiles).fold(configuration) { current, (binding, profile) ->
-        // Account owns material, not the public endpoint. The connection owner supplied these
-        // values; the delegated authority will verify the actual persisted workload before vends.
+        // Public target and identity fields are supplied by the trusted source provisioner.
         profile.detailFields.forEach { (field, detail) ->
           val value = current.at(field)
           if (value.isMissingNode || value.isNull || !isUsable(detail, value)) {
@@ -146,6 +147,7 @@ class CredentialBindingService(
         AccountCredentialReferences.ADMISSION_CONTEXT,
         correlation
           .copy(
+            trustedProvisioning = true,
             expectedMaterial =
               checks.filterValues { parts ->
                 parts.isNotEmpty()

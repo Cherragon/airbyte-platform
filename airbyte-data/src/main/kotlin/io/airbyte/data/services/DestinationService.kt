@@ -62,6 +62,14 @@ interface DestinationService {
 
   fun writeDestinationConnectionNoSecrets(partialDestination: DestinationConnection)
 
+  /** Checks the native actor revision before any secret writes and persists in the same transaction. */
+  fun updateDestinationConfiguration(
+    destination: DestinationConnection,
+    expectedRevision: UUID,
+    allowManagedDestination: Boolean,
+    prepareConfiguration: () -> Unit,
+  )
+
   fun promoteDestinationFromDraft(destinationId: UUID)
 
   fun listDestinationConnection(): List<DestinationConnection>
@@ -113,3 +121,5 @@ interface DestinationService {
     pageSize: Int?,
   ): WorkspaceResourceCursorPagination?
 }
+
+fun DestinationConnection.configurationRevision(): UUID? = additionalProperties["configurationRevision"]?.toString()?.let(UUID::fromString)

@@ -80,6 +80,7 @@ class PublicConnectionCreateRule(
         data.savedDestinationWorkspaceAndOrganization(request.destination)
       }
     if (destination != source) throw BadRequestProblem()
+    if (data.isManagedSource(request.source)) permissions.requireManagedSourceProvisioner(caller)
   }
 }
 

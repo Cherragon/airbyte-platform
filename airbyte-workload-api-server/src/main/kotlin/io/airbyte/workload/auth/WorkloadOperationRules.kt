@@ -11,13 +11,17 @@ import io.airbyte.commons.PRIVATELINK_DATAPLANE_GROUP_ORGANIZATION_ID
 import io.airbyte.commons.auth.roles.AuthRoleConstants
 import io.airbyte.commons.auth.route.OperationInput
 import io.airbyte.commons.auth.route.OperationRule
+import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.server.authorization.RoleResolver
 import io.airbyte.commons.server.handlers.PermissionHandler
 import io.airbyte.config.Permission.PermissionType
+import io.airbyte.config.WorkloadType
+import io.airbyte.config.secrets.AccountCredentialReferences
 import io.airbyte.data.auth.TokenType
 import io.airbyte.data.services.DataplaneGroupService
 import io.airbyte.data.services.DataplaneService
 import io.airbyte.data.services.WorkspaceService
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.workload.api.domain.DataplaneLogUploadAuthorizationRequest
 import io.airbyte.workload.api.domain.ExpiredDeadlineWorkloadListRequest
 import io.airbyte.workload.api.domain.LongRunningWorkloadRequest
@@ -43,6 +47,7 @@ import java.util.UUID
 private data class WorkloadIdInput(
   val workloadId: String,
   val claimedDataplaneId: String? = null,
+  val opensCredentials: Boolean = false,
 ) : OperationInput
 
 private data class CreateInput(
@@ -50,6 +55,7 @@ private data class CreateInput(
   val workspaceId: UUID?,
   val organizationId: UUID?,
   val dataplaneGroup: String?,
+  val containsManagedSource: Boolean,
 ) : OperationInput
 
 private data class DataplaneListInput(
@@ -137,7 +143,7 @@ class WorkloadIdRule(
       is WorkloadClaimRequest -> WorkloadIdInput(value.workloadId, value.dataplaneId)
       is WorkloadLaunchedRequest -> WorkloadIdInput(value.workloadId)
       is WorkloadHeartbeatRequest -> WorkloadIdInput(value.workloadId)
-      is WorkloadCredentialsOpenRequest -> WorkloadIdInput(value.workloadId)
+      is WorkloadCredentialsOpenRequest -> WorkloadIdInput(value.workloadId, opensCredentials = true)
       else -> throw BadRequestProblem()
     }
 
@@ -148,6 +154,18 @@ class WorkloadIdRule(
     val request = input as WorkloadIdInput
     val organizationId = workloadHandler.getWorkloadOrganizationId(request.workloadId)
     roles.requireDataplane(caller, listOfNotNull(organizationId))
+
+    if (request.opensCredentials) {
+      if (!securityEnabled) throw ForbiddenProblem()
+      when (TokenType.fromClaims(caller.attributes)) {
+        TokenType.INTERNAL_CLIENT -> Unit
+        TokenType.SERVICE_ACCOUNT, TokenType.DATAPLANE_V1 -> {
+          val assigned = workloadHandler.getWorkload(request.workloadId).dataplaneId ?: throw ForbiddenProblem()
+          if (dataplanes.getDataplane(parseUuid(assigned)).serviceAccountId.toString() != caller.name) throw ForbiddenProblem()
+        }
+        else -> throw ForbiddenProblem()
+      }
+    }
 
     if (securityEnabled && request.claimedDataplaneId != null && organizationId != null) {
       val workload = workloadHandler.getWorkload(request.workloadId)
@@ -172,10 +190,26 @@ class WorkloadCreateRule(
   private val workspaces: WorkspaceService,
   private val groups: DataplaneGroupService,
   private val roles: WorkloadRoleCheck,
+  private val credentialAuthority: AirbyteCredentialAuthorityConfig = AirbyteCredentialAuthorityConfig(),
+  @param:Value("\${micronaut.security.enabled:false}") private val securityEnabled: Boolean = false,
 ) : OperationRule {
   override fun readInput(args: Array<out Any?>): OperationInput {
     val body = args.singleOrNull() as? WorkloadCreateRequest ?: throw BadRequestProblem()
-    return CreateInput(body.workloadId, body.workspaceId, body.organizationId, body.dataplaneGroup)
+    val containsManagedSource =
+      if (credentialAuthority.enabled) {
+        val input = Jsons.tryDeserialize(body.workloadInput).orElseThrow { BadRequestProblem() }
+        val source =
+          when (body.type) {
+            WorkloadType.SYNC -> input.path("sourceConfiguration")
+            WorkloadType.CHECK -> input.at("/checkConnectionInput/connectionConfiguration")
+            WorkloadType.DISCOVER -> input.at("/discoverCatalogInput/connectionConfiguration")
+            else -> null
+          }
+        source?.has(AccountCredentialReferences.ADMISSION_CONTEXT) == true
+      } else {
+        false
+      }
+    return CreateInput(body.workloadId, body.workspaceId, body.organizationId, body.dataplaneGroup, containsManagedSource)
   }
 
   override fun authorize(
@@ -183,6 +217,9 @@ class WorkloadCreateRule(
     input: OperationInput,
   ) {
     val request = input as CreateInput
+    if (request.containsManagedSource && (!securityEnabled || TokenType.fromClaims(caller.attributes) != TokenType.INTERNAL_CLIENT)) {
+      throw ForbiddenProblem()
+    }
     val savedWorkspaceOrganization = request.workspaceId?.let { workspaces.getStandardWorkspaceNoSecrets(it, false).organizationId }
     if (request.organizationId != null && request.workspaceId != null && savedWorkspaceOrganization != request.organizationId) {
       throw ForbiddenProblem()

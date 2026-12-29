@@ -14,6 +14,8 @@ import io.airbyte.commons.json.Jsons
 import io.airbyte.data.repositories.entities.ManagedRuntimeRelease
 import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import jakarta.inject.Singleton
+import java.nio.file.Files
+import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.HexFormat
 import java.util.UUID
@@ -41,6 +43,8 @@ data class ManagedConnectorRelease(
 data class ManagedRuntimeDocument(
   val releases: List<ManagedRuntimeRelease> = emptyList(),
   val connectors: List<ManagedConnectorRelease> = emptyList(),
+  val schemaVersion: Int = 1,
+  val status: String = "approved",
 )
 
 @Singleton
@@ -48,9 +52,10 @@ class ManagedRuntimeInventory(
   config: AirbyteCredentialAuthorityConfig,
   private val versions: DeclarativeManifestImageVersionService,
 ) {
-  val document = parse(config.runtimeInventory)
+  val document = parse(readInventory(config))
   private val releases = document.releases.associateBy { it.releaseId }
   private val connectorApprovals = document.connectors.associateBy { Triple(it.definitionId, it.sourceImage, it.profileId) }
+  private val approvedProfiles = document.connectors.map { Triple(it.definitionId, it.profileId, it.profileSha256) }.toSet()
 
   // Register idempotently once per process, after migrations are available. Concurrent
   // processes use INSERT ON CONFLICT plus exact persisted identity comparison.
@@ -83,10 +88,13 @@ class ManagedRuntimeInventory(
     profileSha256: String,
   ): Boolean {
     register()
-    return document.connectors.any { it.definitionId == definitionId && it.profileId == profileId && it.profileSha256 == profileSha256 }
+    return Triple(definitionId, profileId, profileSha256) in approvedProfiles
   }
 
   companion object {
+    private const val MAX_INVENTORY_BYTES = 8 * 1024 * 1024
+    private const val MAX_CONNECTOR_APPROVALS = 20_000
+
     private val encoder =
       ObjectMapper()
         .registerKotlinModule()
@@ -99,11 +107,38 @@ class ManagedRuntimeInventory(
     private val hex = Regex("[0-9a-f]{64}")
     private val repository = Regex("(?:[a-z0-9.-]+(?::[0-9]+)?/)?[a-z0-9]+(?:[._-][a-z0-9]+)*(?:/[a-z0-9]+(?:[._-][a-z0-9]+)*)+")
     private val tag = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}")
+    private val pointerToken = Regex("(?:[^~]|~[01])+")
     private val authenticatorTypes = setOf("OAuthAuthenticator", "SessionTokenAuthenticator", "BearerAuthenticator", "ApiKeyAuthenticator")
+
+    private fun readInventory(config: AirbyteCredentialAuthorityConfig): String {
+      if (config.runtimeInventoryFile.isBlank()) return config.runtimeInventory
+      require(config.runtimeInventory.isBlank()) { "Configure only one runtime inventory input." }
+      return readInventoryFile(config.runtimeInventoryFile)
+    }
+
+    fun readInventoryFile(path: String): String =
+      Files.newInputStream(Path.of(path)).use { file ->
+        val bytes = file.readNBytes(MAX_INVENTORY_BYTES + 1)
+        require(bytes.size <= MAX_INVENTORY_BYTES) { "Managed runtime inventory is too large." }
+        bytes.decodeToString(throwOnInvalidSequence = true)
+      }
+
+    private fun authenticatorRoot(path: String): String? {
+      if (!path.startsWith("/streams/") || path.length > 2048) return null
+      val parts = path.drop(1).split('/')
+      if (parts.any { !pointerToken.matches(it) }) return null
+      var last = parts.lastIndex
+      while (last > 2 && parts[last - 1] == "authenticators") last -= 2
+      if (last < 3 || parts[last] != "authenticator") return null
+      return parts.take(last + 1).joinToString("/")
+    }
 
     fun parse(json: String): ManagedRuntimeDocument {
       if (json.isBlank()) return ManagedRuntimeDocument()
+      require(json.toByteArray().size <= MAX_INVENTORY_BYTES) { "Managed runtime inventory is too large." }
       val doc: ManagedRuntimeDocument = encoder.readValue(json)
+      require(doc.schemaVersion == 1 && doc.status == "approved") { "Only explicitly approved runtime inventory version 1 can be activated." }
+      require(doc.connectors.size <= MAX_CONNECTOR_APPROVALS) { "Too many managed connector approvals." }
       require(
         doc.releases
           .map { it.releaseId }
@@ -149,9 +184,11 @@ class ManagedRuntimeInventory(
         require(
           (it.runtimeReleaseId == null || it.authenticators.isNotEmpty()) &&
             it.authenticators.all { (path, type) ->
-              path.startsWith("/streams/") && path.endsWith("/authenticator") && type in authenticatorTypes
+              authenticatorRoot(path) != null && type in authenticatorTypes
             },
         ) { "Missing or unsupported resolved authenticator approval." }
+        val requesterSlots = it.authenticators.keys.map { path -> authenticatorRoot(path) }
+        require(requesterSlots.distinct().size == requesterSlots.size) { "Only one authenticator branch per requester may be approved." }
       }
       return doc
     }

@@ -121,7 +121,15 @@ class PublicDestinationWriteRule(
     permissions,
     PublicResourceKind.DESTINATION,
     setOf(AuthRoleConstants.WORKSPACE_EDITOR, AuthRoleConstants.WORKSPACE_DESTINATION_EDITOR),
-  )
+  ) {
+  override fun authorize(
+    caller: Authentication,
+    input: OperationInput,
+  ) {
+    super.authorize(caller, input)
+    if (data.isManagedDestination((input as PublicResourceInput).id)) permissions.requireManagedSourceProvisioner(caller)
+  }
+}
 
 @Singleton
 class PublicConnectionReadRule(

@@ -18,6 +18,17 @@ class ManagedRuntimeInventoryTest {
   }
 
   @Test
+  fun `versioned candidates cannot be activated and legacy approvals remain readable`() {
+    assertThrows<IllegalArgumentException> {
+      ManagedRuntimeInventory.parse("""{"schemaVersion":1,"status":"candidate","releases":[],"connectors":[]}""")
+    }
+    assertThrows<IllegalArgumentException> {
+      ManagedRuntimeInventory.parse("""{"schemaVersion":2,"status":"approved","releases":[],"connectors":[]}""")
+    }
+    assertEquals(ManagedRuntimeDocument(), ManagedRuntimeInventory.parse("""{"schemaVersion":1,"status":"approved"}"""))
+  }
+
+  @Test
   fun `canonical identity independent of key order but not array order`() {
     assertEquals(
       ManagedRuntimeInventory.digest(Jsons.deserialize("""{"a":1,"b":[2,3]}""")),

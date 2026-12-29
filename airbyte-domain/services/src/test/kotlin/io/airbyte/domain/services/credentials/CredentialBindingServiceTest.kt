@@ -11,6 +11,7 @@ import io.airbyte.domain.models.credentials.CredentialBindingRejectedException
 import io.airbyte.domain.models.credentials.CredentialBindingRequest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
 import org.junit.jupiter.api.io.TempDir
@@ -21,7 +22,7 @@ import java.util.UUID
 class CredentialBindingServiceTest {
   private val service = CredentialBindingService(ENABLED, catalogue())
   private val binding = CredentialBindingRequest(BINDING, "postgres.login")
-  private val context = CredentialAdmissionContext(ACCOUNT, UUID(9, 9), POSTGRES, mapOf("login" to BINDING), emptyMap())
+  private val context = CredentialSourceContext(ACCOUNT, UUID(9, 9), POSTGRES, mapOf("login" to BINDING), emptyMap())
 
   private fun config() =
     Jsons.jsonNode(
@@ -43,6 +44,19 @@ class CredentialBindingServiceTest {
   }
 
   @Test
+  fun `only managed provisioning can stamp trusted source provenance`() {
+    val input = config() as com.fasterxml.jackson.databind.node.ObjectNode
+    val context = input.path(AccountCredentialReferences.ADMISSION_CONTEXT) as com.fasterxml.jackson.databind.node.ObjectNode
+    context.put("trusted_provisioning", true)
+    assertThrows<CredentialBindingRejectedException> {
+      service.applyBindings(POSTGRES, false, null, input, listOf(binding))
+    }
+
+    val stored = service.applyBindings(POSTGRES, false, null, config(), listOf(binding))
+    assertTrue(CredentialSourceContext.read(stored).trustedProvisioning)
+  }
+
+  @Test
   fun `public identity is pinned and secrets become references`() {
     val stored = service.applyBindings(POSTGRES, false, null, config(), listOf(binding))
     assertEquals(
@@ -55,7 +69,7 @@ class CredentialBindingServiceTest {
     )
     assertEquals(
       "reader",
-      CredentialAdmissionContext
+      CredentialSourceContext
         .read(stored)
         .expectedMaterial
         .getValue(binding.profileId)

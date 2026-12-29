@@ -10,6 +10,7 @@ import io.airbyte.config.WorkloadPriority
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.services.DataplaneGroupService
 import io.airbyte.metrics.MetricClient
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.micronaut.runtime.AirbyteWorkloadApiClientConfig
 import io.airbyte.workload.api.domain.LogDeliveryMode
 import io.airbyte.workload.api.domain.WorkloadLabel
@@ -489,6 +490,8 @@ class WorkloadHandlerImplTest {
         ),
         featureFlagClient = mockk(relaxed = true),
         dataplaneGroupService = mockk(),
+        credentialAuthority = AirbyteCredentialAuthorityConfig(),
+        credentialLifecycle = mockk(),
       )
     val offsetDateTime = workloadHandlerImpl.offsetDateTime()
     Thread.sleep(10)
@@ -568,6 +571,8 @@ class WorkloadHandlerImplTest {
           ),
           featureFlagClient = mockk(relaxed = true),
           dataplaneGroupService = dataplaneGroupService,
+          credentialAuthority = AirbyteCredentialAuthorityConfig(),
+          credentialLifecycle = mockk(),
         ),
       )
 

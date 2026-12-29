@@ -18,6 +18,7 @@ import io.airbyte.domain.models.credentials.CredentialOperation
 import io.airbyte.domain.models.credentials.CredentialRefusal
 import io.airbyte.domain.models.credentials.OpenedCredentialAttempt
 import io.airbyte.domain.services.credentials.CredentialAttemptService
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.workload.api.domain.Workload
 import io.airbyte.workload.api.domain.WorkloadCredentialAttempt
 import io.airbyte.workload.api.domain.WorkloadCredentialMode
@@ -35,6 +36,7 @@ private val FINISHED = setOf(WorkloadStatus.SUCCESS, WorkloadStatus.FAILURE, Wor
 class WorkloadCredentialService(
   private val workloadHandler: WorkloadHandler,
   private val credentialAttemptService: CredentialAttemptService,
+  private val credentialLifecycle: WorkloadCredentialAttemptLifecycle,
 ) {
   fun open(request: WorkloadCredentialsOpenRequest): WorkloadCredentialsOpenResponse {
     val workload = workloadHandler.getWorkload(request.workloadId)
@@ -46,6 +48,7 @@ class WorkloadCredentialService(
         credentialAttemptService.open(
           job = workload.toCredentialJob().copy(observedManifestSha256 = request.manifestSha256),
           requests = request.credentials.map { CredentialAttemptRequest(it.bindingId, it.profileId, it.authenticationDigest) },
+          organizationId = workload.organizationId,
         )
       } catch (e: CredentialBindingRejectedException) {
         throw UnprocessableEntityProblem(ProblemMessageData().message(e.message))
@@ -56,8 +59,9 @@ class WorkloadCredentialService(
       } catch (e: CredentialAuthorityUnavailableException) {
         throw ServiceUnavailableProblem(e.message, null)
       }
-    // The owner settles terminal workloads; do not return a receipt for one that finished during admission.
+    // A native terminal transition may have committed while Account was opening the attempts.
     if (workloadHandler.getWorkload(workload.id).status in FINISHED) {
+      credentialLifecycle.settleTerminal(workload.id, workload.organizationId)
       throw StateConflictProblem(ProblemMessageData().message("Workload ${workload.id} has already finished."))
     }
     val endpoint = credentialAttemptService.endpoint()

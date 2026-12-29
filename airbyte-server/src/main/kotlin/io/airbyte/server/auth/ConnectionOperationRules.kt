@@ -432,6 +432,7 @@ class ConnectionMutationRule(
     val owner = data.savedSourceWorkspaceAndOrganization(sourceId)
     permissions.requireWorkspaces(caller, listOf(owner), connectionWriteRoles, OperationCaller.entries.toSet())
     if (data.savedDestinationWorkspaceAndOrganization(destinationId) != owner) throw BadRequestProblem()
+    if (data.isManagedSource(sourceId)) permissions.requireManagedSourceProvisioner(caller)
     val refs = request.references
     for (id in refs.operationIds) if (data.operationWorkspaceAndOrganization(id) != owner) throw BadRequestProblem()
     refs.sourceCatalogId.ifPresent { if (!data.catalogWasFetchedByActor(it, sourceId)) throw BadRequestProblem() }

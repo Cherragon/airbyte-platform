@@ -4,6 +4,7 @@
 
 package io.airbyte.cron.jobs
 
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.featureflag.CanCleanWorkloadQueue
 import io.airbyte.featureflag.Empty
 import io.airbyte.featureflag.FeatureFlagClient
@@ -43,6 +44,7 @@ open class WorkloadMonitor(
   private val timeProvider: Optional<(ZoneId) -> OffsetDateTime>,
   @Property(name = "airbyte.workload.queue.deletion-batch-size") private val deletionBatchSizeLimit: Int,
   private val featureFlagClient: FeatureFlagClient,
+  private val credentialLifecycle: WorkloadCredentialAttemptLifecycle,
 ) {
   companion object {
     const val CHECK_CLAIMS = "workload-monitor-claim"
@@ -134,6 +136,7 @@ open class WorkloadMonitor(
         "Sync process exited without reporting status.",
       CHECK_HEARTBEAT,
     )
+    credentialLifecycle.recoverTerminalAttempts()
   }
 
   @WithSpan

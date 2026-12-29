@@ -104,12 +104,10 @@ class SecretReferenceService(
    * Given an [actorConfig], create SecretConfig/SecretReference records for each secret
    * coordinate and replace them with their respective secret reference IDs in the returned config.
    *
-   * Note: This method does not clean up dangling secret references from prior config versions.
-   * Callers must call [cleanupDanglingSecretReferences] after the config has been successfully
-   * persisted. This ordering is important because the reference creation and config persistence
-   * use separate database transactions (Micronaut Data and Jooq respectively). Deleting old
-   * references before the config write would cause orphaned reference IDs in the config if the
-   * write fails, e.g. due to process termination during a Kubernetes pod rollout or crash.
+   * This method leaves dangling reference cleanup to its callers. When reference and configuration
+   * writes share a database transaction, call [cleanupDanglingSecretReferences] in that transaction.
+   * When they use separate transactions, clean up only after the configuration write succeeds so
+   * that a failed write leaves its existing references intact.
    *
    * @return an updated [JsonNode] config with secret nodes replaced with objects that
    * contain a secretReferenceId and secretStorageId.

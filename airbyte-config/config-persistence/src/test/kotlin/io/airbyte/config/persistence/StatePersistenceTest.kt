@@ -111,6 +111,7 @@ internal class StatePersistenceTest : BaseConfigDatabaseTest() {
         actorDefinitionVersionUpdater,
         metricClient,
         actorPaginationServiceHelper,
+        configTransactions,
       )
 
     workspaceService =

@@ -844,6 +844,9 @@ create table "public"."workload" (
   "workspace_id" uuid,
   "organization_id" uuid,
   "labels" jsonb,
+  "credential_attempts" text,
+  "credential_attempts_aborted" boolean not null default false,
+  "credential_settlement_after" timestamp(6) with time zone,
   constraint "workload_pkey" primary key ("id")
 );
 create table "public"."workload_queue" (
@@ -993,6 +996,8 @@ create index "user_invitation_scope_id_index" on "public"."user_invitation"("sco
 create index "user_invitation_scope_type_and_scope_id_index" on "public"."user_invitation"("scope_type" asc, "scope_id" asc);
 create index "active_workload_by_mutex_idx" on "public"."workload"("mutex_key" asc)
 where ((status = ANY (ARRAY['pending'::workload_status, 'claimed'::workload_status, 'launched'::workload_status, 'running'::workload_status])));
+create index "workload_credential_settlement_idx" on "public"."workload"("credential_settlement_after" asc, "id" asc)
+where (((credential_settlement_after IS NOT NULL) AND (credential_attempts_aborted OR (status = ANY (ARRAY['success'::workload_status, 'failure'::workload_status, 'cancelled'::workload_status])))));
 create index "workload_deadline_idx" on "public"."workload"("deadline" asc)
 where ((deadline IS NOT NULL));
 create index "workload_status_idx" on "public"."workload"("status" asc);

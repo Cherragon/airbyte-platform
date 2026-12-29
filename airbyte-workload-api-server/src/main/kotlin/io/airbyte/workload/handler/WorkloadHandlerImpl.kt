@@ -8,9 +8,11 @@ import io.airbyte.config.WorkloadPriority
 import io.airbyte.config.WorkloadType
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.services.DataplaneGroupService
+import io.airbyte.domain.services.credentials.WorkloadCredentialAttemptLifecycle
 import io.airbyte.featureflag.Empty
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.featureflag.UseDeadlineInWorkloadMonitorQueries
+import io.airbyte.micronaut.runtime.AirbyteCredentialAuthorityConfig
 import io.airbyte.micronaut.runtime.AirbyteWorkloadApiClientConfig
 import io.airbyte.workload.api.domain.LogDeliveryMode
 import io.airbyte.workload.api.domain.Workload
@@ -23,11 +25,14 @@ import io.airbyte.workload.repository.WorkloadQueueRepository
 import io.airbyte.workload.repository.WorkloadRepository
 import io.airbyte.workload.repository.domain.WorkloadStatus
 import io.airbyte.workload.services.WorkloadService
+import io.github.oshai.kotlinlogging.KotlinLogging
 import jakarta.inject.Singleton
 import java.time.OffsetDateTime
 import java.util.UUID
 import io.airbyte.workload.repository.domain.Workload as DomainWorkload
 import io.airbyte.workload.repository.domain.WorkloadType as DomainWorkloadType
+
+private val log = KotlinLogging.logger {}
 
 private val FLEX_LOGGING_WORKLOAD_TYPES =
   setOf(
@@ -47,6 +52,8 @@ class WorkloadHandlerImpl(
   private val airbyteWorkloadApiClientConfig: AirbyteWorkloadApiClientConfig,
   private val featureFlagClient: FeatureFlagClient,
   private val dataplaneGroupService: DataplaneGroupService,
+  private val credentialAuthority: AirbyteCredentialAuthorityConfig,
+  private val credentialLifecycle: WorkloadCredentialAttemptLifecycle,
 ) : WorkloadHandler {
   override fun getWorkload(workloadId: String): ApiWorkload {
     val workload = getDomainWorkload(workloadId)
@@ -155,6 +162,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.cancelWorkload(workloadId, source, reason)
     }
+    settleCredentials(workloadId)
   }
 
   override fun failWorkload(
@@ -166,6 +174,7 @@ class WorkloadHandlerImpl(
     withWorkloadServiceExceptionConverter {
       workloadService.failWorkload(workloadId, source, reason, dataplaneVersion)
     }
+    settleCredentials(workloadId)
   }
 
   override fun succeedWorkload(
@@ -174,6 +183,16 @@ class WorkloadHandlerImpl(
   ) {
     withWorkloadServiceExceptionConverter {
       workloadService.succeedWorkload(workloadId, dataplaneVersion)
+    }
+    settleCredentials(workloadId)
+  }
+
+  private fun settleCredentials(workloadId: String) {
+    if (!credentialAuthority.enabled) return
+    runCatching {
+      credentialLifecycle.settleTerminal(workloadId, getWorkloadOrganizationId(workloadId))
+    }.onFailure {
+      log.warn { "Credential settlement will be retried for workload $workloadId." }
     }
   }
 

@@ -7,6 +7,7 @@ package io.airbyte.domain.services.credentials
 import com.fasterxml.jackson.databind.JsonNode
 import io.airbyte.commons.json.Jsons
 import io.airbyte.config.ActorDefinitionVersion
+import io.airbyte.config.secrets.SecretReferenceConfig
 import io.airbyte.data.services.DeclarativeManifestImageVersionService
 import io.airbyte.data.services.ManagedRuntimeInventory
 import io.airbyte.domain.models.credentials.CredentialScope
@@ -33,17 +34,19 @@ internal fun credentialVersion(definition: UUID): ActorDefinitionVersion =
     .withDockerImageTag(if (definition == POSTGRES) "3" else "1")
     .withSpec(ConnectorSpecification())
 
-internal fun catalogue(config: AirbyteCredentialAuthorityConfig = ENABLED) =
-  CredentialProfileCatalogue(
-    config,
-    ManagedRuntimeInventory(config, mockk<DeclarativeManifestImageVersionService>(relaxed = true)),
-    mockk<io.airbyte.domain.services.secrets.SecretReferenceService> {
-      every { getConfigWithSecretReferences(any(), any(), any()) } answers {
-        io.airbyte.config.secrets
-          .ConfigWithSecretReferences(secondArg(), emptyMap())
-      }
-    },
-  )
+internal fun catalogue(
+  config: AirbyteCredentialAuthorityConfig = ENABLED,
+  nativeReferences: () -> Map<String, SecretReferenceConfig> = { emptyMap() },
+) = CredentialProfileCatalogue(
+  config,
+  ManagedRuntimeInventory(config, mockk<DeclarativeManifestImageVersionService>(relaxed = true)),
+  mockk<io.airbyte.domain.services.secrets.SecretReferenceService> {
+    every { getConfigWithSecretReferences(any(), any(), any()) } answers {
+      io.airbyte.config.secrets
+        .ConfigWithSecretReferences(secondArg(), nativeReferences())
+    }
+  },
+)
 
 private val profileHashes =
   CredentialProfileCatalogue
@@ -54,8 +57,7 @@ private val profileHashes =
 internal val ENABLED =
   AirbyteCredentialAuthorityConfig(
     enabled = true,
-    controlUrl = "https://authority/control/v1",
-    controlToken = "token",
+    accountDeploymentEpoch = UUID(8, 8).toString(),
     dataUrl = "https://authority",
     runtimeInventory =
       """

@@ -217,6 +217,7 @@ internal class ConfigRepositoryE2EReadWriteTest : BaseConfigDatabaseTest() {
           actorDefinitionVersionUpdater,
           metricClient,
           actorPaginationServiceHelper,
+          configTransactions,
         ),
       )
 

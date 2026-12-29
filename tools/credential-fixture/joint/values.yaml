@@ -1,5 +1,5 @@
 # Airbyte for the joint proof with a real Contexts and Account. up.sh adds the image tag and the
-# settings of each service, with the admission token from a Kubernetes secret.
+# settings of each service, with the registered Airbyte workload token from a Kubernetes secret.
 global:
   auth:
     enabled: true
@@ -19,8 +19,7 @@ server: &trust
       mountPath: /etc/credential-authority
       readOnly: true
 workloadApiServer: *trust
-cron:
-  livenessProbe: { initialDelaySeconds: 180 }
+cron: *trust
 workloadLauncher:
   livenessProbe: { initialDelaySeconds: 180, timeoutSeconds: 10 }
 manifestServer:

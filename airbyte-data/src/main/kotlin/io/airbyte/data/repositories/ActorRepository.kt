@@ -25,6 +25,28 @@ interface ActorRepository : PageableRepository<Actor, UUID> {
   @Query("SELECT workspace_id FROM actor WHERE id = :destinationId AND actor_type = 'destination'")
   fun findDestinationWorkspaceId(destinationId: UUID): Optional<UUID>
 
+  @Query(
+    """
+    SELECT EXISTS (
+      SELECT 1 FROM actor
+      WHERE id = :sourceId AND actor_type = 'source' AND jsonb_exists(configuration, '__credential_admission')
+    )
+    """,
+  )
+  fun isManagedSource(sourceId: UUID): Boolean
+
+  @Query(
+    """
+    SELECT EXISTS (
+      SELECT 1 FROM connection c
+      JOIN actor s ON s.id = c.source_id
+      WHERE c.destination_id = :destinationId AND c.status IS DISTINCT FROM 'deprecated'
+        AND jsonb_exists(s.configuration, '__credential_admission')
+    )
+    """,
+  )
+  fun isManagedDestination(destinationId: UUID): Boolean
+
   /** Empty when the connection, an actor, or its workspace is missing, or the two actors are in different workspaces. */
   @Query(
     """

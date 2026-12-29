@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Isolated Airbyte for the joint proof with a real Contexts and Account. docs/cherragon/joint-proof.md explains the order.
+# Isolated Airbyte for the joint proof with a real Contexts and Account. See docs/cherragon/account-workload-credentials.md.
 #
 # Usage: up.sh <work-dir> measure|cluster|images|install|versions|proxy|settings|down
 #
@@ -71,50 +71,54 @@ images() {
 }
 
 install_airbyte() {
-  : "${PLATFORM_TAG:?}" "${ADMISSION_URL:?Contexts admission URL}" "${ACCOUNT_URL:?origin of Account private listener}"
-  : "${ADMISSION_CA:?CA file for Contexts}" "${ACCOUNT_CA:?CA file for Account}"
-  # Contexts knows the token by the SHA-256 of these 64 characters, so it is made once and kept.
-  [ -f "$work/admission-token" ] || openssl rand -hex 32 | tr -d '\n' >"$work/admission-token"
+  : "${PLATFORM_TAG:?}" "${ACCOUNT_RPC_URL:?Account private RPC origin}" "${ACCOUNT_URL:?Account private data listener origin}"
+  : "${ACCOUNT_RPC_CA:?CA file for Account RPC}" "${ACCOUNT_CA:?CA file for Account data}" \
+    "${ACCOUNT_WORKLOAD_TOKEN_FILE:?registered Airbyte workload token file}" "${ACCOUNT_DEPLOYMENT_EPOCH:?registered Airbyte epoch}"
   [ -f "$work/inventory.json" ] || PROFILES_FILE="$here/profiles.yaml" python3 "$here/../e2e/inventory.py" "$work" --runtime-only >/dev/null
-  python3 - "$work" "$PLATFORM_TAG" "$ADMISSION_URL" "$ACCOUNT_URL" "https://$api_host" <<'PYDATA'
+  python3 - "$work" "$PLATFORM_TAG" "$ACCOUNT_RPC_URL" "$ACCOUNT_URL" "$ACCOUNT_DEPLOYMENT_EPOCH" "https://$api_host" <<'PYDATA'
 import json, pathlib, sys
-work, tag, admission, account, airbyte = pathlib.Path(sys.argv[1]), *sys.argv[2:]
+work, tag, rpc, account, epoch, airbyte = pathlib.Path(sys.argv[1]), *sys.argv[2:]
 inventory = json.loads((work / "inventory.json").read_text())
 images = {f"{item['repository']}:{item['version']}@{item['digest']}" for item in inventory["releases"]}
-if (work / "runtime-image").read_text().strip() not in images:
+if (work / "runtime-image").read_text().strip() not in images or inventory.get("status", "approved") != "approved":
     raise SystemExit("The measured runtime is not in the approved inventory.")
-# Each service gets only what it needs. global.env_vars would give all of it to every service, in a ConfigMap.
-approvals = {"RUNTIME_INVENTORY": json.dumps(inventory)}
-shared = approvals | {
-    "ENABLED": "true",
-    "CONTROL_URL": admission,
-    "DATA_URL": account,
-    "PROFILES_FILE": "/etc/credential-authority/profiles.yaml",
+
+def env(settings):
+    return [{"name": name, "value": value} for name, value in settings.items()]
+
+shared = {
+    "CREDENTIAL_AUTHORITY_ENABLED": "true",
+    "CREDENTIAL_AUTHORITY_DATA_URL": account,
 }
-jobs = shared | {
-    "CONTROL_CA_FILE": "/etc/credential-authority/control-ca.pem",
-    "CA_FILE": "/etc/credential-authority/data-ca.pem",
+approvals = {
+    "CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY_FILE": "/etc/credential-authority/inventory.json",
+    "CREDENTIAL_AUTHORITY_PROFILES_FILE": "/etc/credential-authority/profiles.yaml",
 }
-
-
-def env(settings, token):
-    return [{"name": f"CREDENTIAL_AUTHORITY_{name}", "value": value} for name, value in settings.items()] + token
-
-
-secret = {"secretKeyRef": {"name": "credential-authority-token", "key": "token"}}
+rpc_env = env(shared | {
+    "AIRBYTE_ACCOUNT_RPC_URL": rpc,
+    "AIRBYTE_ACCOUNT_RPC_CA_FILE": "/etc/credential-authority/rpc-ca.pem",
+}) + [{
+    "name": "AIRBYTE_ACCOUNT_WORKLOAD_TOKEN",
+    "valueFrom": {"secretKeyRef": {"name": "airbyte-account-workload", "key": "token"}},
+}]
 (work / "joint-values.json").write_text(json.dumps({
     "global": {"airbyteUrl": airbyte, "image": {"tag": tag}},
-    "airbyteBootloader": {"extraEnv": env(approvals, [])},
-    # The server refuses to start without a token. It would send it only for jobs of an external data plane, which reach
-    # the workload API through the server. There are none here, so it does not get the real one.
-    "server": {"extraEnv": env(shared, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "value": "not-the-real-token"}])},
-    "workloadApiServer": {"extraEnv": env(jobs, [{"name": "CREDENTIAL_AUTHORITY_CONTROL_TOKEN", "valueFrom": secret}])},
+    "airbyteBootloader": {"extraEnv": env({
+        "CREDENTIAL_AUTHORITY_RUNTIME_INVENTORY": json.dumps(inventory),
+    })},
+    "server": {"extraEnv": env(shared | approvals)},
+    "workloadApiServer": {"extraEnv": rpc_env + env(approvals | {
+        "AIRBYTE_ACCOUNT_DEPLOYMENT_EPOCH": epoch,
+        "CREDENTIAL_AUTHORITY_CA_FILE": "/etc/credential-authority/data-ca.pem",
+    })},
+    "cron": {"extraEnv": rpc_env},
 }))
 PYDATA
   kubectl create namespace airbyte --dry-run=client -o yaml | kubectl apply -f -
-  kubectl -n airbyte create configmap credential-authority --from-file=control-ca.pem="$ADMISSION_CA" \
-    --from-file=data-ca.pem="$ACCOUNT_CA" --from-file=profiles.yaml="$here/profiles.yaml" --dry-run=client -o yaml | kubectl apply -f -
-  kubectl -n airbyte create secret generic credential-authority-token --from-file=token="$work/admission-token" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n airbyte create configmap credential-authority --from-file=rpc-ca.pem="$ACCOUNT_RPC_CA" \
+    --from-file=data-ca.pem="$ACCOUNT_CA" --from-file=profiles.yaml="$here/profiles.yaml" \
+    --from-file=inventory.json="$work/inventory.json" --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n airbyte create secret generic airbyte-account-workload --from-file=token="$ACCOUNT_WORKLOAD_TOKEN_FILE" --dry-run=client -o yaml | kubectl apply -f -
   # On this network the listener's name may belong to another container, so the cluster gets the right address for it.
   if [ -n "${ACCOUNT_IP:-}" ]; then
     local account_host
@@ -189,20 +193,15 @@ start_proxy() {
 settings() {
   local db=(kubectl -n airbyte exec airbyte-db-0 -- psql -U airbyte -d db-airbyte -Atc)
   secret() { kubectl -n airbyte get secret airbyte-auth-secrets -o "jsonpath={.data.$1}" | base64 -d; }
-  # Looked up before anything is printed, so that a missing one stops here and is never printed as empty.
-  local client workspace dataplane
-  client=$(secret dataplane-client-id)
+  local workspace
   workspace=$("${db[@]}" "SELECT id FROM workspace WHERE NOT tombstone ORDER BY created_at LIMIT 1")
-  # The launcher signs in as the service account of its data plane, whose ID is the client ID.
-  dataplane=$("${db[@]}" "SELECT id FROM dataplane WHERE NOT tombstone AND service_account_id::text = '${client:?The secret has no data plane client ID.}'")
-  : "${workspace:?This Airbyte has no workspace.}" "${dataplane:?No data plane belongs to the client ID in the secret.}"
+  : "${workspace:?This Airbyte has no workspace.}"
   cat <<TEXT
 CONTEXT__CONNECTORS__AIRBYTE_API_BASE_URL=https://$api_host/api/public
 CONTEXT__CONNECTORS__AIRBYTE_WORKSPACE_ID=$workspace
 CONTEXT__CONNECTORS__AIRBYTE_CLIENT_ID=$(secret instance-admin-client-id)
-CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__WORKLOAD_API_ORIGIN=https://$workload_host
-CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__DATAPLANE_ID=$dataplane
-CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_ADMISSION__PLATFORM_TOKEN_SHA256=$(openssl dgst -sha256 -r "$work/admission-token" | cut -d' ' -f1)
+CONTEXT__CONNECTORS__AIRBYTE_WORKLOAD_API_ORIGIN=https://$workload_host
+# Retain the existing fixed AIRBYTE_CONTEXT_TENANT_ID and AIRBYTE_CONTEXT_WORKSPACE_ID.
 # CONTEXT__CONNECTORS__AIRBYTE_CLIENT_SECRET: key instance-admin-client-secret of secret airbyte/airbyte-auth-secrets
 TEXT
 }
