@@ -190,8 +190,8 @@ class WorkloadCreateRule(
   private val workspaces: WorkspaceService,
   private val groups: DataplaneGroupService,
   private val roles: WorkloadRoleCheck,
-  private val credentialAuthority: AirbyteCredentialAuthorityConfig = AirbyteCredentialAuthorityConfig(),
-  @param:Value("\${micronaut.security.enabled:false}") private val securityEnabled: Boolean = false,
+  private val credentialAuthority: AirbyteCredentialAuthorityConfig,
+  @param:Value("\${micronaut.security.enabled:false}") private val securityEnabled: Boolean,
 ) : OperationRule {
   override fun readInput(args: Array<out Any?>): OperationInput {
     val body = args.singleOrNull() as? WorkloadCreateRequest ?: throw BadRequestProblem()
