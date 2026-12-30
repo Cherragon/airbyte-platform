@@ -23,6 +23,7 @@ interface StreamStats {
 class StreamStatsView(
   private val streamStatsTracker: StreamStatsTracker,
   private val hasEstimatesError: Boolean,
+  private val allCheckpointsAreStreamScoped: Boolean = true,
 ) : StreamStats {
   override val bytesCommitted: Long
     get() = streamStatsTracker.streamStats.committedBytesCount.get()
@@ -55,7 +56,7 @@ class StreamStatsView(
     get() = streamStatsTracker.streamStats.rejectedRecordsCount.get()
 
   override val hasProvenDestinationCounts: Boolean
-    get() = streamStatsTracker.hasProvenDestinationCounts()
+    get() = allCheckpointsAreStreamScoped && streamStatsTracker.hasProvenDestinationCounts()
 
   override val recordsFilteredOut: Long
     get() = streamStatsTracker.streamStats.filteredOutRecords.get()

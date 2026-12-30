@@ -50,6 +50,9 @@ class ParallelStreamStatsTracker(
   private var hasEstimatesErrors = false
 
   @Volatile
+  private var hasUnattributedCheckpoint = false
+
+  @Volatile
   private var checksumValidationEnabled = true
 
   override fun updateFilteredOutRecordsStats(recordMessage: AirbyteRecordMessage) {
@@ -91,6 +94,9 @@ class ParallelStreamStatsTracker(
   }
 
   override fun updateSourceStatesStats(stateMessage: AirbyteStateMessage) {
+    if (stateMessage.type != AirbyteStateMessage.AirbyteStateType.STREAM) {
+      hasUnattributedCheckpoint = true
+    }
     val failOnInvalidChecksum = replicationInputFeatureFlagReader?.read(FailSyncOnInvalidChecksum) ?: false
 
     when (stateMessage.type) {
@@ -140,6 +146,9 @@ class ParallelStreamStatsTracker(
   }
 
   override fun updateDestinationStateStats(stateMessage: AirbyteStateMessage) {
+    if (stateMessage.type != AirbyteStateMessage.AirbyteStateType.STREAM) {
+      hasUnattributedCheckpoint = true
+    }
     val failOnInvalidChecksum = replicationInputFeatureFlagReader?.read(FailSyncOnInvalidChecksum) ?: false
 
     when (stateMessage.type) {
@@ -170,7 +179,7 @@ class ParallelStreamStatsTracker(
   override fun getStats(): Map<AirbyteStreamNameNamespacePair, StreamStats> =
     streamTrackers
       .filterValues { it.nameNamespacePair.name != null }
-      .mapValues { StreamStatsView(it.value, hasEstimatesErrors) }
+      .mapValues { StreamStatsView(it.value, hasEstimatesErrors, !hasUnattributedCheckpoint) }
 
   // ForCurrentState methods are used for "backfilling" StateStats when not present on state messages sent from the source
   @InternalForTesting

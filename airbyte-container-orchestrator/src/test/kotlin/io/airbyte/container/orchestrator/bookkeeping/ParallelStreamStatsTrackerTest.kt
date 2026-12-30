@@ -680,6 +680,22 @@ internal class ParallelStreamStatsTrackerTest {
   }
 
   @Test
+  fun `a checkpoint without stream attribution withholds otherwise reconciled stream counts`() {
+    val streamCheckpoint = createStreamState(STREAM1_NAME, 1)
+    statsTracker.updateSourceStatesStats(streamCheckpoint)
+    statsTracker.updateDestinationStateStats(
+      streamCheckpoint.withDestinationStats(AirbyteStateStats().withRecordCount(0.0).withRejectedRecordCount(0.0)),
+    )
+    assertTrue(statsTracker.getStats().getValue(stream1).hasProvenDestinationCounts)
+
+    val globalCheckpoint = createGlobalState(2)
+    statsTracker.updateSourceStatesStats(globalCheckpoint)
+    statsTracker.updateDestinationStateStats(globalCheckpoint)
+    assertFalse(statsTracker.getStats().getValue(stream1).hasProvenDestinationCounts)
+    assertEquals(0L, statsTracker.getStats().getValue(stream1).recordsCommitted)
+  }
+
+  @Test
   internal fun `test that an exception is raised when the source stats do not match the tracked emitted stats`() {
     val name = "name"
     val namespace = "namespace"
