@@ -25,6 +25,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.LongAccumulator
 
+private const val MAX_EXACT_PROTOCOL_COUNT = 9_007_199_254_740_991.0
+
 internal const val SOURCE_FIELDS_POPULATED_METRIC_NAME = "sourceFieldsPopulated"
 
 /**
@@ -340,8 +342,33 @@ class StreamStatsTracker(
   }
 
   private val matchedDestinationState = AtomicBoolean(false)
+  private val unprovenDestinationCounts = AtomicBoolean(false)
 
-  fun hasCompleteDestinationAcknowledgement(): Boolean = matchedDestinationState.get() && stagedStatsList.isEmpty()
+  fun hasProvenDestinationCounts(): Boolean =
+    matchedDestinationState.get() &&
+      !unprovenDestinationCounts.get() &&
+      areStreamStatsReliable() &&
+      stagedStatsList.isEmpty()
+
+  private fun hasReconciledCounts(
+    checkpoint: StagedStats,
+    acknowledgement: AirbyteStateMessage,
+  ): Boolean {
+    if (isBookkeeperMode || checkpoint.stateMessage.type != AirbyteStateMessage.AirbyteStateType.STREAM ||
+      acknowledgement.type != AirbyteStateMessage.AirbyteStateType.STREAM
+    ) {
+      return false
+    }
+    val emitted = checkpoint.emittedStatsCounters.remittedRecordsCount.get()
+    val filtered = checkpoint.emittedStatsCounters.filteredOutRecords.get()
+    val committed = acknowledgement.destinationStats?.recordCount?.toExactRecordCount() ?: return false
+    val rejected = acknowledgement.destinationStats?.rejectedRecordCount?.toExactRecordCount() ?: return false
+    val sourceCount = checkpoint.stateMessage.sourceStats?.recordCount
+    return (sourceCount == null || sourceCount.toExactRecordCount() == emitted) &&
+      filtered == 0L && rejected <= emitted && committed == emitted - rejected
+  }
+
+  private fun Double.toExactRecordCount(): Long? = takeIf { it in 0.0..MAX_EXACT_PROTOCOL_COUNT && it % 1.0 == 0.0 }?.toLong()
 
   /**
    * Bookkeeping for when we see a state from a destination.
@@ -366,6 +393,7 @@ class StreamStatsTracker(
 
     val stateId: Int = stateMessage.getStateIdForStatsTracking()
     if (!stateIds.contains(stateId)) {
+      unprovenDestinationCounts.set(true)
       metricClient.count(metric = OssMetricsRegistry.STATE_ERROR_UNKNOWN_FROM_DESTINATION)
       logger.warn {
         "Unexpected state from destination for stream ${nameNamespacePair.namespace}:${nameNamespacePair.name}, " +
@@ -373,6 +401,7 @@ class StreamStatsTracker(
       }
       return
     } else if (stagedStatsList.isEmpty()) {
+      unprovenDestinationCounts.set(true)
       metricClient.count(metric = OssMetricsRegistry.STATE_ERROR_UNKNOWN_FROM_DESTINATION)
       logger.warn {
         "Unexpected state from destination for stream ${nameNamespacePair.namespace}:${nameNamespacePair.name}, " +
@@ -440,6 +469,12 @@ class StreamStatsTracker(
             }
           }
         }
+      }
+
+      // Normal replication allows a destination to skip a checkpoint. That can leave a
+      // checkpoint's record counts or rejection attribution unknown for execution coverage.
+      if (stagedStats.stateId != stateId || !hasReconciledCounts(stagedStats, stateMessage)) {
+        unprovenDestinationCounts.set(true)
       }
 
       if (stagedStats.stateId == stateId) {

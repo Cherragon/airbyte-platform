@@ -331,9 +331,6 @@ internal class StatsTrackerTest {
       destinationStateMessage.withAdditionalProperty(DEST_REJECTED_RECORDS_COUNT, destinationStats.rejectedRecordCount)
     }
 
-    // An unmatched destination message cannot establish an acknowledgement.
-    tracker.trackStateFromDestination(destinationStateMessage)
-    assertEquals(false, tracker.hasCompleteDestinationAcknowledgement())
     tracker.trackStateFromSource(sourceStateMessage)
     if (!isBookkeeperMode) {
       val recordMessage = AirbyteRecordMessage().withStream(stream.name).withNamespace(stream.namespace).withData(Jsons.jsonNode(mapOf("id" to 1)))
@@ -343,7 +340,7 @@ internal class StatsTrackerTest {
       }
     }
     tracker.trackStateFromDestination(destinationStateMessage)
-    assertEquals(true, tracker.hasCompleteDestinationAcknowledgement())
+    assertEquals(false, tracker.hasProvenDestinationCounts())
 
     val expectedAdditionalStats =
       if (isBookkeeperMode) {
@@ -363,4 +360,73 @@ internal class StatsTrackerTest {
       assertEquals(14, tracker.streamStats.additionalStats[SOURCE_FIELDS_POPULATED_METRIC_NAME]?.toInt())
     }
   }
+
+  @ParameterizedTest
+  @CsvSource(
+    value = ["4,3,1,true", "0,0,0,true", "4,1,0,false", "0,missing,0,false", "0,0,missing,false", "1,0.5,0.5,false"],
+    nullValues = ["missing"],
+  )
+  fun testDestinationCountQualification(
+    emitted: Int,
+    committed: Double?,
+    rejected: Double?,
+    expected: Boolean,
+  ) {
+    val tracker = StreamStatsTracker(AirbyteStreamNameNamespacePair("stream", "namespace"), mockk(relaxed = true), false)
+    repeat(emitted) {
+      tracker.trackRecord(AirbyteRecordMessage().withData(Jsons.jsonNode(mapOf("id" to it))))
+    }
+
+    tracker.trackStateFromSource(coverageCheckpoint(1))
+    assertEquals(false, tracker.hasProvenDestinationCounts())
+    tracker.trackStateFromDestination(
+      coverageCheckpoint(1).withDestinationStats(AirbyteStateStats().withRecordCount(committed).withRejectedRecordCount(rejected)),
+    )
+
+    assertEquals(expected, tracker.hasProvenDestinationCounts())
+  }
+
+  @Test
+  fun `an acknowledged global checkpoint cannot qualify a per-stream rejection count`() {
+    val tracker = StreamStatsTracker(AirbyteStreamNameNamespacePair("stream", "namespace"), mockk(relaxed = true), false)
+    val checkpoint = coverageCheckpoint(1).withType(AirbyteStateType.GLOBAL)
+    tracker.trackStateFromSource(checkpoint)
+    tracker.trackStateFromDestination(
+      coverageCheckpoint(1)
+        .withType(AirbyteStateType.GLOBAL)
+        .withDestinationStats(AirbyteStateStats().withRecordCount(0.0).withRejectedRecordCount(0.0)),
+    )
+
+    assertEquals(false, tracker.hasProvenDestinationCounts())
+  }
+
+  @Test
+  fun `missing bookkeeper counts do not qualify an explicit zero`() {
+    val tracker = StreamStatsTracker(AirbyteStreamNameNamespacePair("stream", "namespace"), mockk(relaxed = true), true)
+    tracker.trackStateFromSource(coverageCheckpoint(1))
+    tracker.trackStateFromDestination(coverageCheckpoint(1))
+
+    assertEquals(0L, tracker.streamStats.committedRecordsCount.get())
+    assertEquals(false, tracker.hasProvenDestinationCounts())
+  }
+
+  @Test
+  fun `skipped checkpoint keeps coverage unproven after a later acknowledgement`() {
+    val tracker = StreamStatsTracker(AirbyteStreamNameNamespacePair("stream", "namespace"), mockk(relaxed = true), false)
+    for (id in 1..2) {
+      tracker.trackStateFromSource(coverageCheckpoint(id))
+    }
+    tracker.trackStateFromDestination(
+      coverageCheckpoint(2).withDestinationStats(AirbyteStateStats().withRecordCount(0.0).withRejectedRecordCount(0.0)),
+    )
+
+    assertEquals(false, tracker.hasProvenDestinationCounts())
+  }
+
+  private fun coverageCheckpoint(id: Int): AirbyteStateMessage =
+    AirbyteStateMessage()
+      .withType(AirbyteStateType.STREAM)
+      .withStream(
+        AirbyteStreamState().withStreamDescriptor(StreamDescriptor().withName("stream").withNamespace("namespace")),
+      ).withAdditionalProperty(ID, id)
 }

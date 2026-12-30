@@ -5,19 +5,28 @@
 package io.airbyte.container.orchestrator.worker
 
 import com.fasterxml.jackson.databind.node.JsonNodeFactory
+import io.airbyte.commons.json.Jsons
 import io.airbyte.config.AirbyteStream
 import io.airbyte.config.ConfiguredAirbyteCatalog
 import io.airbyte.config.ConfiguredAirbyteStream
 import io.airbyte.config.State
 import io.airbyte.config.SyncMode
 import io.airbyte.container.orchestrator.bookkeeping.StreamStats
+import io.airbyte.container.orchestrator.bookkeeping.StreamStatsTracker
+import io.airbyte.container.orchestrator.bookkeeping.StreamStatsView
 import io.airbyte.container.orchestrator.tracker.StreamStatusCompletionTracker
 import io.airbyte.container.orchestrator.worker.context.ReplicationContext
+import io.airbyte.container.orchestrator.worker.state.ID
 import io.airbyte.persistence.job.models.IntegrationLauncherConfig
 import io.airbyte.persistence.job.models.ReplicationInput
+import io.airbyte.protocol.models.v0.AirbyteRecordMessage
+import io.airbyte.protocol.models.v0.AirbyteStateMessage
+import io.airbyte.protocol.models.v0.AirbyteStateStats
 import io.airbyte.protocol.models.v0.AirbyteStreamNameNamespacePair
+import io.airbyte.protocol.models.v0.AirbyteStreamState
 import io.airbyte.protocol.models.v0.AirbyteStreamStatusTraceMessage
 import io.airbyte.protocol.models.v0.StreamDescriptor
+import io.mockk.mockk
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -59,7 +68,12 @@ internal class SyncExecutionCoverageTest {
     completion.startTracking(context.configuredCatalog, false)
     completion.track(completed("orders", "public"))
     completion.track(completed("empty", null))
-    val evidence = requireNotNull(buildSyncExecutionCoverage(context, stats, completion::sourceCompleted))
+    val measured =
+      mapOf(
+        orders to StreamStatsView(acknowledged(orders, emitted = 5, committed = 4.0, rejected = 1.0), false),
+        empty to StreamStatsView(acknowledged(empty, emitted = 0, committed = 0.0, rejected = 0.0), false),
+      )
+    val evidence = requireNotNull(buildSyncExecutionCoverage(context, measured, completion::sourceCompleted))
     assertEquals(8L, evidence.jobId)
     assertEquals(context.replicationContext.sourceId, evidence.sourceId)
     assertEquals(context.replicationContext.destinationId, evidence.destinationId)
@@ -113,6 +127,40 @@ internal class SyncExecutionCoverageTest {
     assertNull(requireNotNull(buildSyncExecutionCoverage(context, stats) { _, _ -> true }).sourceConfigurationRevision)
   }
 
+  @Test
+  fun `destination contradiction and records after the last checkpoint each withhold coverage`() {
+    val contradiction = acknowledged(orders, emitted = 4, committed = 1.0, rejected = 0.0)
+    assertNull(buildSyncExecutionCoverage(context, stats + (orders to StreamStatsView(contradiction, false))) { _, _ -> true })
+
+    val withoutFinalCheckpoint = acknowledged(orders, emitted = 4, committed = 4.0, rejected = 0.0)
+    withoutFinalCheckpoint.trackRecord(AirbyteRecordMessage().withData(Jsons.jsonNode(mapOf("id" to 5))))
+    assertNull(
+      buildSyncExecutionCoverage(context, stats + (orders to StreamStatsView(withoutFinalCheckpoint, false))) { _, _ -> true },
+    )
+  }
+
+  private fun acknowledged(
+    stream: AirbyteStreamNameNamespacePair,
+    emitted: Int,
+    committed: Double,
+    rejected: Double,
+  ): StreamStatsTracker {
+    val tracker = StreamStatsTracker(stream, mockk(relaxed = true), false)
+    repeat(emitted) {
+      tracker.trackRecord(AirbyteRecordMessage().withData(Jsons.jsonNode(mapOf("id" to it))))
+    }
+    val checkpoint =
+      AirbyteStateMessage()
+        .withType(AirbyteStateMessage.AirbyteStateType.STREAM)
+        .withStream(AirbyteStreamState().withStreamDescriptor(StreamDescriptor().withName(stream.name).withNamespace(stream.namespace)))
+        .withAdditionalProperty(ID, 1)
+    tracker.trackStateFromSource(checkpoint)
+    tracker.trackStateFromDestination(
+      checkpoint.withDestinationStats(AirbyteStateStats().withRecordCount(committed).withRejectedRecordCount(rejected)),
+    )
+    return tracker
+  }
+
   private fun completed(
     name: String,
     namespace: String?,
@@ -123,7 +171,7 @@ internal class SyncExecutionCoverageTest {
   private data class Counts(
     override val recordsCommitted: Long,
     override val recordsRejected: Long,
-    override val hasCompleteDestinationAcknowledgement: Boolean = true,
+    override val hasProvenDestinationCounts: Boolean = true,
   ) : StreamStats {
     override val recordsEmitted = recordsCommitted + recordsRejected
     override val recordsFilteredOut = 0L

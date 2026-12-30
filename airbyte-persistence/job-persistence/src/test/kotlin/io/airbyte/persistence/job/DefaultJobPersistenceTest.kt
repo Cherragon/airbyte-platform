@@ -5,7 +5,9 @@
 package io.airbyte.persistence.job
 
 import io.airbyte.commons.json.Jsons.canonicalJsonSerialize
+import io.airbyte.commons.json.Jsons.deserialize
 import io.airbyte.commons.json.Jsons.jsonNode
+import io.airbyte.commons.json.Jsons.serialize
 import io.airbyte.commons.version.AirbyteProtocolVersion
 import io.airbyte.commons.version.AirbyteProtocolVersionRange
 import io.airbyte.commons.version.Version
@@ -26,6 +28,7 @@ import io.airbyte.config.StandardSyncOutput
 import io.airbyte.config.StandardSyncSummary
 import io.airbyte.config.State
 import io.airbyte.config.StreamSyncStats
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.SyncStats
 import io.airbyte.db.ContextQueryFunction
 import io.airbyte.db.Database
@@ -329,6 +332,44 @@ internal class DefaultJobPersistenceTest {
     assertEquals(streamSyncStats.stats.estimatedRecords, storedStreamSyncStats[0].stats.estimatedRecords)
     assertEquals(streamSyncStats.stats.estimatedBytes, storedStreamSyncStats[0].stats.estimatedBytes)
     assertEquals(streamSyncStats.stats.additionalStats, storedStreamSyncStats[0].stats.additionalStats)
+  }
+
+  @Test
+  fun `successful attempt retains execution coverage in persisted job output`() {
+    val jobId = jobPersistence.enqueueJob(SCOPE, SYNC_JOB_CONFIG, true).orElseThrow()
+    val attemptNumber = jobPersistence.createAttempt(jobId, LOG_PATH)
+    val evidence =
+      SyncExecutionCoverage(
+        SyncExecutionCoverage.VERSION,
+        jobId,
+        UUID.fromString(SCOPE),
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        attemptNumber,
+        listOf(
+          SyncExecutionCoverage.Stream(null, "empty", "full_refresh", "append", 0, 0),
+          SyncExecutionCoverage.Stream("public", "orders", "full_refresh", "append", 4, 0),
+        ),
+      )
+    val summary = StandardSyncSummary().withAdditionalProperty(SyncExecutionCoverage.KEY, evidence)
+
+    jobPersistence.writeOutput(jobId, attemptNumber, JobOutput().withSync(StandardSyncOutput().withStandardSyncSummary(summary)))
+    jobPersistence.succeedAttempt(jobId, attemptNumber)
+
+    val job = jobPersistence.getJob(jobId)
+    val attempt = job.attempts.single()
+    assertEquals(JobStatus.SUCCEEDED, job.status)
+    assertEquals(AttemptStatus.SUCCEEDED, attempt.status)
+    assertEquals(
+      deserialize(serialize(evidence)),
+      deserialize(
+        serialize(
+          attempt.output!!
+            .sync.standardSyncSummary.additionalProperties
+            .getValue(SyncExecutionCoverage.KEY),
+        ),
+      ),
+    )
   }
 
   @Test

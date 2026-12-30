@@ -43,7 +43,7 @@ internal fun buildSyncExecutionCoverage(
         val counts = countsByStream.getValue(namespace to name)
         val committed = counts.recordsCommitted
         val rejected = counts.recordsRejected
-        if (committed < 0 || rejected < 0 || !counts.hasCompleteDestinationAcknowledgement || counts.recordsFilteredOut != 0L ||
+        if (committed < 0 || rejected < 0 || !counts.hasProvenDestinationCounts || counts.recordsFilteredOut != 0L ||
           counts.recordsEmitted < rejected || counts.recordsEmitted - rejected != committed
         ) {
           return null

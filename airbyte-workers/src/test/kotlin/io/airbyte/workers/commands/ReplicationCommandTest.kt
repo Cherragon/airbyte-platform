@@ -66,12 +66,32 @@ class ReplicationCommandTest {
 
   @Test
   fun `command output preserves replication execution evidence`() {
-    val evidence = SyncExecutionCoverage(1, jobId, connectionId, UUID.randomUUID(), UUID.randomUUID(), 0, emptyList())
-    val summary = ReplicationAttemptSummary().withAdditionalProperty(SyncExecutionCoverage.KEY, Jsons.jsonNode(evidence))
+    val evidence =
+      SyncExecutionCoverage(
+        SyncExecutionCoverage.VERSION,
+        jobId,
+        connectionId,
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        0,
+        listOf(SyncExecutionCoverage.Stream(null, "empty", "full_refresh", "append", 0, 0)),
+      )
+    val summary = ReplicationAttemptSummary().withAdditionalProperty(SyncExecutionCoverage.KEY, evidence)
+    val serializedResponse = Jsons.serialize(ReplicateCommandOutputResponse(commandId, summary))
+    every { commandApi.getReplicateCommandOutput(ReplicateCommandOutputRequest(commandId)) } returns
+      Jsons.deserialize(serializedResponse, ReplicateCommandOutputResponse::class.java)
 
-    val output = replicationCommand.finalizeOutput(commandId, summary, null)
+    val output = replicationCommand.getOutput(commandId)
 
-    assertEquals(Jsons.jsonNode(evidence), output.standardSyncSummary.additionalProperties[SyncExecutionCoverage.KEY])
+    assertEquals(
+      Jsons.deserialize(Jsons.serialize(evidence)),
+      Jsons.deserialize(
+        Jsons.serialize(
+          output.replicate.standardSyncSummary.additionalProperties
+            .getValue(SyncExecutionCoverage.KEY),
+        ),
+      ),
+    )
   }
 
   @Test

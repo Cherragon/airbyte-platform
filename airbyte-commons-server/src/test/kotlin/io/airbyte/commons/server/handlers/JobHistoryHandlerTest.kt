@@ -1237,7 +1237,9 @@ internal class JobHistoryHandlerTest {
     Assertions.assertEquals("full_refresh", stream.path("sourceSyncMode").asText())
 
     every { jobPersistence.getJob(JOB_ID) } returns job.copy(attempts = listOf(attempt.copy(output = null)))
-    Assertions.assertNull(jobHistoryHandler.getJobInfoWithoutLogs(JOB_ID).job.executionCoverage)
+    val unqualified = jobHistoryHandler.getJobInfoWithoutLogs(JOB_ID)
+    Assertions.assertEquals(io.airbyte.api.server.generated.models.JobStatus.SUCCEEDED, unqualified.job.status)
+    Assertions.assertTrue(Jsons.jsonNode(unqualified).at("/job/executionCoverage").isMissingNode)
 
     every { jobPersistence.getJob(JOB_ID) } returns
       job.copy(
