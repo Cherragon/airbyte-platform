@@ -16,6 +16,7 @@ import io.airbyte.config.Metadata
 import io.airbyte.config.ReplicationAttemptSummary
 import io.airbyte.config.StandardSyncOutput
 import io.airbyte.config.StandardSyncSummary
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.helpers.log
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.workers.helper.CatalogDiffConverter.toApi
@@ -136,6 +137,9 @@ class ReplicationCommand(
     syncSummary.streamStats = replicationAttemptSummary.streamStats
     syncSummary.performanceMetrics = replicationAttemptSummary.performanceMetrics
     syncSummary.streamCount = replicationAttemptSummary.streamCount ?: 0L
+    replicationAttemptSummary.additionalProperties[SyncExecutionCoverage.KEY]?.let {
+      syncSummary.setAdditionalProperty(SyncExecutionCoverage.KEY, it)
+    }
     standardSyncOutput.standardSyncSummary = syncSummary
     standardSyncOutput.failures = failures
 

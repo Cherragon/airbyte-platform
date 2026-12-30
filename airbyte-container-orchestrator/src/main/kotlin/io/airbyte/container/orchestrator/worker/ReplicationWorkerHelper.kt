@@ -15,6 +15,7 @@ import io.airbyte.config.ReplicationOutput
 import io.airbyte.config.StandardSyncSummary.ReplicationStatus
 import io.airbyte.config.StreamDescriptor
 import io.airbyte.config.StreamSyncStats
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.SyncStats
 import io.airbyte.config.WorkerDestinationConfig
 import io.airbyte.container.orchestrator.bookkeeping.AirbyteMessageOrigin
@@ -240,6 +241,12 @@ class ReplicationWorkerHelper(
     ObjectMapper().also { om ->
       logger.info { "Sync summary: ${om.writerWithDefaultPrettyPrinter().writeValueAsString(summary)}" }
       logger.info { "Failures: ${om.writerWithDefaultPrettyPrinter().writeValueAsString(failures)}" }
+    }
+
+    if (completed && !replicationWorkerState.shouldAbort && failures.isEmpty() && !syncStatsTracker.getUnreliableStateTimingMetrics()) {
+      buildSyncExecutionCoverage(context, syncStatsTracker.getStats(), streamStatusCompletionTracker::sourceCompleted)?.let {
+        summary.setAdditionalProperty(SyncExecutionCoverage.KEY, it)
+      }
     }
 
     // Metric to help investigating https://github.com/airbytehq/airbyte/issues/34567

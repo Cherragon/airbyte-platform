@@ -331,7 +331,9 @@ internal class StatsTrackerTest {
       destinationStateMessage.withAdditionalProperty(DEST_REJECTED_RECORDS_COUNT, destinationStats.rejectedRecordCount)
     }
 
-    // Call this first, otherwise it will fail due to the state ID not being saved to verify the matching state is received from the destination
+    // An unmatched destination message cannot establish an acknowledgement.
+    tracker.trackStateFromDestination(destinationStateMessage)
+    assertEquals(false, tracker.hasCompleteDestinationAcknowledgement())
     tracker.trackStateFromSource(sourceStateMessage)
     if (!isBookkeeperMode) {
       val recordMessage = AirbyteRecordMessage().withStream(stream.name).withNamespace(stream.namespace).withData(Jsons.jsonNode(mapOf("id" to 1)))
@@ -341,6 +343,7 @@ internal class StatsTrackerTest {
       }
     }
     tracker.trackStateFromDestination(destinationStateMessage)
+    assertEquals(true, tracker.hasCompleteDestinationAcknowledgement())
 
     val expectedAdditionalStats =
       if (isBookkeeperMode) {

@@ -16,6 +16,7 @@ interface StreamStats {
   val recordsEstimated: Long?
   val recordsFilteredOut: Long
   val recordsRejected: Long
+  val hasCompleteDestinationAcknowledgement: Boolean
   val additionalStats: Map<String, BigDecimal>
 }
 
@@ -52,6 +53,9 @@ class StreamStatsView(
 
   override val recordsRejected: Long
     get() = streamStatsTracker.streamStats.rejectedRecordsCount.get()
+
+  override val hasCompleteDestinationAcknowledgement: Boolean
+    get() = streamStatsTracker.hasCompleteDestinationAcknowledgement()
 
   override val recordsFilteredOut: Long
     get() = streamStatsTracker.streamStats.filteredOutRecords.get()

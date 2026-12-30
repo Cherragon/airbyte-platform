@@ -19996,6 +19996,60 @@ components:
           $ref: "#/components/schemas/JobAggregatedStats"
         streamAggregatedStats:
           $ref: "#/components/schemas/StreamAggregatedStats"
+        executionCoverage:
+          $ref: "#/components/schemas/JobExecutionCoverage"
+    JobExecutionCoverage:
+      type: object
+      description: Complete fresh full-refresh coverage from the successful replication attempt. Omitted when unproven.
+      required: [version, jobId, connectionId, sourceId, destinationId, streams]
+      properties:
+        version:
+          type: integer
+          description: Execution coverage schema version. Currently 1.
+        jobId:
+          type: integer
+          format: int64
+        connectionId:
+          type: string
+          format: uuid
+        sourceId:
+          type: string
+          format: uuid
+        destinationId:
+          type: string
+          format: uuid
+        sourceConfigurationRevision:
+          type: string
+          format: uuid
+          description: Opaque source configuration revision retained for a verified managed source.
+        streams:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/JobExecutionStream"
+    JobExecutionStream:
+      type: object
+      required: [namespace, name, sourceSyncMode, destinationSyncMode, recordsCommitted, recordsRejected]
+      properties:
+        namespace:
+          type: string
+          nullable: true
+          description: Source namespace, explicitly null for a namespace-free stream.
+          x-field-extra-annotation: '@get:com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.ALWAYS)'
+        name:
+          type: string
+        sourceSyncMode:
+          $ref: "#/components/schemas/SyncMode"
+        destinationSyncMode:
+          $ref: "#/components/schemas/DestinationSyncMode"
+        recordsCommitted:
+          type: integer
+          format: int64
+          minimum: 0
+        recordsRejected:
+          type: integer
+          format: int64
+          minimum: 0
     JobReadResponse:
       type: object
       properties:

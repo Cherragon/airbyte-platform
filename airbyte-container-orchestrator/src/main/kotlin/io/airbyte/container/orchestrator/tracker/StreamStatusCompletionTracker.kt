@@ -22,12 +22,14 @@ class StreamStatusCompletionTracker(
   private val clock: Clock,
 ) {
   private val hasCompletedStatus = StreamStatusMap()
+  private val completedBySource = mutableSetOf<Pair<String, String?>>()
   private var shouldEmitStreamStatus = false
 
   fun startTracking(
     configuredAirbyteCatalog: ConfiguredAirbyteCatalog,
     supportRefreshes: Boolean,
   ) {
+    completedBySource.clear()
     shouldEmitStreamStatus = supportRefreshes
 
     if (shouldEmitStreamStatus) {
@@ -38,7 +40,15 @@ class StreamStatusCompletionTracker(
   }
 
   fun track(streamStatus: AirbyteStreamStatusTraceMessage) {
-    if (shouldEmitStreamStatus && streamStatus.status == AirbyteStreamStatusTraceMessage.AirbyteStreamStatus.COMPLETE) {
+    val descriptor = streamStatus.streamDescriptor ?: return
+    val stream = (descriptor.name ?: return) to descriptor.namespace?.ifEmpty { null }
+    val completed = streamStatus.status == AirbyteStreamStatusTraceMessage.AirbyteStreamStatus.COMPLETE
+    if (completed) {
+      completedBySource.add(stream)
+    } else {
+      completedBySource.remove(stream)
+    }
+    if (shouldEmitStreamStatus && completed) {
       if (!hasCompletedStatus.containsStream(streamStatus.streamDescriptor)) {
         throw WorkerException(
           "A stream status (${streamStatus.streamDescriptor.namespace}.${streamStatus.streamDescriptor.name}) " +
@@ -49,9 +59,15 @@ class StreamStatusCompletionTracker(
         logger.info { "Stream completed: ${streamStatus.streamDescriptor.namespace}.${streamStatus.streamDescriptor.name}" }
         logger.info { "Current stream completion status: $hasCompletedStatus" }
       }
-      hasCompletedStatus[streamStatus.streamDescriptor] = true
+      hasCompletedStatus[descriptor] = true
     }
   }
+
+  /** Only counts completion messages received from the source. */
+  fun sourceCompleted(
+    name: String,
+    namespace: String?,
+  ): Boolean = (name to namespace) in completedBySource
 
   fun finalize(
     exitCode: Int,

@@ -339,6 +339,10 @@ class StreamStatsTracker(
     previousStateMessageReceivedAt = currentTime
   }
 
+  private val matchedDestinationState = AtomicBoolean(false)
+
+  fun hasCompleteDestinationAcknowledgement(): Boolean = matchedDestinationState.get() && stagedStatsList.isEmpty()
+
   /**
    * Bookkeeping for when we see a state from a destination.
    *
@@ -439,6 +443,7 @@ class StreamStatsTracker(
       }
 
       if (stagedStats.stateId == stateId) {
+        matchedDestinationState.set(true)
         break
       }
     }

@@ -10,8 +10,11 @@ import io.airbyte.api.server.generated.models.ConnectionSyncProgressRead
 import io.airbyte.api.server.generated.models.DestinationDefinitionRead
 import io.airbyte.api.server.generated.models.DestinationIdRequestBody
 import io.airbyte.api.server.generated.models.DestinationRead
+import io.airbyte.api.server.generated.models.DestinationSyncMode
 import io.airbyte.api.server.generated.models.JobConfigType
 import io.airbyte.api.server.generated.models.JobDebugInfoRead
+import io.airbyte.api.server.generated.models.JobExecutionCoverage
+import io.airbyte.api.server.generated.models.JobExecutionStream
 import io.airbyte.api.server.generated.models.JobIdRequestBody
 import io.airbyte.api.server.generated.models.JobInfoLightRead
 import io.airbyte.api.server.generated.models.JobInfoRead
@@ -28,6 +31,7 @@ import io.airbyte.api.server.generated.models.SourceRead
 import io.airbyte.api.server.generated.models.StreamDescriptor
 import io.airbyte.api.server.generated.models.StreamSyncProgressReadItem
 import io.airbyte.commons.enums.convertTo
+import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.server.converters.ApiPojoConverters
 import io.airbyte.commons.server.converters.JobConverter
 import io.airbyte.commons.server.converters.JobConverter.Companion.getDebugJobInfoRead
@@ -37,12 +41,14 @@ import io.airbyte.commons.server.handlers.helpers.StatsAggregationHelper.hydrate
 import io.airbyte.commons.temporal.TemporalClient
 import io.airbyte.commons.version.AirbyteVersion
 import io.airbyte.config.Attempt
+import io.airbyte.config.AttemptStatus
 import io.airbyte.config.ConfiguredAirbyteStream
 import io.airbyte.config.Job
 import io.airbyte.config.JobConfig.ConfigType
 import io.airbyte.config.JobConfigProxy
 import io.airbyte.config.JobStatusSummary
 import io.airbyte.config.StandardSync
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.SyncMode
 import io.airbyte.data.ConfigNotFoundException
 import io.airbyte.data.services.ConnectionService
@@ -63,6 +69,7 @@ import java.util.SortedMap
 import java.util.TreeMap
 import java.util.UUID
 import java.util.stream.Collectors
+import io.airbyte.api.server.generated.models.SyncMode as ApiSyncMode
 
 /**
  * JobHistoryHandler. Javadocs suppressed because api docs should be used as source of truth.
@@ -266,7 +273,59 @@ class JobHistoryHandler(
     return jobConverter.getJobInfoRead(job)
   }
 
-  fun getJobInfoWithoutLogs(jobId: Long): JobInfoRead = getJobInfoWithoutLogsStatic(jobPersistence, jobId)
+  fun getJobInfoWithoutLogs(jobId: Long): JobInfoRead {
+    val job = jobPersistence.getJob(jobId)
+    val result = getJobInfoWithoutLogsStatic(jobPersistence, job)
+    val coverage = getExecutionCoverage(job) ?: return result
+    return result.copy(job = result.job.copy(executionCoverage = coverage))
+  }
+
+  private fun getExecutionCoverage(job: Job): JobExecutionCoverage? {
+    if (job.configType != ConfigType.SYNC || job.status != io.airbyte.config.JobStatus.SUCCEEDED) return null
+    val attempt = job.attempts.singleOrNull() ?: return null
+    if (attempt.status != AttemptStatus.SUCCEEDED || attempt.attemptNumber != 0) return null
+    val stored =
+      attempt.output
+        ?.sync
+        ?.standardSyncSummary
+        ?.additionalProperties
+        ?.get(SyncExecutionCoverage.KEY) ?: return null
+    val coverage =
+      runCatching {
+        val node = Jsons.jsonNode(stored)
+        val streams = node.path("streams")
+        require(streams.isArray && node.path("attemptNumber").isIntegralNumber)
+        require(streams.all { it.path("recordsCommitted").isIntegralNumber && it.path("recordsRejected").isIntegralNumber })
+        Jsons.convertValue(node, SyncExecutionCoverage::class.java)
+      }.getOrNull() ?: return null
+    if (coverage.version != SyncExecutionCoverage.VERSION || coverage.jobId != job.id ||
+      coverage.connectionId.toString() != job.scope || coverage.attemptNumber != attempt.attemptNumber || coverage.streams.isEmpty()
+    ) {
+      return null
+    }
+    if (coverage.streams.distinctBy { it.namespace to it.name }.size != coverage.streams.size) return null
+    val streams =
+      coverage.streams.map { stream ->
+        if (stream.name.isBlank() || stream.recordsCommitted < 0 || stream.recordsRejected < 0 || stream.sourceSyncMode != "full_refresh") return null
+        JobExecutionStream(
+          namespace = stream.namespace,
+          name = stream.name,
+          sourceSyncMode = ApiSyncMode.FULL_REFRESH,
+          destinationSyncMode = DestinationSyncMode.entries.firstOrNull { it.value == stream.destinationSyncMode } ?: return null,
+          recordsCommitted = stream.recordsCommitted,
+          recordsRejected = stream.recordsRejected,
+        )
+      }
+    return JobExecutionCoverage(
+      version = coverage.version,
+      jobId = coverage.jobId,
+      connectionId = coverage.connectionId,
+      sourceId = coverage.sourceId,
+      destinationId = coverage.destinationId,
+      streams = streams,
+      sourceConfigurationRevision = coverage.sourceConfigurationRevision,
+    )
+  }
 
   fun getJobInfoLight(jobIdRequestBody: JobIdRequestBody): JobInfoLightRead {
     val job = jobPersistence.getJob(jobIdRequestBody.id)

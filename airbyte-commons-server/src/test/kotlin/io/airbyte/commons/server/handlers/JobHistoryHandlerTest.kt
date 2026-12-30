@@ -32,6 +32,7 @@ import io.airbyte.api.server.generated.models.StreamStats
 import io.airbyte.api.server.generated.models.StreamSyncProgressReadItem
 import io.airbyte.commons.enums.convertTo
 import io.airbyte.commons.enums.isCompatible
+import io.airbyte.commons.json.Jsons
 import io.airbyte.commons.json.Jsons.clone
 import io.airbyte.commons.json.Jsons.emptyObject
 import io.airbyte.commons.logging.LogClientManager
@@ -58,6 +59,7 @@ import io.airbyte.config.Job
 import io.airbyte.config.JobCheckConnectionConfig
 import io.airbyte.config.JobConfig
 import io.airbyte.config.JobConfig.ConfigType
+import io.airbyte.config.JobOutput
 import io.airbyte.config.JobResetConnectionConfig
 import io.airbyte.config.JobStatus
 import io.airbyte.config.JobSyncConfig
@@ -66,7 +68,10 @@ import io.airbyte.config.RefreshStream
 import io.airbyte.config.ResetSourceConfiguration
 import io.airbyte.config.StandardDestinationDefinition
 import io.airbyte.config.StandardSourceDefinition
+import io.airbyte.config.StandardSyncOutput
+import io.airbyte.config.StandardSyncSummary
 import io.airbyte.config.StreamSyncStats
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.SyncMode
 import io.airbyte.config.SyncStats
 import io.airbyte.config.helpers.FieldGenerator
@@ -1201,6 +1206,44 @@ internal class JobHistoryHandlerTest {
       resultingJobInfo.job.aggregatedStats!!.recordsRejected,
       FIRST_ATTEMPT_STATS.combinedStats!!.recordsRejected,
     )
+  }
+
+  @Test
+  fun `coverage is serialized with explicit zero and null namespace only for proven successful jobs`() {
+    val evidence =
+      SyncExecutionCoverage(
+        1,
+        JOB_ID,
+        UUID.fromString(JOB_CONFIG_ID),
+        UUID.randomUUID(),
+        UUID.randomUUID(),
+        0,
+        listOf(SyncExecutionCoverage.Stream(null, "empty", "full_refresh", "append", 0, 0)),
+      )
+    val summary = StandardSyncSummary().withAdditionalProperty(SyncExecutionCoverage.KEY, Jsons.jsonNode(evidence))
+    val attempt =
+      testJobAttempt.copy(
+        attemptNumber = 0,
+        status = AttemptStatus.SUCCEEDED,
+        output = JobOutput().withSync(StandardSyncOutput().withStandardSyncSummary(summary)),
+      )
+    val job = Job(JOB_ID, ConfigType.SYNC, JOB_CONFIG_ID, JOB_CONFIG, listOf(attempt), JOB_STATUS, null, CREATED_AT, CREATED_AT, true)
+    every { jobPersistence.getAttemptStats(listOf(JOB_ID)) } returns emptyMap()
+
+    every { jobPersistence.getJob(JOB_ID) } returns job
+    val stream = Jsons.jsonNode(jobHistoryHandler.getJobInfoWithoutLogs(JOB_ID)).at("/job/executionCoverage/streams/0")
+    Assertions.assertTrue(stream.path("namespace").isNull)
+    Assertions.assertEquals(0L, stream.get("recordsCommitted").longValue())
+    Assertions.assertEquals("full_refresh", stream.path("sourceSyncMode").asText())
+
+    every { jobPersistence.getJob(JOB_ID) } returns job.copy(attempts = listOf(attempt.copy(output = null)))
+    Assertions.assertNull(jobHistoryHandler.getJobInfoWithoutLogs(JOB_ID).job.executionCoverage)
+
+    every { jobPersistence.getJob(JOB_ID) } returns
+      job.copy(
+        attempts = listOf(attempt.copy(status = AttemptStatus.FAILED), attempt.copy(attemptNumber = 1)),
+      )
+    Assertions.assertNull(jobHistoryHandler.getJobInfoWithoutLogs(JOB_ID).job.executionCoverage)
   }
 
   companion object {

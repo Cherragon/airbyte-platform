@@ -26,6 +26,7 @@ import io.airbyte.config.StreamAttributePrimaryKeyUpdate
 import io.airbyte.config.StreamAttributeTransform
 import io.airbyte.config.StreamDescriptor
 import io.airbyte.config.StreamTransform
+import io.airbyte.config.SyncExecutionCoverage
 import io.airbyte.config.UpdateStream
 import io.airbyte.featureflag.FeatureFlagClient
 import io.airbyte.workers.models.ReplicationApiInput
@@ -62,6 +63,16 @@ class ReplicationCommandTest {
   private val workloadId = "workloadId"
   private val workspaceId = UUID.randomUUID()
   private val organizationId = UUID.randomUUID()
+
+  @Test
+  fun `command output preserves replication execution evidence`() {
+    val evidence = SyncExecutionCoverage(1, jobId, connectionId, UUID.randomUUID(), UUID.randomUUID(), 0, emptyList())
+    val summary = ReplicationAttemptSummary().withAdditionalProperty(SyncExecutionCoverage.KEY, Jsons.jsonNode(evidence))
+
+    val output = replicationCommand.finalizeOutput(commandId, summary, null)
+
+    assertEquals(Jsons.jsonNode(evidence), output.standardSyncSummary.additionalProperties[SyncExecutionCoverage.KEY])
+  }
 
   @Test
   fun `start forwards applied catalog diff`() {
