@@ -5,6 +5,9 @@ ingress:
   className: nginx
   annotations:
     nginx.ingress.kubernetes.io/force-ssl-redirect: "true"
+    # Contexts waits 300 seconds for check_connection and discover_schema. A proxy
+    # in front of this ingress needs the same read timeout.
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
   hosts:
     - host: airbyte-api.example.internal
       paths:
