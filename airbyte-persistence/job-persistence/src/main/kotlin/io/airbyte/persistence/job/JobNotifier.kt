@@ -37,6 +37,7 @@ import io.airbyte.metrics.lib.MetricTags.WEBHOOK_DOMAIN
 import io.airbyte.notification.CustomerioNotificationClient
 import io.airbyte.notification.NotificationClient
 import io.airbyte.notification.SlackNotificationClient
+import io.airbyte.notification.TerminalSyncWebhook
 import io.airbyte.notification.messages.ConnectionInfo
 import io.airbyte.notification.messages.DestinationInfo
 import io.airbyte.notification.messages.SourceInfo
@@ -63,6 +64,7 @@ class JobNotifier(
   private val trackingClient: TrackingClient,
   private val actorDefinitionVersionHelper: ActorDefinitionVersionHelper,
   private val metricClient: MetricClient,
+  private val notificationTarget: JobNotificationTarget? = null,
 ) {
   private fun notifyJob(
     action: String,
@@ -252,6 +254,7 @@ class JobNotifier(
     notificationTrigger: String,
     executeNotification: ThrowingFunction<NotificationClient, Boolean, Exception>,
     workspaceId: UUID,
+    nativeSyncTerminal: Boolean = false,
   ) {
     if (notificationItem == null) {
       // Note: we may be able to implement a log notifier to log notification message only.
@@ -265,8 +268,14 @@ class JobNotifier(
       } catch (_: Exception) {
         MetricTags.UNKNOWN
       }
+    val managedEndpoint = notificationTarget?.takeIf { it.enabled && it.workspaceId == workspaceId }?.endpoint
+    val legacyEndpoint = notificationItem.slackConfiguration?.webhook
+    val migrated =
+      nativeSyncTerminal && managedEndpoint != null && legacyEndpoint != null &&
+        TerminalSyncWebhook.validateEndpoint(legacyEndpoint) == managedEndpoint
     val notificationClients = getNotificationClientsFromNotificationItem(notificationItem)
     for (notificationClient in notificationClients) {
+      if (migrated && notificationClient is SlackNotificationClient) continue
       var status = MetricTags.FAILURE
       try {
         if (executeNotification.apply(notificationClient)) {
@@ -370,6 +379,7 @@ class JobNotifier(
           FAILURE_NOTIFICATION,
           { notificationClient: NotificationClient -> notificationClient.notifyJobFailure(summary, workspace.email) },
           workspace.workspaceId,
+          nativeSyncTerminal = job.configType == io.airbyte.config.JobConfig.ConfigType.SYNC,
         )
       } else if (SUCCESS_NOTIFICATION.equals(action, ignoreCase = true)) {
         notificationItem = notificationSettings.sendOnSuccess
@@ -378,6 +388,7 @@ class JobNotifier(
           SUCCESS_NOTIFICATION,
           { notificationClient: NotificationClient -> notificationClient.notifyJobSuccess(summary, workspace.email) },
           workspace.workspaceId,
+          nativeSyncTerminal = job.configType == io.airbyte.config.JobConfig.ConfigType.SYNC,
         )
       } else if (QUEUED_NOTIFICATION.equals(action, ignoreCase = true)) {
         notificationItem = notificationSettings.sendOnConnectionSyncQueued

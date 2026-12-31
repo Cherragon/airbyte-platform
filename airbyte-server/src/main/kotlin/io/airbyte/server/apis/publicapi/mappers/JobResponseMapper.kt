@@ -9,6 +9,11 @@ import io.airbyte.api.server.generated.models.JobInfoRead
 import io.airbyte.api.server.generated.models.JobRead
 import io.airbyte.api.server.generated.models.JobStatus
 import io.airbyte.api.server.generated.models.JobWithAttemptsRead
+import io.airbyte.persistence.job.JobNotificationStatus
+import io.airbyte.publicApi.server.generated.models.JobNotificationDelivery
+import io.airbyte.publicApi.server.generated.models.JobNotificationDeliveryState
+import io.airbyte.publicApi.server.generated.models.JobNotificationTransport
+import io.airbyte.publicApi.server.generated.models.JobNotificationTransportStatus
 import io.airbyte.publicApi.server.generated.models.JobResponse
 import io.airbyte.publicApi.server.generated.models.JobStatusEnum
 import io.airbyte.publicApi.server.generated.models.JobTypeEnum
@@ -30,7 +35,32 @@ object JobResponseMapper {
    * @param jobInfoRead Output of a job create/get from config api
    * @return JobResponse Response object which contains job id, status, and job type
    */
-  fun from(jobInfoRead: JobInfoRead): JobResponse = fromJobRead(jobInfoRead.job)
+  fun from(
+    jobInfoRead: JobInfoRead,
+    notificationStatus: JobNotificationStatus? = null,
+  ): JobResponse = fromJobRead(jobInfoRead.job, notificationStatus)
+
+  private fun JobNotificationStatus.toResponse(): JobNotificationDelivery =
+    JobNotificationDelivery(
+      state = JobNotificationDeliveryState.valueOf(state.uppercase()),
+      eventId = eventId,
+      createdAt = createdAt.toString(),
+      attemptCount = attemptCount,
+      webhook = webhook.toResponse(),
+      kafka = kafka.toResponse(),
+      deliveredVia = deliveredVia?.let { JobNotificationTransport.valueOf(it.uppercase()) },
+      lastAttemptAt = lastAttemptAt?.toString(),
+      deliveredAt = deliveredAt?.toString(),
+      nextAttemptAt = nextAttemptAt?.toString(),
+      lastErrorCode = lastErrorCode,
+    )
+
+  private fun JobNotificationStatus.Transport.toResponse(): JobNotificationTransportStatus =
+    JobNotificationTransportStatus(
+      status = JobNotificationTransportStatus.Status.valueOf(status.uppercase()),
+      attempts = attempts,
+      lastAttemptAt = lastAttemptAt?.toString(),
+    )
 
   /**
    * Converts a JobWithAttemptsRead object from the config api to a JobResponse object.
@@ -43,7 +73,10 @@ object JobResponseMapper {
   /**
    * Converts a JobRead object from the config api to a JobResponse object.
    */
-  private fun fromJobRead(jobRead: JobRead): JobResponse =
+  private fun fromJobRead(
+    jobRead: JobRead,
+    notificationStatus: JobNotificationStatus? = null,
+  ): JobResponse =
     JobResponse(
       jobId = jobRead.id,
       status = JobStatusEnum.valueOf(jobRead.status.toString().uppercase()),
@@ -75,5 +108,6 @@ object JobResponseMapper {
         },
       bytesSynced = jobRead.aggregatedStats?.bytesCommitted,
       rowsSynced = jobRead.aggregatedStats?.recordsCommitted,
+      notificationDelivery = notificationStatus?.toResponse(),
     )
 }

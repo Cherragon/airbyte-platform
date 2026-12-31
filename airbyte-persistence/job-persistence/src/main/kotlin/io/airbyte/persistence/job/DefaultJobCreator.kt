@@ -71,6 +71,7 @@ class DefaultJobCreator(
   private val streamRefreshesRepository: StreamRefreshesRepository,
   @param:Nullable private val variantOverride: String?,
   private val credentialProfiles: CredentialProfileCatalogue? = null,
+  private val notificationSnapshots: JobNotificationSnapshotProvider? = null,
 ) : JobCreator {
   override fun createSyncJob(
     source: SourceConnection,
@@ -117,6 +118,10 @@ class DefaultJobCreator(
 
     credentialProfiles?.jobSelection(source, sourceDefinitionVersion, sourceDockerImageName, pinSourceConfiguration = true)?.let {
       jobSyncConfig.setAdditionalProperty(CredentialProfileCatalogue.JOB_SELECTION, it)
+    }
+
+    notificationSnapshots?.capture(workspaceId, standardSync, source, destination)?.let {
+      jobSyncConfig.setAdditionalProperty(JOB_NOTIFICATION_SNAPSHOT, it)
     }
 
     val jobConfig =

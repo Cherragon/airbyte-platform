@@ -1,0 +1,46 @@
+{
+  "data": {
+    "schemaVersion": 1,
+    "eventId": "00000000-0000-0000-0000-000000000001:00000000-0000-0000-0000-000000000002:42",
+    "jobType": "sync",
+    "jobStatus": "succeeded",
+    "jobId": 42,
+    "jobCreatedAt": "2026-01-01T12:00:00Z",
+    "previousSync": null,
+    "workspace": {
+      "id": "00000000-0000-0000-0000-000000000001",
+      "name": "workspace",
+      "url": "https://airbyte.example/workspaces/00000000-0000-0000-0000-000000000001"
+    },
+    "connection": {
+      "id": "00000000-0000-0000-0000-000000000002",
+      "name": "connection",
+      "url": "https://airbyte.example/connections/00000000-0000-0000-0000-000000000002"
+    },
+    "source": {
+      "id": "00000000-0000-0000-0000-000000000003",
+      "name": "source",
+      "url": "https://airbyte.example/sources/00000000-0000-0000-0000-000000000003"
+    },
+    "destination": {
+      "id": "00000000-0000-0000-0000-000000000004",
+      "name": "destination",
+      "url": "https://airbyte.example/destinations/00000000-0000-0000-0000-000000000004"
+    },
+    "success": true,
+    "startedAt": "2026-01-01T12:00:00Z",
+    "finishedAt": "2026-01-01T12:01:00Z",
+    "bytesEmitted": 2048,
+    "bytesCommitted": 1024,
+    "recordsEmitted": 10,
+    "recordsCommitted": 9,
+    "recordsFilteredOut": 0,
+    "bytesFilteredOut": 0,
+    "bytesEmittedFormatted": "2 kB",
+    "bytesCommittedFormatted": "1 kB",
+    "durationInSeconds": 60,
+    "durationFormatted": "1 min 0 sec",
+    "errorType": null,
+    "errorOrigin": null
+  }
+}

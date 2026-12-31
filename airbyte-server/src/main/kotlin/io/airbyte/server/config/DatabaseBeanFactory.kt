@@ -4,6 +4,7 @@
 
 package io.airbyte.server.config
 
+import io.airbyte.commons.server.scheduling.AirbyteTaskExecutors
 import io.airbyte.config.persistence.PermissionPersistence
 import io.airbyte.config.persistence.StatePersistence
 import io.airbyte.config.persistence.StreamResetPersistence
@@ -20,6 +21,9 @@ import io.airbyte.micronaut.runtime.AirbyteFlywayConfig
 import io.airbyte.persistence.job.DbPrune
 import io.airbyte.persistence.job.DefaultJobPersistence
 import io.airbyte.persistence.job.DefaultMetadataPersistence
+import io.airbyte.persistence.job.JobNotificationDispatcher
+import io.airbyte.persistence.job.JobNotificationStatusReader
+import io.airbyte.persistence.job.JobNotificationTarget
 import io.airbyte.persistence.job.JobPersistence
 import io.airbyte.persistence.job.MetadataPersistence
 import io.github.oshai.kotlinlogging.KotlinLogging
@@ -33,6 +37,7 @@ import org.flywaydb.core.Flyway
 import org.jooq.DSLContext
 import org.jooq.SQLDialect
 import org.jooq.impl.DataSourceConnectionProvider
+import java.util.concurrent.ExecutorService
 import javax.sql.DataSource
 
 private val log = KotlinLogging.logger {}
@@ -48,6 +53,12 @@ class DatabaseBeanFactory {
   @Named("configDatabase")
   fun configDatabase(
     @Named("config") dslContext: DSLContext,
+  ): Database = Database(unwrapContext(dslContext))
+
+  @Singleton
+  @Named("jobsDatabase")
+  fun jobsDatabase(
+    @Named("jobs") dslContext: DSLContext,
   ): Database = Database(unwrapContext(dslContext))
 
   @Singleton
@@ -87,8 +98,17 @@ class DatabaseBeanFactory {
   @Singleton
   @Primary
   fun jobPersistence(
-    @Named("configDatabase") jobDatabase: Database?,
-  ): JobPersistence = DefaultJobPersistence(jobDatabase)
+    @Named("jobsDatabase") jobDatabase: Database,
+    target: JobNotificationTarget,
+    dispatcher: JobNotificationDispatcher,
+    @Named(AirbyteTaskExecutors.WEBHOOK) webhookExecutor: ExecutorService,
+  ): JobPersistence = DefaultJobPersistence(jobDatabase, target) { dispatcher.wake(webhookExecutor, it) }
+
+  @Singleton
+  fun jobNotificationStatusReader(
+    @Named("jobsDatabase") jobsDatabase: Database,
+    target: JobNotificationTarget,
+  ): JobNotificationStatusReader = JobNotificationStatusReader(jobsDatabase, target)
 
   @Singleton
   @Primary
@@ -174,16 +194,15 @@ class DatabaseBeanFactory {
    * Provides a [DbPrune] bean for the GDPR / DSR deletion endpoints (`DsrDeletionService`).
    *
    * The cron service has its own [DbPrune] bean for age-based pruning; we instantiate a fresh one
-   * here so the server has access for `pruneJobsByScopes` calls. In airbyte-server the
-   * `configDatabase` bean actually points at both the config and the jobs schema (they are
-   * co-located in OSS / cloud deployments).
+   * here so the server has access for `pruneJobsByScopes` calls on the jobs data source.
    */
   @Singleton
   @Primary
   @Named("dbPrune")
   fun dbPrune(
-    @Named("configDatabase") jobsDatabase: Database,
-  ): DbPrune = DbPrune(jobsDatabase)
+    @Named("jobsDatabase") jobsDatabase: Database,
+    target: JobNotificationTarget,
+  ): DbPrune = DbPrune(jobsDatabase, notificationTarget = target)
 
   @Singleton
   @Primary

@@ -14,14 +14,20 @@ import io.airbyte.api.server.generated.models.JobStatus
 import io.airbyte.commons.server.errors.ValueConflictKnownException
 import io.airbyte.commons.server.handlers.JobHistoryHandler
 import io.airbyte.commons.server.handlers.SchedulerHandler
+import io.airbyte.db.Database
 import io.airbyte.micronaut.runtime.AirbyteApiConfig
+import io.airbyte.persistence.job.JobNotificationStatusReader
+import io.airbyte.persistence.job.JobNotificationTarget
 import io.airbyte.publicApi.server.generated.models.JobTypeEnum
 import io.airbyte.server.apis.publicapi.filters.JobsFilter
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
+import org.jooq.SQLDialect
+import org.jooq.impl.DSL
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -48,7 +54,32 @@ class JobServiceTest {
         currentUserService = mockk(),
         userService = mockk(),
         airbyteApiConfig = AirbyteApiConfig(),
+        notificationStatusReader = JobNotificationStatusReader(Database(DSL.using(SQLDialect.POSTGRES)), JobNotificationTarget()),
+        authorizationData = mockk(),
       )
+  }
+
+  @Test
+  fun `exact job read returns native result when notification tracking is disabled`() {
+    every { jobHistoryHandler.getJobInfoWithoutLogs(1L) } returns
+      JobInfoRead(
+        attempts = emptyList(),
+        job =
+          JobRead(
+            id = 1L,
+            status = JobStatus.SUCCEEDED,
+            configId = connectionId.toString(),
+            configType = JobConfigType.SYNC,
+            createdAt = 100L,
+            updatedAt = 101L,
+          ),
+      )
+
+    val response = jobService.getJobInfoWithoutLogs(1L)
+
+    assertEquals(1L, response.jobId)
+    assertEquals("succeeded", response.status.toString())
+    assertNull(response.notificationDelivery)
   }
 
   @Test

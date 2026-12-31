@@ -8,6 +8,7 @@ import io.airbyte.db.Database
 import io.airbyte.db.ExceptionWrappingDatabase
 import io.airbyte.db.instance.jobs.jooq.generated.Tables
 import io.github.oshai.kotlinlogging.KotlinLogging
+import org.jooq.Condition
 import org.jooq.DSLContext
 import org.jooq.impl.DSL
 import java.time.OffsetDateTime
@@ -23,8 +24,9 @@ import io.airbyte.db.instance.configs.jooq.generated.Tables as ConfigTables
 class DbPrune(
   jobDatabase: Database,
   private val batchSize: Int = DEFAULT_BATCH_SIZE,
-  private val jobsMaxAgeMonths: Long = DEFAULT_JOBS_MAX_AGE_MONTHS,
+  private val jobsMaxAgeMonths: Long = NATIVE_JOB_RETENTION_MONTHS,
   private val eventsMaxAgeMonths: Long = DEFAULT_EVENTS_MAX_AGE_MONTHS,
+  private val notificationTarget: JobNotificationTarget? = null,
 ) {
   private val database = ExceptionWrappingDatabase(jobDatabase)
 
@@ -47,7 +49,6 @@ class DbPrune(
   companion object {
     private val log = KotlinLogging.logger {}
     private const val DEFAULT_BATCH_SIZE = 500
-    private const val DEFAULT_JOBS_MAX_AGE_MONTHS = 6L
     private const val DEFAULT_EVENTS_MAX_AGE_MONTHS = 18L
     private const val DATA_WORKER_USAGE_RESERVATION_TABLE = "data_worker_usage_reservation"
     private val DATA_WORKER_USAGE_RESERVATION_JOB_ID = DSL.field(DSL.name("job_id"), Long::class.java)
@@ -95,13 +96,53 @@ class DbPrune(
         ctx
           .select(Tables.JOBS.ID)
           .from(Tables.JOBS)
-          .where(Tables.JOBS.CREATED_AT.lessThan(cutoffDate))
+          .where(eligibleByAge(cutoffDate))
           .limit(batchSize)
+          .forUpdate()
+          .skipLocked()
           .fetch()
           .map { it.value1() }
 
       deleteJobsAndChildren(ctx, jobsToDelete).deletedJobsCount
     }
+
+  private fun eligibleByAge(cutoff: OffsetDateTime): Condition {
+    val jobs = Tables.JOBS
+    val delivery = Tables.JOB_NOTIFICATION_DELIVERY
+    val pending =
+      DSL.exists(
+        DSL
+          .selectOne()
+          .from(delivery)
+          .where(delivery.JOB_ID.eq(jobs.ID))
+          .and(delivery.STATE.`in`("pending", "delivering")),
+      )
+    val ageEligible = jobs.CREATED_AT.lt(cutoff).and(pending.not())
+    val workspace = notificationTarget?.takeIf { it.enabled }?.workspaceId ?: return ageEligible
+    // Preserve the latest sync and its predecessor. The latest job can still be running
+    // and will need that predecessor when it transitions to terminal.
+    return ageEligible.and(
+      DSL.condition(
+        """
+        NOT (
+          jobs.config_type = 'sync'
+          AND coalesce(jobs.config->'sync'->>'workspaceId' = ?, false)
+          AND (
+            jobs.status NOT IN ('succeeded', 'failed', 'cancelled')
+            OR NOT EXISTS (
+              SELECT 1 FROM jobs newer
+              WHERE newer.scope = jobs.scope AND newer.config_type = 'sync'
+                AND (date_trunc('second', newer.created_at), newer.id) >
+                    (date_trunc('second', jobs.created_at), jobs.id)
+              OFFSET 1
+            )
+          )
+        )
+        """.trimIndent(),
+        workspace.toString(),
+      ),
+    )
+  }
 
   /**
    * Hard-deletes a specific set of jobs (by scope) along with every dependent row.
@@ -140,6 +181,7 @@ class DbPrune(
               .from(Tables.JOBS)
               .where(Tables.JOBS.SCOPE.`in`(connectionScopes))
               .limit(batchSize)
+              .forUpdate()
               .fetch()
               .map { it.value1() }
 
@@ -229,6 +271,11 @@ class DbPrune(
     }
 
     log.debug { "Found ${jobsToDelete.size} jobs to delete" }
+
+    ctx
+      .deleteFrom(Tables.JOB_NOTIFICATION_DELIVERY)
+      .where(Tables.JOB_NOTIFICATION_DELIVERY.JOB_ID.`in`(jobsToDelete))
+      .execute()
 
     // Pre-fetch attempt IDs to avoid nested selects
     val attemptIds =
@@ -340,7 +387,7 @@ class DbPrune(
       ctx
         .selectCount()
         .from(Tables.JOBS)
-        .where(Tables.JOBS.CREATED_AT.lessThan(cutoffDate))
+        .where(eligibleByAge(cutoffDate))
         .fetchOne(0, Long::class.java) ?: 0L
     }
 

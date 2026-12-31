@@ -13,6 +13,7 @@ dependencies {
   implementation(project(":oss:airbyte-config:config-models"))
   implementation(project(":oss:airbyte-json-validation"))
   implementation(project(":oss:airbyte-metrics:metrics-lib"))
+  implementation(libs.kafka.clients)
   implementation(libs.okhttp)
   implementation("org.apache.httpcomponents:httpclient:4.5.13")
   implementation(libs.kotlin.logging)

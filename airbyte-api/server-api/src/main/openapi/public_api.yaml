@@ -777,6 +777,81 @@ components:
             - reset
             - check_connection
           description: The type of the job.
+        notificationDelivery:
+          $ref: "#/components/schemas/JobNotificationDelivery"
+    JobNotificationDelivery:
+      type: object
+      description: Durable delivery status, present on an individual job read for a tracked terminal sync.
+      required:
+        - state
+        - eventId
+        - createdAt
+        - attemptCount
+        - webhook
+        - kafka
+      properties:
+        state:
+          $ref: "#/components/schemas/JobNotificationDeliveryState"
+        eventId:
+          type: string
+        deliveredVia:
+          $ref: "#/components/schemas/JobNotificationTransport"
+        createdAt:
+          type: string
+          description: RFC 3339 time when the terminal notification was recorded.
+        lastAttemptAt:
+          type: string
+          description: RFC 3339 time of the last transport attempt.
+        deliveredAt:
+          type: string
+          description: RFC 3339 time when delivery acknowledgement was recorded.
+        nextAttemptAt:
+          type: string
+          description: RFC 3339 time when the next attempt becomes due.
+        lastErrorCode:
+          type: string
+          description: Safe delivery error code without transport details.
+        attemptCount:
+          type: integer
+          format: int32
+          minimum: 0
+          description: Number of delivery cycles claimed.
+        webhook:
+          $ref: "#/components/schemas/JobNotificationTransportStatus"
+        kafka:
+          $ref: "#/components/schemas/JobNotificationTransportStatus"
+    JobNotificationDeliveryState:
+      type: string
+      enum:
+        - pending
+        - delivering
+        - delivered
+        - exhausted
+    JobNotificationTransport:
+      type: string
+      enum:
+        - webhook
+        - kafka
+    JobNotificationTransportStatus:
+      type: object
+      required:
+        - status
+        - attempts
+      properties:
+        status:
+          type: string
+          enum:
+            - not_attempted
+            - failed
+            - unknown
+            - acknowledged
+        attempts:
+          type: integer
+          format: int32
+          minimum: 0
+        lastAttemptAt:
+          type: string
+          description: RFC 3339 time of the last attempt on this transport.
     OrganizationsResponse:
       type: object
       required:
