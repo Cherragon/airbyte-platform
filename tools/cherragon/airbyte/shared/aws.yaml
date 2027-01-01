@@ -1,0 +1,18 @@
+# Set actual private database routes, names, CA mounts, storage names/region,
+# and an approved scoped credential delivery mechanism in the site overlay.
+global:
+  sharedInfrastructureProfile: aws
+  storage:
+    s3:
+      authenticationType: credentials
+      endpoint: ""
+      pathStyleAccess: false
+temporal:
+  database:
+    tlsEnabled: true
+    tlsDisableHostVerification: false
+    sqlTlsEnabled: true
+    sqlHostVerification: true
+  # Preserve SKIP_DB_CREATE when adding site DB names and TLS settings.
+  extraEnv:
+    - {name: SKIP_DB_CREATE, value: "true"}

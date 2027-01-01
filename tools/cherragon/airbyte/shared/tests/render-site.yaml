@@ -1,0 +1,11 @@
+# Unusable fixture coordinates for an offline render. Do not install.
+global:
+  image:
+    tag: abr-render-fixture
+  storage:
+    bucket:
+      log: abr-test-log
+      auditLogging: abr-test-audit
+      state: abr-test-state
+      workloadOutput: abr-test-output
+      activityPayload: abr-test-activity

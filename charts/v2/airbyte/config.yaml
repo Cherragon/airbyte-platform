@@ -494,15 +494,11 @@ jobs:
   config:
     - env: JOB_KUBE_SERVICEACCOUNT
       key: kube.serviceAccount
-      valueExp: .Values.global.serviceAccountName
+      defaultValueExp: .Values.global.serviceAccountName
 
-    # TODO: This may need to be conditional depending on whether we are running
-    # the control plane or the data plane.
     - env: JOB_KUBE_NAMESPACE
       key: kube.namespace
-      valueFrom: 
-        fieldRef:
-          fieldPath: metadata.namespace
+      defaultValueExp: (include \"airbyte.namespace\" .)
 
     - env: JOB_KUBE_LOCAL_VOLUME_ENABLED
       key: kube.localVolume.enabled

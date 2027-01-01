@@ -1,0 +1,49 @@
+# Common external-persistence layer. Render and qualify with a site overlay.
+postgresql:
+  enabled: false
+minio:
+  enabled: false
+ingress:
+  enabled: false
+serviceAccount:
+  create: false
+global:
+  sharedInfrastructureProfile: required # Select an environment overlay
+  edition: community
+  cluster:
+    type: hybrid
+  serviceAccountName: airbyte-platform
+  database:
+    type: external
+    secretName: airbyte-database
+  storage:
+    type: s3
+    secretName: airbyte-platform-storage
+    bucket:
+      log: ""
+      auditLogging: ""
+      state: ""
+      workloadOutput: ""
+      activityPayload: ""
+  auth:
+    enabled: true
+    managedSecretName: airbyte-runtime-auth
+    secretName: airbyte-auth-bootstrap
+  jobs:
+    kube:
+      serviceAccount: airbyte-job
+      namespace: airbyte-jobs
+airbyteBootloader:
+  serviceAccountName: airbyte-bootloader
+workloadLauncher:
+  serviceAccountName: airbyte-launcher
+  dataPlane:
+    clientIdSecretName: airbyte-job-dataplane
+    clientSecretSecretName: airbyte-job-dataplane
+  env_vars:
+    AIRBYTE_WORKLOAD_S3_SECRET_NAME: airbyte-job-storage
+temporal:
+  enabled: true
+  autoSetup: true
+  database:
+    secretName: airbyte-temporal-database

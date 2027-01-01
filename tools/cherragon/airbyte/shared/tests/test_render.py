@@ -1,0 +1,149 @@
+"""Offline chart regressions. Requires Helm 3 and PyYAML with no cluster access."""
+import os
+from pathlib import Path
+import subprocess
+import unittest
+
+import yaml
+
+
+SHARED = Path(__file__).resolve().parents[1]
+AIRBYTE = SHARED.parent
+CHART = Path(os.environ.get("AIRBYTE_TEST_CHART", AIRBYTE.parents[2] / "charts/v2/airbyte"))
+ROLES = {
+    "cron", "manifest-server", "server", "temporal", "worker",
+    "workload-api-server", "workload-launcher",
+}
+
+
+def chart_flags(profile):
+    flags = [
+        "-n", "airbyte", "-f", str(SHARED / "values.yaml"),
+        "-f", str(SHARED / f"{profile}.yaml"),
+        "-f", str(SHARED / "tests/render-site.yaml"),
+        "-f", str(AIRBYTE / "account-values.yaml"),
+    ]
+    if profile == "aws":
+        flags += ["-f", str(SHARED / "tests/render-aws.yaml")]
+    return flags
+
+
+def render(profile, *overrides):
+    return subprocess.run(
+        ["helm", "template", "airbyte", str(CHART), *chart_flags(profile), *overrides],
+        check=False, capture_output=True, text=True,
+    )
+
+
+def resources(manifest):
+    return {
+        (doc["kind"], doc["metadata"]["name"]): doc
+        for doc in yaml.safe_load_all(manifest) if doc
+    }
+
+
+def pod_env(container):
+    return {entry["name"]: entry for entry in container.get("env", [])}
+
+
+class SharedChart(unittest.TestCase):
+    def test_default_install_still_renders(self):
+        result = subprocess.run(
+            ["helm", "template", "airbyte", str(CHART), "-n", "airbyte"],
+            check=True, capture_output=True, text=True,
+        )
+        self.assertIn(("StatefulSet", "airbyte-db"), resources(result.stdout))
+        self.assertIn(("StatefulSet", "airbyte-minio"), resources(result.stdout))
+
+    def test_shared_profiles(self):
+        for profile in ("local", "aws"):
+            with self.subTest(profile=profile):
+                subprocess.run(
+                    ["helm", "lint", str(CHART), "--strict", *chart_flags(profile)],
+                    check=True, capture_output=True, text=True,
+                )
+                result = render(profile)
+                self.assertEqual(0, result.returncode, result.stderr)
+                docs = resources(result.stdout)
+                deployments = {
+                    name.removeprefix("airbyte-"): doc
+                    for (kind, name), doc in docs.items() if kind == "Deployment"
+                }
+                self.assertEqual(ROLES, set(deployments))
+                for kind, name in docs:
+                    self.assertNotIn(kind, {"StatefulSet", "PersistentVolumeClaim", "Role", "RoleBinding"})
+                    self.assertNotIn("minio", name)
+                    self.assertNotEqual("airbyte-db-svc", name)
+                    if kind == "Service":
+                        self.assertEqual("ClusterIP", docs[kind, name]["spec"].get("type", "ClusterIP"))
+
+                config = docs["ConfigMap", "airbyte-airbyte-env"]["data"]
+                self.assertEqual("true", config["API_AUTHORIZATION_ENABLED"])
+                self.assertEqual("s3", config["STORAGE_TYPE"])
+                self.assertEqual("airbyte-jobs", config["JOB_KUBE_NAMESPACE"])
+                self.assertEqual("airbyte-job", config["JOB_KUBE_SERVICEACCOUNT"])
+                self.assertEqual("airbyte-job-dataplane", config["DATAPLANE_CLIENT_SECRET_SECRET_NAME"])
+                self.assertNotIn("MINIO_ENDPOINT", config)
+
+                bootloader = docs["Pod", "airbyte-bootloader"]
+                annotations = bootloader["metadata"]["annotations"]
+                self.assertEqual("pre-install,pre-upgrade", annotations["helm.sh/hook"])
+                self.assertEqual("airbyte-bootloader", bootloader["spec"]["serviceAccountName"])
+                boot_env = pod_env(bootloader["spec"]["containers"][0])
+                self.assertEqual("airbyte-database", boot_env["DATABASE_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"])
+                self.assertEqual("airbyte-auth-bootstrap", boot_env["AB_INSTANCE_ADMIN_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"])
+                for key in ("airbyte-airbyte-env", "airbyte-airbyte-telemetry-env"):
+                    hook = docs["ConfigMap", key]["metadata"]["annotations"]
+                    self.assertLess(int(hook["helm.sh/hook-weight"]), int(annotations["helm.sh/hook-weight"]))
+
+                for role, deployment in deployments.items():
+                    spec = deployment["spec"]["template"]["spec"]
+                    for container in spec.get("initContainers", []) + spec["containers"]:
+                        self.assertEqual(len(pod_env(container)), len(container.get("env", [])))
+                    if role in {"server", "workload-api-server", "cron"}:
+                        env = pod_env(spec["containers"][0])
+                        self.assertEqual("true", env["CREDENTIAL_AUTHORITY_ENABLED"]["value"])
+                    if role == "workload-launcher":
+                        self.assertEqual("airbyte-launcher", spec["serviceAccountName"])
+                        env = pod_env(spec["containers"][0])
+                        self.assertEqual("airbyte-job-storage", env["AIRBYTE_WORKLOAD_S3_SECRET_NAME"]["value"])
+
+                temporal = deployments["temporal"]["spec"]["template"]["spec"]
+                for container in [temporal["initContainers"][0], temporal["containers"][0]]:
+                    env = pod_env(container)
+                    self.assertEqual("true", env["SKIP_DB_CREATE"]["value"])
+                    self.assertEqual("airbyte-temporal-database", env["POSTGRES_PWD"]["valueFrom"]["secretKeyRef"]["name"])
+                    self.assertEqual("POSTGRES_SEEDS", env["POSTGRES_SEEDS"]["valueFrom"]["configMapKeyRef"]["key"])
+                    self.assertIn("VISIBILITY_DBNAME", env)
+                if profile == "local":
+                    self.assertEqual("http://localstack:4566", config["AIRBYTE_S3_ENDPOINT"])
+                    self.assertEqual("true", config["AIRBYTE_S3_PATH_STYLE_ACCESS"])
+                    self.assertEqual("false", config["SQL_TLS_ENABLED"])
+                else:
+                    self.assertIn("sslmode=verify-full", config["DATABASE_URL"])
+                    self.assertEqual("temporal-pg.example.internal", config["POSTGRES_SEEDS"])
+                    self.assertEqual("true", config["SQL_HOST_VERIFICATION"])
+                    self.assertEqual("false", config["POSTGRES_TLS_DISABLE_HOST_VERIFICATION"])
+                    self.assertEqual("db-ca", temporal["initContainers"][0]["volumeMounts"][0]["name"])
+
+    def test_refuses_unsafe_or_incomplete_overrides(self):
+        cases = [
+            ("local", "postgresql.enabled=true"),
+            ("local", "minio.enabled=true"),
+            ("local", "global.auth.enabled=false"),
+            ("local", "global.jobs.kube.serviceAccount=airbyte-launcher"),
+            ("local", "global.storage.bucket.log=abr-test-state"),
+            ("local", "global.storage.s3.pathStyleAccess=false"),
+            ("local", "cron.enabled=false"),
+            ("aws", "global.database.url=jdbc:postgresql://pg.example/airbyte?sslmode=require"),
+            ("aws", "temporal.database.sqlHostVerification=false"),
+        ]
+        for profile, override in cases:
+            with self.subTest(override=override):
+                result = render(profile, "--set", override)
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("shared-validation.yaml", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

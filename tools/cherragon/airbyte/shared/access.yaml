@@ -1,0 +1,88 @@
+# Apply through the existing site's authorization process after review.
+# The example platform namespace is airbyte. Keep names aligned with values.yaml.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airbyte-platform
+  namespace: airbyte
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airbyte-bootloader
+  namespace: airbyte
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airbyte-launcher
+  namespace: airbyte
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airbyte-job
+  namespace: airbyte-jobs
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: airbyte-bootstrap-auth
+  namespace: airbyte
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["airbyte-runtime-auth"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: airbyte-bootstrap-auth
+  namespace: airbyte
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: airbyte-bootstrap-auth
+subjects:
+  - kind: ServiceAccount
+    name: airbyte-bootloader
+    namespace: airbyte
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: airbyte-launch-jobs
+  namespace: airbyte-jobs
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: airbyte-launch-jobs
+  namespace: airbyte-jobs
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: airbyte-launch-jobs
+subjects:
+  - kind: ServiceAccount
+    name: airbyte-launcher
+    namespace: airbyte
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: airbyte-jobs-default-deny
+  namespace: airbyte-jobs
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
