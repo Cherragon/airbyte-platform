@@ -19,7 +19,7 @@ branches are draft. No acceptance gate has been approved.
 | 07 | [Platform #22](https://github.com/Cherragon/airbyte-platform/pull/22) | `451961d9c00250c398dc4fdd21a1227776a517a7` |
 | 08 | [Platform #23](https://github.com/Cherragon/airbyte-platform/pull/23) | `39085e0e9da9b96a994ce0c73109cd7499312d9d` |
 | 09 | [Platform #24](https://github.com/Cherragon/airbyte-platform/pull/24) | `b306ffcd93ab1bfc4ff8830d76f8bb3605e98346` |
-| 03 cumulative guard verification | [Platform #25](https://github.com/Cherragon/airbyte-platform/pull/25) | Chart and application source tested at `6dcb6005ef9b5dcae442755854b591af3e55e293` |
+| 03 cumulative guard verification | [Platform #25](https://github.com/Cherragon/airbyte-platform/pull/25) | Chart and application source tested at `1f2c06cc63b3fb47ef69cd247d5580de386b3888` |
 
 Platform PRs are stacked on the reviewed specification branch. Infra PRs
 are independently based on `f84060a6cf1bad64f4afd037f229d0deac8d21a5`.
@@ -34,7 +34,7 @@ inventory before comparing live behavior.
 | Check | Result |
 |---|---|
 | Source baseline `helm lint` and `helm template` at `7e9ce940f5cef1556c37ad8a1356fa43b1c013ee` | **PASS**. Seven ordinary Deployments, bootloader pre-install/upgrade hook, bundled DB and MinIO pre-install StatefulSets/Services, MinIO bucket hook and three RBAC/identity hooks. Default appVersion is dev. |
-| `helm package charts/v2/airbyte` with Helm 3.18.6 | **PASS**. Local chart archive `airbyte-1.1.0.tgz`, SHA-256 `52dc4e0f6789c9e0d168d9a53c94706c3068aa70a4e60bdac9dc878bba21485c`. This package is an offline candidate fixture. |
+| `helm package charts/v2/airbyte` with Helm 3.18.6 | **PASS**. Local chart archive `airbyte-1.1.0.tgz`, SHA-256 `bf88acb6fdaee2b23604b9985ec545f22e2c77e8ae4febdf708c145ded9324ef`. This package is an offline candidate fixture. |
 | `AIRBYTE_TEST_CHART=<archive> python3 -m unittest discover -s tools/cherragon/airbyte/shared/tests -v` | **PASS**, 8 tests, including both strict Helm lint and render profiles, native resource fallback, quota and cost checks. The profile tests show seven warm Deployments, separate jobs identity, bootloader and Temporal helpers, protected auth and no bundled DB/MinIO resources. |
 | Existing `installation.sh render` plus Kubernetes 1.31 strict schemas | **PASS**, 18 local, 18 AWS, 18 quota (without sample ingress) and 9 access resources validated against [schema revision d1c4696](https://github.com/yannh/kubernetes-json-schema/tree/d1c4696e4196b30341bd6831f1eaead0585ce936/v1.31.0-standalone-strict). This validates rendered objects, not admission policy or capabilities of a live Kubernetes API. |
 | `docker compose --env-file cherragon/v1/.env.example -f cherragon/v1/docker-compose.yml config --quiet`, with the existing DeepFlow sample environment in the isolated checkout | **PASS**. Compose ran in config-only mode. |
