@@ -9,10 +9,22 @@ import io.airbyte.micronaut.runtime.AirbyteStorageConfig
 import io.airbyte.micronaut.runtime.StorageEnvironmentVariableProvider
 import io.airbyte.micronaut.runtime.StorageType
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import software.amazon.awssdk.regions.Region
 
 internal class S3StorageConfigTest {
+  @Test
+  internal fun customEndpointRejectsCredentials() {
+    val config =
+      AirbyteStorageConfig.S3StorageConfig(
+        region = "us-east-1",
+        endpoint = "https://user:secret@storage.example",
+        pathStyleAccess = true,
+      )
+    assertThrows(IllegalArgumentException::class.java) { config.s3Client() }
+  }
+
   @Test
   internal fun testToEnvVarMap() {
     val accessKey = "access-key"
@@ -34,6 +46,8 @@ internal class S3StorageConfigTest {
         accessKey = accessKey,
         secretAccessKey = secretAccessKey,
         region = region,
+        endpoint = "http://localstack:4566",
+        pathStyleAccess = true,
       )
     val storageEnvironmentVariableProvider =
       StorageEnvironmentVariableProvider(
@@ -41,7 +55,9 @@ internal class S3StorageConfigTest {
         storageConfig = s3StorageConfig,
       )
     val envVarMap = storageEnvironmentVariableProvider.toEnvVarMap()
-    assertEquals(10, envVarMap.size)
+    assertEquals(12, envVarMap.size)
+    assertEquals("http://localstack:4566", envVarMap[EnvVar.AIRBYTE_S3_ENDPOINT.name])
+    assertEquals("true", envVarMap[EnvVar.AIRBYTE_S3_PATH_STYLE_ACCESS.name])
     assertEquals(bucketConfig.log, envVarMap[EnvVar.STORAGE_BUCKET_LOG.name])
     assertEquals(bucketConfig.workloadOutput, envVarMap[EnvVar.STORAGE_BUCKET_WORKLOAD_OUTPUT.name])
     assertEquals(bucketConfig.activityPayload, envVarMap[EnvVar.STORAGE_BUCKET_ACTIVITY_PAYLOAD.name])

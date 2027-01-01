@@ -206,6 +206,8 @@ global:
     # S3
     #s3:
     #  region: "" ## e.g. us-east-1
+    #  endpoint: "" ## optional private S3-compatible service
+    #  pathStyleAccess: false
     #  authenticationType: credentials ## Use "credentials" or "instanceProfile"
     #  accessKeyId: ""
     #  secretAccessKey: ""

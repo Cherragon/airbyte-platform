@@ -80,6 +80,8 @@ airbyte:
         access-key: ${AWS_ACCESS_KEY_ID:}
         region: ${AWS_DEFAULT_REGION:}
         secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+        endpoint: ${AIRBYTE_S3_ENDPOINT:}
+        path-style-access: ${AIRBYTE_S3_PATH_STYLE_ACCESS:false}
   connector:
     config-dir: ${AIRBYTE_CONFIG_DIR:/config}
     staging-dir: ${AIRBYTE_STAGING_DIRECTORY:}

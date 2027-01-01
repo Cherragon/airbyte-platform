@@ -1067,6 +1067,18 @@ storage:
       discriminatorOpts: 
         - s3
 
+    - env: AIRBYTE_S3_ENDPOINT
+      key: s3.endpoint
+      defaultValue: ""
+      discriminatorOpts:
+        - s3
+
+    - env: AIRBYTE_S3_PATH_STYLE_ACCESS
+      key: s3.pathStyleAccess
+      defaultValue: false
+      discriminatorOpts:
+        - s3
+
     - env: AWS_AUTHENTICATION_TYPE
       key: s3.authenticationType
       defaultValue: credentials
@@ -1078,12 +1090,14 @@ storage:
       discriminatorOpts:
         - s3
       sensitive: true
+      includeIf: (ne (include \"airbyte.storage.s3.authenticationType\" .) \"instanceProfile\")
 
     - env: AWS_SECRET_ACCESS_KEY
       key: s3.secretAccessKey
       discriminatorOpts:
         - s3
       sensitive: true
+      includeIf: (ne (include \"airbyte.storage.s3.authenticationType\" .) \"instanceProfile\")
 
     - env: AZURE_STORAGE_CONNECTION_STRING
       key: azure.connectionString

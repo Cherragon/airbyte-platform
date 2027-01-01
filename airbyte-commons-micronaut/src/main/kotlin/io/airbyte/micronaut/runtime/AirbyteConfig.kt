@@ -1079,6 +1079,8 @@ data class AirbyteStorageConfig(
     val accessKey: String = "",
     val secretAccessKey: String = "",
     val region: String = "",
+    val endpoint: String = "",
+    val pathStyleAccess: Boolean = false,
   ) : StorageConfig {
     override fun toString(): String = "S3StorageConfig(accessKey=${accessKey.mask()}, secretAccessKey=${secretAccessKey.mask()}, region=$region)"
   }
@@ -1133,6 +1135,12 @@ class StorageEnvironmentVariableProvider(
           put(EnvVar.AWS_ACCESS_KEY_ID.name, storageConfig.accessKey)
           put(EnvVar.AWS_SECRET_ACCESS_KEY.name, storageConfig.secretAccessKey)
           put(EnvVar.AWS_DEFAULT_REGION.name, storageConfig.region)
+          if (storageConfig.endpoint.isNotBlank()) {
+            put(EnvVar.AIRBYTE_S3_ENDPOINT.name, storageConfig.endpoint)
+          }
+          if (storageConfig.pathStyleAccess) {
+            put(EnvVar.AIRBYTE_S3_PATH_STYLE_ACCESS.name, "true")
+          }
         }
       }
     }
