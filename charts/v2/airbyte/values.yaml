@@ -151,6 +151,9 @@ global:
     # -- The database port
     port:
 
+    # -- Optional JDBC URL with connection options. Never put credentials in this URL.
+    url: ""
+
     # -- The database name
     name: ""
 
@@ -1829,6 +1832,13 @@ temporal:
 
   database:
     engine: postgres12
+    # -- If set, use this existing Secret for Temporal instead of the platform DB Secret.
+    secretName: ""
+    # Set these explicitly for a private endpoint with verified TLS.
+    # tlsEnabled: true
+    # tlsDisableHostVerification: false
+    # sqlTlsEnabled: true
+    # sqlHostVerification: true
     host: ""
     port: ""
     user: ""
