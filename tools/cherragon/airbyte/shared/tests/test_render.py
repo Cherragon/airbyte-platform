@@ -126,6 +126,35 @@ class SharedChart(unittest.TestCase):
                     self.assertEqual("false", config["POSTGRES_TLS_DISABLE_HOST_VERIFICATION"])
                     self.assertEqual("db-ca", temporal["initContainers"][0]["volumeMounts"][0]["name"])
 
+    def test_native_job_resource_fallback(self):
+        result = render(
+            "local",
+            "--set-string", "global.jobs.resources.requests.cpu=100m",
+            "--set-string", "global.jobs.resources.limits.cpu=200m",
+            "--set-string", "global.workloads.resources.mainContainer.cpu.request=300m",
+            "--set-string", "global.workloads.resources.mainContainer.cpu.limit=",
+            "--set-string", "global.workloads.resources.replication.cpu.request=500m",
+            "--set-string", "workloadLauncher.env_vars.SPEC_JOB_MAIN_CONTAINER_CPU_REQUEST=50m",
+            "--set", "global.workloads.resources.useConnectorResourceDefaults=false",
+        )
+        self.assertEqual(0, result.returncode, result.stderr)
+        docs = resources(result.stdout)
+        config = docs["ConfigMap", "airbyte-airbyte-env"]["data"]
+        self.assertEqual("300m", config["JOB_MAIN_CONTAINER_CPU_REQUEST"])
+        self.assertEqual("200m", config["JOB_MAIN_CONTAINER_CPU_LIMIT"])
+        self.assertEqual("500m", config["REPLICATION_ORCHESTRATOR_CPU_REQUEST"])
+        self.assertEqual("", config["REPLICATION_ORCHESTRATOR_CPU_LIMIT"])
+        self.assertEqual("5G", config["FILE_TRANSFER_EPHEMERAL_STORAGE_REQUEST"])
+        self.assertEqual("5G", config["FILE_TRANSFER_EPHEMERAL_STORAGE_LIMIT"])
+        self.assertEqual("false", config["CONNECTOR_SPECIFIC_RESOURCE_DEFAULTS_ENABLED"])
+        launcher = docs["Deployment", "airbyte-workload-launcher"]["spec"]["template"]["spec"]["containers"][0]
+        self.assertEqual("50m", pod_env(launcher)["SPEC_JOB_MAIN_CONTAINER_CPU_REQUEST"]["value"])
+
+        default = render("local")
+        self.assertEqual(0, default.returncode, default.stderr)
+        defaults = resources(default.stdout)["ConfigMap", "airbyte-airbyte-env"]["data"]
+        self.assertEqual("true", defaults["CONNECTOR_SPECIFIC_RESOURCE_DEFAULTS_ENABLED"])
+
     def test_refuses_unsafe_or_incomplete_overrides(self):
         cases = [
             ("local", "postgresql.enabled=true"),
