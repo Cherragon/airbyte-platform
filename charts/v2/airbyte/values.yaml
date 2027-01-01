@@ -273,6 +273,10 @@ global:
     waitBetweenSyncResultsQueriesSeconds:
 
   workloads:
+    # -- Apply an operator-qualified ResourceQuota to the dedicated jobs namespace.
+    namespaceQuota:
+      enabled: false
+      hard: {}
     secretName: ""
     namespace: jobs
 

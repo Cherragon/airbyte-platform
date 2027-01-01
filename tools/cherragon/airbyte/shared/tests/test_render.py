@@ -155,6 +155,18 @@ class SharedChart(unittest.TestCase):
         defaults = resources(default.stdout)["ConfigMap", "airbyte-airbyte-env"]["data"]
         self.assertEqual("true", defaults["CONNECTOR_SPECIFIC_RESOURCE_DEFAULTS_ENABLED"])
 
+    def test_dedicated_workload_namespace_quota(self):
+        result = render("local", "-f", str(SHARED / "tests/render-quota.yaml"))
+        self.assertEqual(0, result.returncode, result.stderr)
+        quota = resources(result.stdout)["ResourceQuota", "airbyte-workload-budget"]
+        self.assertEqual("airbyte-jobs", quota["metadata"]["namespace"])
+        self.assertEqual("3", quota["spec"]["hard"]["pods"])
+        self.assertEqual("5Gi", quota["spec"]["hard"]["requests.ephemeral-storage"])
+
+        incomplete = render("local", "--set", "global.workloads.namespaceQuota.enabled=true")
+        self.assertNotEqual(0, incomplete.returncode)
+        self.assertIn("Workload quota requires", incomplete.stderr)
+
     def test_refuses_unsafe_or_incomplete_overrides(self):
         cases = [
             ("local", "postgresql.enabled=true"),
