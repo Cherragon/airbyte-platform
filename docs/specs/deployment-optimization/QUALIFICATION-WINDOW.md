@@ -3,10 +3,17 @@
 Status: prepared; not executed. No production deployment or merge.
 Use the feature branches `feature/airbyte-shared-infrastructure` in Platform
 (PR #27) and Infra (PR #30). Infra source at
-`93109dbecfee90dfb4f80af9a57f20cbef418b38` contains the shared development
-Compose provisioning changes, not the privately managed AWS IaC. Resolve the
-actual authorized non-production account, deployment pipeline, IaC revision,
-network, Kubernetes context, region, state and cost ceiling before apply.
+`d2634f0d50cbf3b1e9c0b34000c4e2bd88c876c2` incorporates the owner-selected
+AWS/Floci baseline `docs/k8-infrastructure-floci-plan` at
+`2c80b55de256bfb97eab2420f34707584f85a1e0`. Use its existing private EKS staging
+root (eu-west-2), native AWS object storage, shared PostgreSQL/Redpanda and
+Resonate, and operator-controlled plan/apply/teardown procedure. The owner
+reports prior AWS exercise and teardown; no independent live rerun is recorded.
+Complete the [Infra integration plan](https://github.com/Cherragon/cherragon-infra/blob/d2634f0d50cbf3b1e9c0b34000c4e2bd88c876c2/docs/plans/kubernetes-infrastructure/06-airbyte-shared-infrastructure.md),
+including staging enrollment, native S3/identity, Floci local profile and
+approved release installer compatibility, before cloud apply. Resolve the
+actual authorized non-production account, network, exact plan, Kubernetes
+context, state, approval and cost ceiling before apply.
 Do not modify the active Mac installation or create substitute production state.
 
 ## Before starting the paid window
@@ -71,6 +78,7 @@ The feature-branch image workflow was amended to permit explicit manual
 qualification publication, retaining normal main-only release publication.
 YAML structure and shell block syntax passed local parsing; the amended
 workflow, Gradle, Helm, AWS plan and cluster have not been executed here.
-AWS CLI, Terraform, Helm, kubectl, Docker and private AWS IaC/credentials
-were not available in this workspace. A deployment-capable authorized
+AWS IaC source is now identified in the owner-selected Infra branch. AWS CLI,
+Terraform, Helm, kubectl, Docker and authorized AWS credentials were not
+available in this workspace. A deployment-capable authorized
 environment is the remaining operator handoff.
