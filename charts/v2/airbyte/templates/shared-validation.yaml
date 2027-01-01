@@ -15,11 +15,29 @@
 {{- if or (not .Values.server.enabled) (not .Values.worker.enabled) (not .Values.cron.enabled) (not .Values.manifestServer.enabled) (not .Values.workloadApiServer.enabled) (not .Values.workloadLauncher.enabled) (not .Values.temporal.enabled) (not .Values.temporal.autoSetup) (not .Values.airbyteBootloader.enabled) }}
   {{- fail "Shared infrastructure requires the warm platform, Temporal setup and bootloader" }}
 {{- end }}
+{{- if or (eq (include "airbyte.temporal.cloud.enabled" .) "true") (eq (include "airbyte.database.cloudSqlProxy.enabled" .) "true") }}
+  {{- fail "Shared infrastructure requires the local Temporal service and explicit PostgreSQL routes" }}
+{{- end }}
+{{- range $role := list "server" "worker" "cron" "manifestServer" "workloadApiServer" "workloadLauncher" "temporal" }}
+  {{- if lt (int (get $.Values $role).replicaCount) 1 }}
+    {{- fail (printf "Shared infrastructure requires at least one warm %s replica" $role) }}
+  {{- end }}
+{{- end }}
 {{- if .Values.global.local }}
   {{- fail "Shared profiles require operator-provided workload Secrets instead of generated local Secrets" }}
 {{- end }}
-{{- if or .Values.serviceAccount.create (empty .Values.global.jobs.kube.serviceAccount) (empty .Values.workloadLauncher.serviceAccountName) (empty .Values.airbyteBootloader.serviceAccountName) }}
+{{- if or .Values.serviceAccount.create (empty .Values.global.serviceAccountName) (empty .Values.global.jobs.kube.serviceAccount) (empty .Values.workloadLauncher.serviceAccountName) (empty .Values.airbyteBootloader.serviceAccountName) }}
   {{- fail "Shared infrastructure requires pre-provisioned component and job service accounts" }}
+{{- end }}
+{{- $accounts := list .Values.global.serviceAccountName .Values.workloadLauncher.serviceAccountName .Values.airbyteBootloader.serviceAccountName .Values.global.jobs.kube.serviceAccount }}
+{{- if or (has "" $accounts) (has "default" $accounts) (has "airbyte-admin" $accounts) (ne (len (uniq $accounts)) 4) }}
+  {{- fail "Shared platform, bootloader, launcher and job identities must be explicit and distinct" }}
+{{- end }}
+{{- range $role := list "server" "worker" "cron" "manifestServer" "workloadApiServer" "temporal" }}
+  {{- $account := (get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName }}
+  {{- if has $account (list "default" "airbyte-admin" $.Values.workloadLauncher.serviceAccountName $.Values.airbyteBootloader.serviceAccountName $.Values.global.jobs.kube.serviceAccount) }}
+    {{- fail (printf "%s must not share a privileged bootstrap/launcher or job identity" $role) }}
+  {{- end }}
 {{- end }}
 {{- $jobAccount := .Values.global.jobs.kube.serviceAccount }}
 {{- if or (has $jobAccount (list "default" "airbyte-admin" .Values.global.serviceAccountName .Values.workloadLauncher.serviceAccountName .Values.airbyteBootloader.serviceAccountName)) (eq (include "airbyte.jobs.kube.namespace" .) (include "airbyte.namespace" .)) }}
@@ -37,16 +55,22 @@
 {{- if or .Values.global.auth.instanceAdmin.password .Values.global.auth.instanceAdmin.clientSecret .Values.global.auth.security.jwtSignatureSecret }}
   {{- fail "Put bootstrap credentials in the existing authentication Secret" }}
 {{- end }}
-{{- $protected := list "API_AUTHORIZATION_ENABLED" "MICRONAUT_SECURITY_ENABLED" "AB_KUBERNETES_SECRET_NAME" "DATAPLANE_CLIENT_ID" "DATAPLANE_CLIENT_SECRET" "JOB_KUBE_NAMESPACE" "JOB_KUBE_SERVICEACCOUNT" "STORAGE_TYPE" "DATABASE_URL" "DATABASE_USER" "DATABASE_PASSWORD" "CONFIG_DATABASE_REPLICA_URL" "CONFIG_DATABASE_REPLICA_USER" "CONFIG_DATABASE_REPLICA_PASSWORD" "POSTGRES_SEEDS" "POSTGRES_USER" "POSTGRES_PWD" "DB_PORT" "POSTGRES_TLS_ENABLED" "POSTGRES_TLS_DISABLE_HOST_VERIFICATION" "SQL_TLS_ENABLED" "SQL_HOST_VERIFICATION" "VISIBILITY_POSTGRES_SEEDS" "VISIBILITY_DB_PORT" "VISIBILITY_POSTGRES_USER" "VISIBILITY_POSTGRES_PWD" "SKIP_SCHEMA_SETUP" }}
+{{- $dataPlane := .Values.workloadLauncher.dataPlane }}
+{{- if or (empty $dataPlane.clientIdSecretName) (empty $dataPlane.clientSecretSecretName) $dataPlane.clientId $dataPlane.clientSecret (eq $dataPlane.clientIdSecretName .Values.global.auth.managedSecretName) (eq $dataPlane.clientSecretSecretName .Values.global.auth.managedSecretName) }}
+  {{- fail "Use explicit job-namespace data-plane credential Secret references, not platform auth or inline credentials" }}
+{{- end }}
+{{- $protected := list "API_AUTHORIZATION_ENABLED" "MICRONAUT_SECURITY_ENABLED" "AB_KUBERNETES_SECRET_NAME" "DATAPLANE_CLIENT_ID" "DATAPLANE_CLIENT_SECRET" "DATAPLANE_CLIENT_ID_SECRET_NAME" "DATAPLANE_CLIENT_ID_SECRET_KEY" "DATAPLANE_CLIENT_SECRET_SECRET_NAME" "DATAPLANE_CLIENT_SECRET_SECRET_KEY" "JOB_KUBE_NAMESPACE" "JOB_KUBE_SERVICEACCOUNT" "STORAGE_TYPE" "STORAGE_BUCKET_LOG" "STORAGE_BUCKET_AUDIT_LOGGING" "STORAGE_BUCKET_STATE" "STORAGE_BUCKET_WORKLOAD_OUTPUT" "STORAGE_BUCKET_ACTIVITY_PAYLOAD" "AWS_DEFAULT_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "AWS_AUTHENTICATION_TYPE" "AIRBYTE_S3_ENDPOINT" "AIRBYTE_S3_PATH_STYLE_ACCESS" "DATABASE_HOST" "DATABASE_PORT" "DATABASE_DB" "DATABASE_URL" "DATABASE_USER" "DATABASE_PASSWORD" "CONFIG_DATABASE_REPLICA_URL" "CONFIG_DATABASE_REPLICA_USER" "CONFIG_DATABASE_REPLICA_PASSWORD" "POSTGRES_SEEDS" "POSTGRES_USER" "POSTGRES_PWD" "DB_PORT" "POSTGRES_TLS_ENABLED" "POSTGRES_TLS_DISABLE_HOST_VERIFICATION" "SQL_TLS_ENABLED" "SQL_HOST_VERIFICATION" "VISIBILITY_POSTGRES_SEEDS" "VISIBILITY_DB_PORT" "VISIBILITY_POSTGRES_USER" "VISIBILITY_POSTGRES_PWD" "SKIP_SCHEMA_SETUP" "DB" "AUTO_SETUP" "TEMPORAL_HOST" }}
+{{- $temporalExtraOnly := list "DBNAME" "VISIBILITY_DBNAME" "SKIP_DB_CREATE" "SQL_HOST_NAME" "SQL_CA" }}
+{{- $jobStorageKey := "AIRBYTE_WORKLOAD_S3_SECRET_NAME" }}
 {{- range $role := list "global" "server" "worker" "cron" "manifestServer" "workloadApiServer" "workloadLauncher" "temporal" "airbyteBootloader" }}
   {{- $component := get $.Values $role }}
   {{- range $key := keys ($component.env_vars | default dict) ($component.secrets | default dict) }}
-    {{- if has $key $protected }}
+    {{- if or (has $key $protected) (has $key $temporalExtraOnly) (and (eq $key $jobStorageKey) (or (ne $role "workloadLauncher") (hasKey ($component.secrets | default dict) $key))) }}
       {{- fail (printf "Set %s through native shared profile values, not environment or Secret overrides" $key) }}
     {{- end }}
   {{- end }}
   {{- range $component.extraEnv }}
-    {{- if has .name $protected }}
+    {{- if or (has .name $protected) (and (has .name $temporalExtraOnly) (ne $role "temporal")) (eq .name $jobStorageKey) }}
       {{- fail (printf "Set %s through native shared profile values, not extraEnv" .name) }}
     {{- end }}
   {{- end }}

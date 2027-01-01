@@ -10,8 +10,11 @@ Qualification status and procedures are in [the deployment plan](../../../../doc
 1. Start with `values.yaml` and one of `local.yaml` or `aws.yaml`. Add the
    existing site and Account overlay, retaining component-specific list entries.
    Helm replaces lists. For Temporal this includes DBNAME, VISIBILITY_DBNAME and
-   SKIP_DB_CREATE; for Account it includes credential env, catalogue/trust
-   mounts and the private API ingress. Preserve the separately managed native
+   SKIP_DB_CREATE; set these and the SQL TLS CA/hostname only in `temporal.extraEnv`,
+   not in global or component env/Secret maps. Set store coordinates and credentials
+   through their native structured values, and the job storage Secret name only
+   through `workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME`. For Account preserve
+   credential env, catalogue/trust mounts and the private API ingress. Preserve the separately managed native
    workload-read endpoint and notification configuration.
 2. Supply five installation-owned internal buckets and the scoped identities
    through the site's existing secret delivery. Keep the Context landing
