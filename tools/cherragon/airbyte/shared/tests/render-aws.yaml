@@ -2,6 +2,7 @@
 global:
   database:
     host: pg.example.internal
+    port: 5432
     name: airbyte
     url: jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=verify-full
   storage:

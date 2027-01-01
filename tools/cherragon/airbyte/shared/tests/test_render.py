@@ -84,6 +84,9 @@ class SharedChart(unittest.TestCase):
                 self.assertEqual("airbyte-job", config["JOB_KUBE_SERVICEACCOUNT"])
                 self.assertEqual("airbyte-job-dataplane", config["DATAPLANE_CLIENT_SECRET_SECRET_NAME"])
                 self.assertNotIn("MINIO_ENDPOINT", config)
+                chart_secret = docs["Secret", "airbyte-airbyte-secrets"]["stringData"]
+                self.assertNotIn("DATABASE_PASSWORD", chart_secret)
+                self.assertNotIn("AWS_SECRET_ACCESS_KEY", chart_secret)
 
                 bootloader = docs["Pod", "airbyte-bootloader"]
                 annotations = bootloader["metadata"]["annotations"]
@@ -177,6 +180,11 @@ class SharedChart(unittest.TestCase):
             ("local", "global.storage.s3.pathStyleAccess=false"),
             ("local", "cron.enabled=false"),
             ("aws", "global.database.url=jdbc:postgresql://pg.example/airbyte?sslmode=require"),
+            ("local", "server.env_vars.API_AUTHORIZATION_ENABLED=false"),
+            ("local", "workloadApiServer.extraEnv[0].name=API_AUTHORIZATION_ENABLED"),
+            ("local", "global.local=true"),
+            ("aws", "global.database.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=verify-full&sslmode=require"),
+            ("aws", "global.database.replica.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=require"),
             ("aws", "temporal.database.sqlHostVerification=false"),
         ]
         for profile, override in cases:
