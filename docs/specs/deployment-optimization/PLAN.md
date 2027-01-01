@@ -1,0 +1,127 @@
+# Cherragon — Airbyte shared-infrastructure deployment implementation plan
+**Document:** ABR-PLAN-01 · revision 0.1 · 1 January 2027  
+**Status:** Proposed for owner approval; research and implementation packages separately gated.  
+**Specification:** [ABR-SPEC-01](README.md).  
+**Roadmap:** Parallel deployment design/isolated qualification; do not disrupt current Context production integration or resume deferred Agents work.
+
+## 1. Execution principles and sequencing
+
+Use existing Cherragon Infra and the selected downstream Airbyte distribution. Prefer values, existing provisioning and existing lifecycle mechanisms; only patch exact demonstrated gaps. Preserve license, stock execution, managed credentials, approved connectors, native scheduling and Context/Account boundaries. No production resource provisioning, customer data, production deployment, registry publication or merge is authorized by this draft. Existing ABF feature work proceeds independently; don't require new fork features to be accepted merely to begin deployment analysis.
+
+Sequence:
+- Phase A: ABR-00 inventory, baseline and qualification envelope.
+- Phase B: ABR-01 and ABR-02 independent shared DB/storage work; ABR-03 assembles and qualifies external-only installation.
+- Phase C: ABR-04 platform right-sizing, ABR-05 conditional component minimization, ABR-06 connector profiling. ABR-06 may use the accepted shared deployment while platform characterization continues.
+- Phase D: ABR-07 controlled scaling/recurrence; ABR-08 migration, recovery, security and integrated qualification; ABR-09 cost evaluation and release decision. No unattended production activation.
+
+| ID | Owner / collaborating repositories | Depends on | Deliverable |
+|---|---|---|---|
+| ABR-00 | Infra + airbyte-platform + Contexts | Owner design approval | Pinned BOM, source/deployment inventory, baseline and test matrix |
+| ABR-01 | Infra + platform | 00 | Scoped shared PostgreSQL, migration and Temporal persistence qualification |
+| ABR-02 | Infra + platform + Contexts | 00 | Shared S3, exact client bindings, access and retention proof |
+| ABR-03 | Infra + platform + Contexts | 01, 02 | Minimal external-only release configuration/install flow |
+| ABR-04 | platform + Infra | 03 | Measured warm resource profile by component |
+| ABR-05 | platform + Infra | 03, 04 | Justified setup/optional-component reductions, or retain evidence |
+| ABR-06 | platform + Contexts + Infra | 03 | Workload profiles and native concurrency/resource mapping |
+| ABR-07 | Infra + platform + Contexts | 04, 05, 06 | Tested scaling, caps, recurrence and overload behavior |
+| ABR-08 | Infra + platform + Contexts + Account | 03, 07 | Recovery, migration and end-to-end security/functional qualification |
+| ABR-09 | Infra + owner + independent review | 08 | Comparative cost ledger and accepted release recommendation |
+
+For each package, use the current repository AGENTS.md, pinned architecture/handbook and release processes; resolve exact base revision and dependent branch compatibility. Separate narrow PRs by repo and package, draft initially. Record source refs, file paths, tests and actual outputs, outstanding gates and release interactions. Independent review of cumulative diff and direct contracts before progression; no claim of pass from unexecuted tests. Team roles are accountability proposals, not an instruction to spin up agents. No unnecessary new repo or service.
+
+## 2. ABR-00 — Inventory, measured baseline and experiment design
+**Scope:** Read-only source/inventory first and authorized isolated fixtures. No re-opening accepted ABF-00 source selections; pin actual candidate and comparator for this work.
+
+1. Identify current chart archive, chart version vs platform compatibility version, image digests, runtime/CDK pins, existing Context install scripts, active Infra Terraform and dev compose. Record actual DB version, extensions, production vs dev network paths, object storage clients/endpoints, secret provisioning and capacity/autoscaling mechanisms. If live access not authorized, use explicitly labelled source/render/fixture inventories and carry missing live evidence forward.
+2. Trace Helm defaults through templates and rendered manifests (including hooks and all images); identify real deployments, services, jobs/PVCs, service accounts/RBAC, resource requests/limits, probes, volumes and dependencies. Trace Cron, ManifestServer, bootloader and Temporal init/namespace setup; worker/launcher/workload queues, all schedule and retry paths, connector resource override resolution and actual storage read/write paths. Enumerate every DB pool and role, and each storage consumer including logs/output/activity/state. Include build provenance; do not treat chart appVersion dev as installed release.
+3. Capture reference topology and costs (bundled or actual current environment); if bundled comparator is not current production, label synthetic comparator and additionally record actual baseline where allowed. Hold software version/load/environment constant for optimization stages. Collect 30-min quiescent baseline after warm-up, representative continuous schedule, bursts/full refresh and failure recovery. Record CPU/RAM/GC, DB, object storage, requests, usage and billable node allocation. Collect representative source workload sizes, data volumes, cadence, provider quotas and tenant mix.
+4. Agree with owner before candidate testing: eligible workload definitions, five-minute schedule support (not activation), expected concurrency, backlog limit, per-tenant fairness, schedule latency targets (spec proposals), reliability targets and RPO/RTO, maximum resource/spend envelope, existing service SLO headroom, comparator cost basis. Document explicit HA expectations, including whether single replica acceptable in each environment. Confirm storage and DB compatibility tests for selected versions. No guessed universal resource budget.
+5. Publish per-component decision record: component, actual function, dependencies, idle and peak resource measurement, lifecycle class, candidate optimization, risk, test and fallback.
+
+**Acceptance:** exact BOM and evidence classification; complete inventory, workload profiles and comparative test envelope; actual source paths identified for subsequent work; no unresolved critical compatibility assumptions hidden. Missing live evidence explicitly assigned to later gate.
+
+## 3. ABR-01 — Shared PostgreSQL and Temporal persistence
+**Repos:** cherragon-infra provisioning (local bootstrap + actual Terraform environment modules discovered in 00); airbyte-platform chart/helper and migration seams, only if required. Scope isolated shared-DB fixture first, no production schema operations.
+
+- Add idempotent Infra provisioning for scoped Airbyte platform DB and Temporal primary/visibility DBs; use existing naming and ownership conventions. Provision non-superuser roles with minimal required rights. Inspect actual native bootloader/Flyway schema migrations and Temporal schema tools; choose separate migration/runtime roles where supported, otherwise narrow service-local ownership. Explicit privileges and default privileges; verify isolation both directions without altering unrelated production grants. Grant only necessary workload permissions.
+- Configure external DB chart keys, credentials via references, TLS verification, connection budgets and role/pool limits. Verify Temporal DB settings don't silently use bundled DB; precreate stores, use SKIP_DB_CREATE if appropriate. Keep autoSetup default until 05 qualifies separately managed setup.
+- Check exact PostgreSQL server compatibility, including dev PG19 vs documented upstream test ceiling 17. Test native migrations fresh and upgrade, runtime schema access, restart, simultaneous install protection and errors; verify Temporal visibility persistence and workflow restore. PostgreSQL version change for other services is out of scope; report any incompatibility for owner decision.
+- Verify PgBouncer compatibility if existing/proposed in environment: transaction vs session/direct, TLS, lock/migration semantics, prepared statements, connection reset, retry, failover. Explicitly configure safe route per client and enforce total pool budget (roles, per replica, reserve, peak other services).
+
+**Acceptance:** Airbyte/Temporal write only their own scoped databases, correct runtime and migration privileges (positive and negative integration tests); unrelated service role tests unaffected; repeated bootstrap safe; no Airbyte-owned PostgreSQL pod; successful migrations, restart and state/workflow roundtrip under approved PG version. Evidence: sanitized grants, session destinations/TLS, migration versions, query/pool/DB metrics and test logs. **Stop:** unsupported PG/pooling/DDL or isolation failure; do not grant cluster-wide privileges or deploy a duplicate PG as workaround. **Rollback:** revert only new configuration/provisioning in fixture; never destroy DB with data; hold on schema compatibility failures.
+
+## 4. ABR-02 — Shared object storage
+**Repos:** Infra bucket/IAM/provisioning, platform chart/storage seams, Contexts landing contract integration tests.
+
+- Inventory all S3 clients and expected permissions, object keys, path addressing, endpoint/region, identity, TLS and retention policies. Create service/environment-scoped stores for logs/audit/state/workload output/activity payload; keep existing destination landing separate. Shared LocalStack dev and actual AWS S3 staging/production configuration, no new MinIO. Use workload identity where verified; otherwise existing scoped secret delivery.
+- Derive values and concrete env vars from code/render; prove LocalStack custom endpoint and path mode on every client. If unavailable, minimally patch supported client config surface with unit/regression tests; do not switch back to MinIO or silently conflate destination and internal storage.
+- Test put/get/list/delete as applicable, multipart/large payload, audit/log retrieval, state recovery, activity output and job retry. Deny access across unrelated prefixes/buckets, workload identity separation, secure TLS in production and credential rotation. Use lifecycle rules based on reference durability, not blanket object expiry. Exercise object-store timeout and denied access, confirm failures/retry rather than silent success.
+
+**Acceptance:** actual native paths work against shared dev and staging-equivalent object service, scoped identities and retention documented; no default MinIO credentials or MinIO workload; Context landing behavior unchanged. Negative access tests and object checksums/metadata; no real provider/user secrets. Rollback preserves both source and destination objects and references.
+
+## 5. ABR-03 — Unified external-only deployment
+**Repos:** Infra and Contexts deployment automation; chart templates only when verified configuration gap. Integrate with ABF release BOM and installer rather than new installer abstraction.
+
+- Produce versioned environment overlays and config contract: external DB/S3 required, Temporal external DB, disabled bundled resources, private service route, shared telemetry, approved Account private TLS/credential mounts, namespaces and scoped RBAC. Separate local and AWS environment values; no secret payload in Git or Helm metadata. Validate production required inputs fail closed; no default fallback to local credentials, database or MinIO.
+- Render/lint locked chart; manifest assertions across environment overlays include install/upgrade hooks, exact env references, enabled optional flags and absence of bundled Postgres/MinIO Deployment/StatefulSet/Service/PVC or implicit fallback sidecar. Validate actual container images, native auth and connector runtime pins. Use existing release automation/approved integration boundary rather than ad hoc kubectl.
+- Fresh isolated installation into authorized existing test infrastructure. Check bootloader, native API, scheduler/worker/Temporal, workload API+launcher, check, discover, sync with synthetic source/destination. Confirm native connector admission, authorized runtime and landing/output; restart platform while idle then run again, verify persisted state. No change to existing customer deployment or configuration.
+
+**Acceptance:** rendered and live inventory receipts, all declared persistence on shared stores, expected processes only; working fresh install and repeated idempotent reconcile. No secret leakage in output. Preserve application compatibility. **Rollback:** uninstall isolated release only with explicit retention, preserve shared data; keep previous valid deployment overlays.
+
+## 6. ABR-04 — Profile and right-size warm services
+**Scope:** one role at a time. Keep role topology and essential warm replicas.
+
+- Instrument per-container resource consumption including JVM/Temporal, CPU throttle/GC/tail latency, retries, startup, DB/IO, idle polling and observability cost. Use shared telemetry rather than new stack. Capture exact metrics queries and timestamps.
+- Baseline shared deployment, then server, worker, workloadApiServer, workloadLauncher, Temporal, Cron, ManifestServer, bootloader sizing experiments. Test representative idle, concurrent jobs, burst, recovery and deployment rollout. Set conservative measured requests/limits and JVM sizing accounting for non-heap and native memory; ensure bootloader resource budget even though one-shot. Record stable peak and headroom, chosen profile, and reason. Avoid blanket CPU/memory values; use measured p95/p99 and limits verified in pod specs.
+- Confirm actual Kubernetes packing against allocatable node resources, including system/DaemonSets, disruption, zones and other service requirements. Evaluate multi-replica only where latency/reliability need it; preserve safe DB connections. Validate co-located interactive services under load.
+
+**Acceptance:** reproducible before/after per-component table with resource requests/limits, observed usage and SLO/load evidence; no OOM, restart loop, pathological throttling or unacceptable regressions in test envelope; no capacity deficit hidden. Retain higher setting if smaller fails. **Rollback:** revert individual values to last qualified profile.
+
+## 7. ABR-05 — Minimize non-runtime and optional components
+- Audit Cron scheduled functions, ManifestServer caller graph, setup hooks, optional defaults and dependencies. Remove unnecessary optional resources only where evidence permits; no blanket disable of Cron/Manifest, auth/telemetry or bootloader. If Cron converts to Kubernetes CronJob, show equivalence for cadence, missed deadlines, concurrency, distributed locking, retries and maintenance side effects; if not, retain warm.
+- Temporal: actual reviewed template's autoSetup creates schema init and persistent namespace-setup sidecar. Test pre-provisioned DBs with skip-create, then investigate explicit versioned one-shot schema/namespace setup with matching admin-tools, scoped migration principal and readiness check. If autoSetup=false candidate, prove namespace retention/settings, repeated start, schema version verification, upgrade/downgrade handling and failure recovery. No manual mandatory step without runbook/automation. Quantify savings; retain sidecar if removal not reliable.
+- ManifestServer: measure if required for check/discover, definition/runtime management and sync; do not scale to zero unless request activation/wake, errors, cold latency and concurrent callers have equivalent supported behavior. A supported feature flag or configuration is preferred to patching.
+
+**Acceptance:** documented retain/disable/one-shot decisions for all components with verified call paths and actual manifests, correctness before and after, no failed recurring maintenance/connector workflows. “Retain” is a valid result; changes optional, justified by measured savings. Rollback restore flag/setup configuration with compatible schema.
+
+## 8. ABR-06 — Job resource classes and concurrency
+- Trace actual precedence of connector definitions, connection overrides, global workload keys and legacy job resources; validate main, replication/check/discover/sidecar/init/container-orchestrator requests and limits as rendered in *live pod specs*. Test default and explicit overrides including resource precedence and denied unreviewed settings. Enumerate workload namespaces and node selector/toleration support for quick jobs and syncs.
+- Build measured connector profiles: check/discover, small incremental, heavy incremental/full backfill, wide rows/files and slow destinations. Include approved managed/declarative and native fixtures; Gmail/Drive rate-limit simulation and DB source. Measure pod total effective resources, image pull, ephemeral storage, IO, runtime distribution, retries and processed bytes. Permit only bounded qualified profile selection. Keep connector image digests and admission/credential enforcement unchanged.
+- Verify scope of worker maxSyncWorkers/maxCheckWorkers/maxNotifyWorkers, launcher queue/lease/concurrency and any API caps; compare multi-replica behavior. Set initial installation-wide admission envelope derived from node/DB/S3/egress/provider capacities. Reserve quick-job capacity and protect neighboring services. Where current mechanisms don't meet requirements, identify minimal fork extension and obtain design approval; no second scheduler or arbitrary new distributed quota service.
+
+**Acceptance:** profile table and actual pod evidence per operation/class, resource precedence tests, correct outcomes under multi-tenant burst, rate limits, slow destination and retry/cancel. No unsafe cross-tenant settings or bypass. Caps demonstrated as actual global bounds or explicitly documented and corrected for replica count. Rollback restore qualified profiles/concurrency.
+
+## 9. ABR-07 — Elastic workloads and five-minute cadence
+- Configure shared warm pool and burst placement using existing Infra provisioner and qualified workload settings. Prefer spare shared nodes for small workloads; heavier ones separate logical pool. Apply quotas/priorities/taints, avoid unrelated GPU/specialized nodes. Define max budget, capacity headroom, cooldown and scale-down/drain rules. Validate exact autoscaler uses pod constraints and supports scale-from-zero in that environment; fixed dedicated hardware instead uses capacity packing.
+- Initial platform stays warm; scale only transient jobs and burst nodes. For each candidate platform HPA, qualify safe horizontal scaling and metric, min/max/cooldown, graceful downscale, claim semantics, DB budget; otherwise retain fixed replicas. Do not autoscale Cron by default. Warm burst capacity only if measured cold-start penalty requires it.
+- Exercise scheduled sync using authorized fixture with 5-minute cadence (or report unsupported and block this specific requirement); no newly activated customer schedules. Idle-to-job without platform restart, manual/quick jobs when sync queue saturated, long job crossing schedule boundary, burst, repeated empty sync, scale-out/in, cold image pull, capacity exhaustion, provider rate limits, paused/revoked queued connection, restart worker/launcher or Temporal, cancellation, retry and orphan reconciliation. Instrument all due/created/admitted/pod scheduled/started/completed times. Record observed native missed/overlap semantics; preserve accepted Context admission/settlement. At least 24h steady schedule per agreed envelope plus burst and failures. Test node interruption/drain and ensure no destructive unwinding or duplicate logical publication; account for scheduling latency separate from execution duration.
+- Size queue and compute from measured arrivals, durations and pod packing. Use alerts for queue age/unschedulable pods/provider wait and DB saturation. No automatic retries that violate authorized provider limits. Enforce max node/replica/concurrency settings even when pending demand exceeds capacity; report wait/overload using existing status contracts.
+
+**Acceptance:** latency/availability gates agreed in 00; warm schedule p95 goal from spec; actual backlog and p99/max reported; no platform cold start; prove zero connector pods when work settles, optional burst node scale-to-zero where feasible, honest billable node-hours. No lost/duplicate logical results, starvation, resume regression or orphan leaks in test matrix. If cold nodes exceed cadence SLO, retain measured warm capacity and cost it; do not sacrifice correctness for target savings. Rollback disable autoscaling and restore warm safe capacity/caps.
+
+## 10. ABR-08 — Integrated migration, security and recovery
+**Preconditions:** accepted candidate, approved isolated staging/fixture environment, current ABF/Contexts release pins and applicable integration gates. No customer cutover.
+
+- Rehearse separate persistence move from representative existing installation: pause admission and drain/reconcile, coordinate backups with object snapshots/version manifest, restore Airbyte/Temporal stores, restore storage, check schema/version/permissions and reference integrity, switch config while old execution stays fenced. Verify IDs, schedule state, attempt/history, checkpoints, object keys, records and Context publication. Verify old PVs not removed by disabling chart. Test failure during each migration stage and forward recovery if schema rollback unsafe. Measure agreed RPO/RTO, include shared DB impact and logical restore feasibility; reconcile already committed external effects.
+- Integration matrix: approved stock/declarative check/discover/full/incremental/manual and authorized scheduled fixture; exact runtime release validation; managed credentials/admission, revoke, retries, scoped TLS/identity, negative cross-tenant tests; landing/Context settlement equivalence, Notifications status if applicable. Use authorized test credentials only, no raw secrets in logs or evidence. Test DB failover/outage, S3 outage, launcher crash, worker restart, node loss, partial destination writes and retry. Verify independent restore of Airbyte/Temporal state does not overwrite others; verify recovery of relevant objects and reconcile workflow references. Check interactive SLOs and shared capacity.
+- Document bootstrap/install/upgrade, alert triage, pause/drain, backup, restore, rollback, cleanup, capacity and rotation. Verify no release entitlement bypass; complete existing ABF license, security, release and production integration prerequisites before owner authorizes real use.
+
+**Acceptance:** independent end-to-end recovery and security tests with exact artifact IDs, trace evidence of every sync attempt, role/identity/deny tests, incident runbook, backup/restore time and rollout/rollback decision points. Fail closed on missing material tests. No production data or deployment here.
+
+## 11. ABR-09 — Economics and release gate
+- Compare reference, external-only, tuned warm, profiled jobs and elastic compute stages using fixed volume/workload mix. Collect resource reservations vs actuals, node allocation and billable hours, marginal DB/S3, network/telemetry, retries and total successful work; reconcile to price source/region/date. Report normalized monthly and marginal per-successful-sync cost; show total shared infra costs with allocation policy and avoid double counting. Include dedicated-server scenario as capacity scenario, not promised price saving. Separately show fixed cost, incremental cost and hardware retired/avoided.
+- Evaluate measured cold vs warm variants, HA tradeoffs, saturation behavior and cost ceilings. Record each rejected optimization and its cost/reliability reason. If savings not realizable (same rented nodes), report freed capacity, not lower monthly bill. No fake dollar figure or unsupported percentage.
+- Independent review final BOM, implementation PRs and evidence; resolve blocking defects. Owner chooses release candidate and separately authorizes staging/prod rollout, maintenance, spending and PVC retirement. Use existing release pipelines and explicit rollout/rollback conditions. No automatic merge or release upon plan signoff.
+
+## 12. Acceptance ledger
+Maintain machine-readable/Markdown evidence in existing repo documentation (docs/specs/deployment-optimization; follow current evidence conventions). Each task submits exact SHA(s), base, config/BOM, changed files, commands/test targets, observed outputs/metrics, failures and untested items, independent review outcome.
+
+| Gate | Required proof |
+|---|---|
+| G1 external dependencies | DB/TLS/schema+S3 proof, least privilege, zero bundled DB/MinIO resources in candidate render and live inventory |
+| G2 platform | warm services healthy, correct deployable inventory, supported migrations, measured role sizing, optional removal regression tests |
+| G3 execution | resource precedence/caps, check/discover/sync, authorized recurrence envelope, scale/overload and neighboring service SLO |
+| G4 recovery/security | coordinated restore and migration, failure tests, credential and tenant denial checks, release/license gates |
+| G5 economics | apples-to-apples savings/capacity ledger, agreed SLO and residual risk accepted; owner release authorization separate |
+
+Statuses: PROPOSED → READY (owner-approved scope/base) → IMPLEMENTATION → REVIEW → ACCEPTED or BLOCKED; NOT REQUIRED requires evidence. A source test or render is not live qualification. All packages currently PROPOSED.
