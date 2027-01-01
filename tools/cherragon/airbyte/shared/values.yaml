@@ -10,6 +10,7 @@ serviceAccount:
 global:
   sharedInfrastructureProfile: required # Select an environment overlay
   edition: community
+  version: "" # Site-approved Airbyte compatibility version, independent of the image tag
   cluster:
     type: hybrid
   serviceAccountName: airbyte-platform

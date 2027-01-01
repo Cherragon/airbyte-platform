@@ -1,5 +1,6 @@
 # Unusable fixture coordinates for an offline render. Do not install.
 global:
+  version: 0.0.0-abr-fixture
   image:
     tag: abr-render-fixture
   storage:

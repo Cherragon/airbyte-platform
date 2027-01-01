@@ -79,6 +79,7 @@ class SharedChart(unittest.TestCase):
 
                 config = docs["ConfigMap", "airbyte-airbyte-env"]["data"]
                 self.assertEqual("true", config["API_AUTHORIZATION_ENABLED"])
+                self.assertEqual("0.0.0-abr-fixture", config["AIRBYTE_VERSION"])
                 self.assertEqual("s3", config["STORAGE_TYPE"])
                 self.assertEqual("airbyte-jobs", config["JOB_KUBE_NAMESPACE"])
                 self.assertEqual("airbyte-job", config["JOB_KUBE_SERVICEACCOUNT"])
@@ -173,6 +174,7 @@ class SharedChart(unittest.TestCase):
     def test_refuses_unsafe_or_incomplete_overrides(self):
         cases = [
             ("local", "postgresql.enabled=true"),
+            ("local", "global.version=dev"),
             ("local", "minio.enabled=true"),
             ("local", "global.auth.enabled=false"),
             ("local", "global.jobs.kube.serviceAccount=airbyte-launcher"),

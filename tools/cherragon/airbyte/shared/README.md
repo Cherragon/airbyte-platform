@@ -23,7 +23,9 @@ Qualification status and procedures are in [the deployment plan](../../../../doc
    where the network plugin cannot express provider destinations. Test that job
    pods cannot reach cluster/node metadata or unrelated services.
 3. Pin the actual site chart archive and all image repositories and tags to
-   verified release artifacts. Record image digests for the seven services,
+   verified release artifacts. Set `global.version` to the separately approved
+   compatibility version for native connector requirements and migrations.
+   Record image digests for the seven services,
    bootloader, Temporal schema/namespace tools and dynamic workload images.
    Pin private repositories per component when mixing Cherragon and upstream
    images. The chart's `global.image.registry` prepends a single string even to

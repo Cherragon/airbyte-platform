@@ -101,6 +101,9 @@
 {{- if or (ne (get $extra "SKIP_DB_CREATE") "true") (empty (get $extra "DBNAME")) (empty (get $extra "VISIBILITY_DBNAME")) (eq (get $extra "DBNAME") (get $extra "VISIBILITY_DBNAME")) (eq $database.name (get $extra "DBNAME")) (eq $database.name (get $extra "VISIBILITY_DBNAME")) }}
   {{- fail "Temporal requires two explicit pre-provisioned stores and SKIP_DB_CREATE=true" }}
 {{- end }}
+{{- if not (regexMatch "^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$" (.Values.global.version | default "")) }}
+  {{- fail "Set global.version to the approved Airbyte compatibility version, independent of the image tag" }}
+{{- end }}
 {{- if or (empty .Values.global.image.tag) (has .Values.global.image.tag (list "latest" "dev")) }}
   {{- fail "Set the approved platform image tag in global.image.tag" }}
 {{- end }}
