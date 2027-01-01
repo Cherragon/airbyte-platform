@@ -1,0 +1,117 @@
+{
+  "evidence": "Registry descriptors for a potential baseline comparator. No container execution or installed BOM observed.",
+  "build_source": "ced93ebd86c666e8dbfd468922dbee83119bdbe3",
+  "build_run": "https://github.com/Cherragon/airbyte-platform/actions/runs/52430300329",
+  "published_tag": "ced93ebd86c6-4.1",
+  "source_chart": "7e9ce940f5cef1556c37ad8a1356fa43b1c013ee",
+  "images": [
+    {
+      "image": "ghcr.io/cherragon/airbyte-server:ced93ebd86c6-4.1",
+      "digest": "sha256:dc99258bbb268af89f1d579862f2dc22b2f6215a74017bfbe29c344d0a794dd0",
+      "linux": {
+        "amd64": "sha256:8cde44337590e1ce8c6a24f8172bc8fd223d7f0bcb40d2a42e2511e345eabb6d",
+        "arm64": "sha256:5aafa173536c5e5d2642725b582108f6322f2ea77f07455576acd1880db1c32e"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-worker:ced93ebd86c6-4.1",
+      "digest": "sha256:951b26d470236ee28f212c32001011cebbc4657cc34f1a8a526be40dbda79963",
+      "linux": {
+        "amd64": "sha256:e0966d39f349e259c60e841c8481fe08c0db45a26e7ca3d9ce331b3d1fdf1562",
+        "arm64": "sha256:e0b1fa634e2d51378c9c100c2fa86941f3c1193da77c5ff8487a2eeb087e1799"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-cron:ced93ebd86c6-4.1",
+      "digest": "sha256:aeb34f6b26735cb4e35596bb437e98eeeb97cf0a6b1f7067765e127bedcf2493",
+      "linux": {
+        "amd64": "sha256:312021e98cd161f8d03514b7c6b4d15d7480707cbf275578f247b5af35c8f533",
+        "arm64": "sha256:ba719317d873d3bb291836ecaca4d27dc979f6bbc6af08967469f152cf4fb188"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-bootloader:ced93ebd86c6-4.1",
+      "digest": "sha256:a2d947bb41e14e1c0c4329cda297d03ed2c8613b5a17a8315e6183ae39f2a5d9",
+      "linux": {
+        "amd64": "sha256:d43ccd3f9d5cb17b72153e462305fa8eb5fbe3648c52c5718745b4dba531ddda",
+        "arm64": "sha256:b9ecfad094f5aa5e80f1e10b2aca74f1062fb59e486d46d55a06fc2d8511a326"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-workload-launcher:ced93ebd86c6-4.1",
+      "digest": "sha256:e9f341dd0a64e07f148ebafb01dd476454d63f58a1941bde9f0c4056aef252fa",
+      "linux": {
+        "amd64": "sha256:4719e823b0fa4aff1ea4660b4db05e58984e795b9b4d3bfd596d6676534ec729",
+        "arm64": "sha256:a94ceb15429d6adc7f7458061e3dd7117297122104ab53746f22eb8361acb9a9"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-workload-api-server:ced93ebd86c6-4.1",
+      "digest": "sha256:85fe7c58abc6967072474f79a8dbe50e0e3ca4e081bb89d51f714207a9ba5b64",
+      "linux": {
+        "amd64": "sha256:79aafe88b314eef8c1415e7c242f93ca72390b6d8954939a73d0d97626a36527",
+        "arm64": "sha256:1e148589bf370e6c97f8f5f9e5baabaf9737334096a51f10ebc8d93124ef12ff"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-container-orchestrator:ced93ebd86c6-4.1",
+      "digest": "sha256:ce3ed24bea925fe50d691a77fdda5d2c3ac4549cf8bc99228a9e698cd3db6281",
+      "linux": {
+        "amd64": "sha256:9f37820260354f2a9fe4fb9d50366383e289d9e55e32fcb6be9c3338b5af2940",
+        "arm64": "sha256:292438b258cd56e637355cd98492cc55a5ebd59e1c3407693128e228d41fc7b0"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-connector-sidecar:ced93ebd86c6-4.1",
+      "digest": "sha256:89a6189f08c7d64730e813cfb464a4404195123faace1442a69ef33959b55b49",
+      "linux": {
+        "amd64": "sha256:30fae7f4c546a08394e6062ed84b88fe70970863cda7c5434833667a1c1a8be1",
+        "arm64": "sha256:7ee6602604b997a65fedeabae4e06cf29d3145f81764f8bc34315b2715314d46"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-workload-init-container:ced93ebd86c6-4.1",
+      "digest": "sha256:494cb1b453a214fdae46f21d0f0e7f9a027c088919068ff6f2a7e3f3aaf5ee42",
+      "linux": {
+        "amd64": "sha256:0b4f69b24574afc567a952620a3ad4581f77cc94cb31aa1dae392d5afcd180ec",
+        "arm64": "sha256:580613b2251cf19587efc513304c44f1854fb5fbc7c88c1f2c4cc48e294c9922"
+      }
+    },
+    {
+      "image": "ghcr.io/cherragon/airbyte-db:ced93ebd86c6-4.1",
+      "digest": "sha256:001c751cd38525cadfd421d9e23c0b5cf07eabf7e5ff6c38edd93294356bf88f",
+      "linux": {
+        "amd64": "sha256:d1660af18a21392708d6527ca28947a1ec9e36decb342e27a6302474eb0a1fe9",
+        "arm64": "sha256:034d8a4f363e55794a051c8ace8a34e3cb3a2348f405425996497f2bda6f8335"
+      }
+    },
+    {
+      "image": "docker.io/airbyte/manifest-server:7.28.2",
+      "digest": "sha256:deec511b51c35f8bb304223b42f46b9cff67bd3b19f11e2f0e298f8dfaa0cd3a",
+      "linux": {
+        "amd64": "sha256:5e2db3ea4d46e4cc1e0c1978ef7559f72e499b74d322a914cbe1a9a5a0e7842f",
+        "arm64": "sha256:7474984ca6ad53771ce54cd0ab36de044cbffd49842d1b7af85679a80d2f7d5c"
+      }
+    },
+    {
+      "image": "docker.io/temporalio/server:1.30.8",
+      "digest": "sha256:54c59485b185ad787061f9a2ed72bd31c8efeae2d4144c61f22873df52c3c781",
+      "linux": {
+        "amd64": "sha256:68774a625753c480151acf0bd5df6b6e19f6e41947a0c350d1fae7e87429fdc2",
+        "arm64": "sha256:6ca0c73d747380c33f80ed8b2cc2dc126b757697b3b426314958d1ed314c5135"
+      }
+    },
+    {
+      "image": "docker.io/temporalio/admin-tools:1.30.8",
+      "digest": "sha256:22d417fd0d541da6b18486912a546b3203f516f0bf9f8b2f27611506fca2507c",
+      "linux": {
+        "amd64": "sha256:e7d005f554e5a9c4fb0329b5883812042c5a8e251cff587fe15b746281e64332",
+        "arm64": "sha256:6d00b9f363d9e9e55211d9d0ea4a193bb2064f0d8d6bff6d19ec48386096bb74"
+      }
+    },
+    {
+      "image": "docker.io/airbyte/minio:RELEASE.2023-11-20T22-40-07Z",
+      "digest": "sha256:fdae972eaf0e84c1305c2be0bf656bc05ba47c42bb39d9e7abbd022357ed1c02"
+    }
+  ]
+}
