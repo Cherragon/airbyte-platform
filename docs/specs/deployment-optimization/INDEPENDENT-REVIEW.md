@@ -11,7 +11,11 @@ VERIFICATION.md. Infra heads: #28 `52cee842982f8ff2d66dcfc7e9b46528077d07f6`,
 #29 `4d8cffac3aa5a5896d6f5b6c3b3639a07d4fceff`; both independently based on
 `f84060a6cf1bad64f4afd037f229d0deac8d21a5`. Their resource inventory additions
 touch the same end-of-file location; combine both sections in the final
-Infra integration candidate, without dropping either.
+Infra integration candidate, without dropping either. A qualification-only Infra branch
+`abr/cumulative-shared-qualification` was created at `93109dbecfee90dfb4f80af9a57f20cbef418b38` (both provisioning
+scripts and combined inventory, no PR merge). Its four changed paths were verified
+against the common base. Use this exact combination for preflight; it is not a
+qualified deployment.
 
 ## Source findings and corrections in this follow-up
 
@@ -73,5 +77,5 @@ approved dependencies and publish exact image/chart digests before admission.
 
 No G1–G5 acceptance, merge, deployment, spend, provisioning, migration, or
 retirement authorized by this record. Resolve existing development access,
-compose the two Infra patches, run the preflight and obtain actual baseline
+use the cumulative Infra qualification branch, run the preflight and obtain actual baseline
 before performing qualifying mutations against an approved isolated fixture.
