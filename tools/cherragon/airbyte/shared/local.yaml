@@ -9,7 +9,7 @@ global:
     s3:
       authenticationType: credentials
       region: us-east-1
-      endpoint: http://localstack:4566
+      endpoint: http://floci:4566
       pathStyleAccess: true
 temporal:
   database:

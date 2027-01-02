@@ -42,7 +42,7 @@ Qualification status and procedures are in [the deployment plan](../../../../doc
 |---|---|
 | Platform database | `airbyte-database`: DATABASE_USER, DATABASE_PASSWORD, CONFIG_DATABASE_REPLICA_USER, CONFIG_DATABASE_REPLICA_PASSWORD. Supply both replica keys even when using the primary fallback. |
 | Temporal database | `airbyte-temporal-database`: DATABASE_USER, DATABASE_PASSWORD unless explicitly configured. Pre-create both stores. |
-| Platform S3 | `airbyte-platform-storage`: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY |
+| Platform S3 | `airbyte-platform-storage`: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY. The `aws` profile has no such Secret, see below. |
 | Job S3 | `airbyte-job-storage` in jobs namespace: AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY. Scope to operations by platform containers there. |
 | Bootstrap auth | `airbyte-auth-bootstrap`: keys referenced by the rendered bootloader, with real or explicitly empty values as required for native generation. Separate from `airbyte-runtime-auth`, which is created/updated by bootloader with stable identities. Preserve the latter in migrations. |
 | Jobs data-plane auth | `airbyte-job-dataplane` in jobs namespace: configure the exact data-plane client keys used by the launcher. Deliver only the valid data-plane client ID/secret pair, for example by the site's secret manager after native bootstrap. Validate that the credentials match the registered Airbyte service account before admitting work. |
@@ -54,6 +54,14 @@ The jobs identity has token automount disabled and has no RoleBinding in the
 example. Egress policy is pod-wide. Verify real container mounts/environment,
 process namespace and native Account credential operation bounds with profiling
 disabled until its shared-process mode is explicitly reviewed.
+
+The `aws` profile sets `authenticationType: instanceProfile`. The server, worker,
+workload API and launcher then take temporary S3 credentials, including the
+session token, from the AWS role bound to their service account (for example EKS
+Pod Identity). `S3StorageConfigTest` covers this credential path. Give the cron,
+manifest server and Temporal a separate service account without a role. Job Pods
+always use `airbyte-job-storage`, because a role would also reach the connector
+container. A site without roles can select `credentials` and a `secretName`.
 
 For AWS, use a credential-free JDBC URL with `sslmode=verify-full` and approved
 PostgreSQL trust (for example `sslrootcert` with mounted CA or a qualified Java

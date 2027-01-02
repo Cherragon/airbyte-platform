@@ -89,8 +89,18 @@
   {{- $bucketNames = append $bucketNames $value }}
 {{- end }}
 {{- $s3 := $storage.s3 | default dict }}
-{{- if or (empty $s3.region) (empty $storage.secretName) $s3.accessKeyId $s3.secretAccessKey (ne ($s3.authenticationType | default "") "credentials") (empty .Values.workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME) (eq $storage.secretName .Values.workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME) }}
-  {{- fail "Set the S3 region and separate existing Secrets for platform and workload credentials" }}
+{{- $jobStorageSecret := .Values.workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME }}
+{{- if or (empty $s3.region) $s3.accessKeyId $s3.secretAccessKey (empty $jobStorageSecret) }}
+  {{- fail "Set the S3 region and an existing Secret for workload credentials" }}
+{{- end }}
+{{- /* A role reaches every container of a Pod, so job Pods keep their own Secret beside a third-party connector. */}}
+{{- $authentication := $s3.authenticationType | default "" }}
+{{- if eq $authentication "instanceProfile" }}
+  {{- if or (ne $profile "aws") $storage.secretName }}
+    {{- fail "Only the aws profile can use a platform role for S3, and then without a platform storage Secret" }}
+  {{- end }}
+{{- else if or (ne $authentication "credentials") (empty $storage.secretName) (eq $storage.secretName $jobStorageSecret) }}
+  {{- fail "Use separate existing Secrets for platform and workload S3 credentials" }}
 {{- end }}
 {{- if eq $profile "local" }}
   {{- if or (empty $s3.endpoint) (not $s3.pathStyleAccess) }}

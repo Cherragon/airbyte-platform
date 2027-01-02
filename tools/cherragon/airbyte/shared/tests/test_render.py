@@ -112,6 +112,7 @@ class SharedChart(unittest.TestCase):
                         env = pod_env(spec["containers"][0])
                         self.assertEqual("airbyte-job-storage", env["AIRBYTE_WORKLOAD_S3_SECRET_NAME"]["value"])
 
+                server_env = pod_env(deployments["server"]["spec"]["template"]["spec"]["containers"][0])
                 temporal = deployments["temporal"]["spec"]["template"]["spec"]
                 for container in [temporal["initContainers"][0], temporal["containers"][0]]:
                     env = pod_env(container)
@@ -120,15 +121,26 @@ class SharedChart(unittest.TestCase):
                     self.assertEqual("POSTGRES_SEEDS", env["POSTGRES_SEEDS"]["valueFrom"]["configMapKeyRef"]["key"])
                     self.assertIn("VISIBILITY_DBNAME", env)
                 if profile == "local":
-                    self.assertEqual("http://localstack:4566", config["AIRBYTE_S3_ENDPOINT"])
+                    self.assertEqual("http://floci:4566", config["AIRBYTE_S3_ENDPOINT"])
                     self.assertEqual("true", config["AIRBYTE_S3_PATH_STYLE_ACCESS"])
                     self.assertEqual("false", config["SQL_TLS_ENABLED"])
+                    self.assertEqual("airbyte-platform-storage", server_env["AWS_SECRET_ACCESS_KEY"]["valueFrom"]["secretKeyRef"]["name"])
                 else:
+                    self.assertEqual("instanceProfile", config["AWS_AUTHENTICATION_TYPE"])
+                    self.assertNotIn("AWS_ACCESS_KEY_ID", result.stdout)
+                    self.assertNotIn("airbyte-platform-storage", result.stdout)
                     self.assertIn("sslmode=verify-full", config["DATABASE_URL"])
                     self.assertEqual("temporal-pg.example.internal", config["POSTGRES_SEEDS"])
                     self.assertEqual("true", config["SQL_HOST_VERIFICATION"])
                     self.assertEqual("false", config["POSTGRES_TLS_DISABLE_HOST_VERIFICATION"])
                     self.assertEqual("db-ca", temporal["initContainers"][0]["volumeMounts"][0]["name"])
+
+    def test_job_pull_secrets_have_no_blank_or_repeated_name(self):
+        for flags in ([], ["--set", "global.jobs.kube.mainContainerImagePullSecret=registry-login"]):
+            result = render("local", "--set", "global.imagePullSecrets[0].name=registry-login", *flags)
+            self.assertEqual(0, result.returncode, result.stderr)
+            config = resources(result.stdout)["ConfigMap", "airbyte-airbyte-env"]["data"]
+            self.assertEqual("registry-login", config["JOB_KUBE_MAIN_CONTAINER_IMAGE_PULL_SECRET"])
 
     def test_native_job_resource_fallback(self):
         result = render(
@@ -204,6 +216,10 @@ class SharedChart(unittest.TestCase):
             ("aws", "global.database.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=verify-full&sslmode=require"),
             ("aws", "global.database.replica.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=require"),
             ("aws", "temporal.database.sqlHostVerification=false"),
+            ("local", "global.storage.s3.authenticationType=instanceProfile"),
+            ("aws", "global.storage.s3.authenticationType=credentials"),
+            ("aws", "global.storage.secretName=airbyte-platform-storage"),
+            ("aws", "workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME="),
         ]
         for profile, override in cases:
             with self.subTest(override=override):

@@ -1,17 +1,14 @@
 # One-hour shared development qualification window
 
 Status: prepared; not executed. No production deployment or merge.
-Use the feature branches `feature/airbyte-shared-infrastructure` in Platform
-(PR #27) and Infra (PR #30). Infra source at
-`d2634f0d50cbf3b1e9c0b34000c4e2bd88c876c2` incorporates the owner-selected
-AWS/Floci baseline `docs/k8-infrastructure-floci-plan` at
-`2c80b55de256bfb97eab2420f34707584f85a1e0`. Use its existing private EKS staging
-root (eu-west-2), native AWS object storage, shared PostgreSQL/Redpanda and
-Resonate, and operator-controlled plan/apply/teardown procedure. The owner
-reports prior AWS exercise and teardown; no independent live rerun is recorded.
-Complete the [Infra integration plan](https://github.com/Cherragon/cherragon-infra/blob/d2634f0d50cbf3b1e9c0b34000c4e2bd88c876c2/docs/plans/kubernetes-infrastructure/06-airbyte-shared-infrastructure.md),
-including staging enrollment, native S3/identity, Floci local profile and
-approved release installer compatibility, before cloud apply. Resolve the
+Use the Platform branch `feature/airbyte-shared-infrastructure` (PR #27) and the
+Infra baseline `docs/k8-infrastructure-floci-plan` with
+[Infra PR #32](https://github.com/Cherragon/cherragon-infra/pull/32), which adds
+the optional stores, buckets, identities and release checks for Airbyte. Use the
+existing private EKS staging root (eu-west-2), native AWS object storage, shared
+PostgreSQL/Redpanda and Resonate, and the operator-controlled plan, apply and
+teardown procedure. Follow the
+[staging Airbyte runbook](https://github.com/Cherragon/cherragon-infra/blob/claude/airbyte-shared-integration-50b995/cherragon/v1/kubernetes/environments/staging/AIRBYTE.md). Resolve the
 actual authorized non-production account, network, exact plan, Kubernetes
 context, state, approval and cost ceiling before apply.
 Do not modify the active Mac installation or create substitute production state.
@@ -74,11 +71,15 @@ credentials, token values or customer data in logs or artifacts.
 
 ## Evidence of preparing this window
 
-The feature-branch image workflow was amended to permit explicit manual
-qualification publication, retaining normal main-only release publication.
-YAML structure and shell block syntax passed local parsing; the amended
-workflow, Gradle, Helm, AWS plan and cluster have not been executed here.
-AWS IaC source is now identified in the owner-selected Infra branch. AWS CLI,
-Terraform, Helm, kubectl, Docker and authorized AWS credentials were not
-available in this workspace. A deployment-capable authorized
-environment is the remaining operator handoff.
+Recorded on 2 January 2027, before any AWS plan:
+
+- The staging account held no cluster, instance, volume, NAT gateway, address,
+  load balancer or bucket, except the Terraform state bucket and its key.
+- The Infra release checker accepted a render of this chart with the staging
+  values. All containers in it meet the `restricted` Pod Security level.
+- The chart's own Temporal 1.30.8 setup ran twice on a disposable PostgreSQL 19
+  with verified TLS and only the Temporal login. The server then started
+  workflows. With the staging pool sizes it held 20 connections.
+
+The image workflow has not published a qualification build yet. A full install,
+connector jobs and every AWS check are still open.

@@ -43,6 +43,20 @@ inventory before comparing live behavior.
 | Read-only registry lookups via `docker buildx imagetools inspect` | **PASS** for the published [comparator images](comparator-images.json), upstream Manifest Server/Temporal and MinIO fixture. These tags do not contain the new Kotlin changes. The installed artifact sets and chart test-hook image remain unverified. |
 | Gradle 9.4.1 `:oss:airbyte-commons-storage:check` | **BLOCKED before compilation**. The wrapper hostname was unreachable in the JVM. A manual distribution and explicit proxy reached Gradle configuration, which failed resolving `io.airbyte.gradle.jvm:0.79.0`. The Cloud proxy returned HTTP 403 for the required Airbyte artifact host. The allowlist confirmation did not complete; settings did not change. The private chart `via` generator was unavailable. Generator inputs and checked-in templates were edited together and verified by packaged render. |
 
+## Later checks, 2 January 2027
+
+These replace the blocked Gradle row above. They ran on a Mac with Docker, not on AWS.
+
+| Check | Result |
+|---|---|
+| `S3StorageConfigTest` with Gradle on JDK 21 | **PASS**. With blank keys the S3 client reads the credential address and token file that EKS Pod Identity provides, and signs with the session token. The test uses a local HTTP server, not the real agent. |
+| `EnvVarConfigBeanFactoryTest` with Gradle on JDK 21 | **PASS**. Job Pods get the workload storage Secret, not the platform one. |
+| Chart tests with strict lint and both profiles | **PASS**, 9 tests. The `aws` profile now uses a role for the platform and keeps a separate Secret for job Pods. |
+| Temporal 1.30.8 setup and server on a disposable PostgreSQL 19 | **PASS**. Verified TLS, only the Temporal login, setup repeated, workflows started. |
+
+Not covered: the Airbyte migrations on PostgreSQL 19, a full install, connector jobs,
+and the real Pod Identity agent.
+
 ## Live tests requiring a site
 
 `docker network inspect cherragon` returned “network cherragon not found”

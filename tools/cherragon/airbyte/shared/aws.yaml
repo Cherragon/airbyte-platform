@@ -3,8 +3,11 @@
 global:
   sharedInfrastructureProfile: aws
   storage:
+    # The platform, workload API and launcher take temporary credentials from the
+    # role of their service account. Job Pods still need airbyte-job-storage.
+    secretName: ""
     s3:
-      authenticationType: credentials
+      authenticationType: instanceProfile
       endpoint: ""
       pathStyleAccess: false
 temporal:
