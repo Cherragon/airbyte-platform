@@ -58,8 +58,9 @@ disabled until its shared-process mode is explicitly reviewed.
 The `aws` profile sets `authenticationType: instanceProfile`. The server, worker,
 workload API and launcher then take temporary S3 credentials, including the
 session token, from the AWS role bound to their service account (for example EKS
-Pod Identity). `S3StorageConfigTest` covers this credential path. Give the cron,
-manifest server and Temporal a separate service account without a role. Job Pods
+Pod Identity). `S3StorageConfigTest` covers this credential path. The cron,
+manifest server and Temporal use `airbyte-runtime`, an account without a role. The
+chart refuses an account that they share with a component that uses storage. Job Pods
 always use `airbyte-job-storage`, because a role would also reach the connector
 container. A site without roles can select `credentials` and a `secretName`.
 

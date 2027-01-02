@@ -43,7 +43,7 @@ verified reduction in rented/avoided hardware and actual billing.
 |---|---|---|
 | 00 | Source inventory, live preflight and baseline procedure | Operator must supply installed digests, exact release approvals, private IaC and an agreed baseline and SLO/RPO/RTO envelope. |
 | 01 | Scoped logical DB provisioning, external JDBC and separate Temporal config | DB operator: actual PG major compatibility, scoped policies/roles, migration and visibility/history roundtrip, pool budget and qualified PgBouncer route where present. |
-| 02 | Private LocalStack provisioning and native S3 endpoint/addressing/credential bindings | The storage tests now compile and pass, including session credentials. Validate exact private/AWS storage credentials, endpoint, deny policies and all native object operations. |
+| 02 | Private Floci provisioning and native S3 endpoint/addressing/credential bindings | The storage tests now compile and pass, including session credentials. Validate exact private/AWS storage credentials, endpoint, deny policies and all native object operations. |
 | 03 | Strict lint and both fixture renders, expected workloads/hooks and scoped access manifest | Operator: isolated fresh/repeated install, private routes, API/bearer auth, hook lifecycle, actual job identity, Account and Context integration. |
 | 04 | Scoped metric procedure and sanitized per-container inventory | Existing telemetry and fixture: measured requests, usage, GC, SLO and iterative role sizing. |
 | 05 | Source/manifest-backed retain decisions | Live recurring recovery, manifest and Temporal setup checks. Retain established components. |

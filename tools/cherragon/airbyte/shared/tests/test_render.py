@@ -129,6 +129,11 @@ class SharedChart(unittest.TestCase):
                     self.assertEqual("instanceProfile", config["AWS_AUTHENTICATION_TYPE"])
                     self.assertNotIn("AWS_ACCESS_KEY_ID", result.stdout)
                     self.assertNotIn("airbyte-platform-storage", result.stdout)
+                    accounts = {name: item["spec"]["template"]["spec"]["serviceAccountName"] for name, item in deployments.items()}
+                    self.assertEqual({
+                        "server": "airbyte-platform", "worker": "airbyte-platform", "workload-api-server": "airbyte-platform",
+                        "workload-launcher": "airbyte-launcher", "cron": "airbyte-runtime",
+                        "manifest-server": "airbyte-runtime", "temporal": "airbyte-runtime"}, accounts)
                     self.assertIn("sslmode=verify-full", config["DATABASE_URL"])
                     self.assertEqual("temporal-pg.example.internal", config["POSTGRES_SEEDS"])
                     self.assertEqual("true", config["SQL_HOST_VERIFICATION"])
@@ -220,6 +225,10 @@ class SharedChart(unittest.TestCase):
             ("aws", "global.storage.s3.authenticationType=credentials"),
             ("aws", "global.storage.secretName=airbyte-platform-storage"),
             ("aws", "workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME="),
+            ("aws", "cron.serviceAccountName="),
+            ("aws", "manifestServer.serviceAccountName=airbyte-platform"),
+            ("aws", "temporal.serviceAccountName=airbyte-platform"),
+            ("aws", "server.serviceAccountName=airbyte-runtime"),
         ]
         for profile, override in cases:
             with self.subTest(override=override):

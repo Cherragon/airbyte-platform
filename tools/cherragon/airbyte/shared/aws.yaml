@@ -10,7 +10,13 @@ global:
       authenticationType: instanceProfile
       endpoint: ""
       pathStyleAccess: false
+# These three need no S3 access, so they use an account without the storage role.
+cron:
+  serviceAccountName: airbyte-runtime
+manifestServer:
+  serviceAccountName: airbyte-runtime
 temporal:
+  serviceAccountName: airbyte-runtime
   database:
     tlsEnabled: true
     tlsDisableHostVerification: false

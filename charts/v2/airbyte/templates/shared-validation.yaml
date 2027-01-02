@@ -99,6 +99,15 @@
   {{- if or (ne $profile "aws") $storage.secretName }}
     {{- fail "Only the aws profile can use a platform role for S3, and then without a platform storage Secret" }}
   {{- end }}
+  {{- $storageAccounts := list .Values.workloadLauncher.serviceAccountName }}
+  {{- range $role := list "server" "worker" "workloadApiServer" }}
+    {{- $storageAccounts = append $storageAccounts ((get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName) }}
+  {{- end }}
+  {{- range $role := list "cron" "manifestServer" "temporal" }}
+    {{- if has ((get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName) $storageAccounts }}
+      {{- fail (printf "%s needs no S3 access, so it must not use a service account with the storage role" $role) }}
+    {{- end }}
+  {{- end }}
 {{- else if or (ne $authentication "credentials") (empty $storage.secretName) (eq $storage.secretName $jobStorageSecret) }}
   {{- fail "Use separate existing Secrets for platform and workload S3 credentials" }}
 {{- end }}
