@@ -376,7 +376,7 @@ database:
 
     - env: DATABASE_URL
       key: url
-      valueExp: (printf "jdbc:postgresql://%s:%d/%s" (include "airbyte.database.host" .) (int (include "airbyte.database.port" .)) (include "airbyte.database.name" .))
+      defaultValueExp: (printf "jdbc:postgresql://%s:%d/%s" (include "airbyte.database.host" .) (int (include "airbyte.database.port" .)) (include "airbyte.database.name" .))
 
     - env: DATABASE_USER
       key: user
@@ -494,15 +494,11 @@ jobs:
   config:
     - env: JOB_KUBE_SERVICEACCOUNT
       key: kube.serviceAccount
-      valueExp: .Values.global.serviceAccountName
+      defaultValueExp: .Values.global.serviceAccountName
 
-    # TODO: This may need to be conditional depending on whether we are running
-    # the control plane or the data plane.
     - env: JOB_KUBE_NAMESPACE
       key: kube.namespace
-      valueFrom: 
-        fieldRef:
-          fieldPath: metadata.namespace
+      defaultValueExp: (include \"airbyte.namespace\" .)
 
     - env: JOB_KUBE_LOCAL_VOLUME_ENABLED
       key: kube.localVolume.enabled
@@ -630,7 +626,7 @@ keycloak.database:
 
     - env: KEYCLOAK_DATABASE_URL
       key: url
-      valueExp: (printf "jdbc:postgresql://%s:%d/%s?currentSchema=keycloak" (include "airbyte.keycloak.database.host" .) (int (include "airbyte.keycloak.database.port" .)) (include "airbyte.keycloak.database.name" .))
+      defaultValueExp: (printf "jdbc:postgresql://%s:%d/%s?currentSchema=keycloak" (include "airbyte.keycloak.database.host" .) (int (include "airbyte.keycloak.database.port" .)) (include "airbyte.keycloak.database.name" .))
 
 keycloak.admin.user:
   keyBasePath: keycloak
@@ -1067,6 +1063,18 @@ storage:
       discriminatorOpts: 
         - s3
 
+    - env: AIRBYTE_S3_ENDPOINT
+      key: s3.endpoint
+      defaultValue: ""
+      discriminatorOpts:
+        - s3
+
+    - env: AIRBYTE_S3_PATH_STYLE_ACCESS
+      key: s3.pathStyleAccess
+      defaultValue: false
+      discriminatorOpts:
+        - s3
+
     - env: AWS_AUTHENTICATION_TYPE
       key: s3.authenticationType
       defaultValue: credentials
@@ -1078,12 +1086,14 @@ storage:
       discriminatorOpts:
         - s3
       sensitive: true
+      includeIf: (ne (include \"airbyte.storage.s3.authenticationType\" .) \"instanceProfile\")
 
     - env: AWS_SECRET_ACCESS_KEY
       key: s3.secretAccessKey
       discriminatorOpts:
         - s3
       sensitive: true
+      includeIf: (ne (include \"airbyte.storage.s3.authenticationType\" .) \"instanceProfile\")
 
     - env: AZURE_STORAGE_CONNECTION_STRING
       key: azure.connectionString
@@ -1247,39 +1257,39 @@ temporal.database:
 
     - env: POSTGRES_SEEDS
       key: host
-      refKey: DATABASE_HOST
+      defaultValueExp: (include \"airbyte.database.host\" .)
 
     - env: DB_PORT
       key: port
-      refKey: DATABASE_PORT
+      defaultValueExp: (include \"airbyte.database.port\" .)
 
     - env: POSTGRES_USER
       key: user
       refKeyExp: (include "airbyte.database.user.secretKey" .)
       sensitive: true
-      secretRef: airbyte.database.secretName
+      secretRef: airbyte.temporal.database.secretName
 
     - env: POSTGRES_PWD
       key: password
       refKeyExp: (include "airbyte.database.password.secretKey" .)
       sensitive: true
-      secretRef: airbyte.database.secretName
+      secretRef: airbyte.temporal.database.secretName
 
     - env: POSTGRES_TLS_ENABLED
       key: tlsEnabled
-      valueExp: ternary "true" "false" (eq .Values.global.database.type "external")
+      valueExp: dig "tlsEnabled" (eq .Values.global.database.type "external") .Values.temporal.database
 
     - env: POSTGRES_TLS_DISABLE_HOST_VERIFICATION
       key: tlsDisableHostVerification
-      valueExp: ternary "true" "false" (eq .Values.global.database.type "external")
+      valueExp: dig "tlsDisableHostVerification" (eq .Values.global.database.type "external") .Values.temporal.database
 
     - env: SQL_TLS_ENABLED
       key: sqlTlsEnabled
-      valueExp: ternary "true" "false" (eq .Values.global.database.type "external")
+      valueExp: dig "sqlTlsEnabled" (eq .Values.global.database.type "external") .Values.temporal.database
 
-    - env: SQL_TLS_DISABLE_HOST_VERIFICATION
-      key: sqlTlsDisableHostVerification
-      valueExp: ternary "true" "false" (eq .Values.global.database.type "external")
+    - env: SQL_HOST_VERIFICATION
+      key: sqlHostVerification
+      valueExp: dig "sqlHostVerification" false .Values.temporal.database
 
 temporal.sdk:
   config:

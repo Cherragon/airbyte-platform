@@ -1,0 +1,25 @@
+# Unusable fixture coordinates for an offline render. Do not install.
+global:
+  database:
+    host: pg.example.internal
+    port: 5432
+    name: airbyte
+    url: jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=verify-full
+  storage:
+    s3:
+      region: us-east-2
+temporal:
+  database:
+    host: temporal-pg.example.internal
+    port: "5432"
+  extraEnv:
+    - {name: DBNAME, value: temporal}
+    - {name: VISIBILITY_DBNAME, value: temporal_visibility}
+    - {name: SKIP_DB_CREATE, value: "true"}
+    - {name: SQL_CA, value: /etc/airbyte/db-ca/ca.pem}
+    - {name: SQL_HOST_NAME, value: temporal-pg.example.internal}
+  extraVolumeMounts:
+    - {name: db-ca, mountPath: /etc/airbyte/db-ca, readOnly: true}
+  extraVolumes:
+    - name: db-ca
+      configMap: {name: temporal-db-ca}

@@ -1,6 +1,8 @@
 # Publishes Cherragon's ten platform images to ghcr.io, for amd64 and arm64.
 #
-# - Only a person starts it, and only from main: Actions > Cherragon images > Run workflow.
+# - Release publication: a person starts it from main: Actions > Cherragon images > Run workflow.
+# - ABR qualification publication: manually select feature/airbyte-shared-infrastructure
+#   and opt in to qualification_candidate; publish only a unique qualification-tagged build.
 # - A pull request that changes the build gets the same build without the push.
 # - Every run has its own tag, so a published tag never changes.
 
@@ -8,6 +10,12 @@ name: Cherragon images
 
 on:
   workflow_dispatch:
+    inputs:
+      qualification_candidate:
+        description: 'Publish a test-only ABR feature-branch image set after focused verification'
+        type: boolean
+        default: false
+        required: false
   pull_request:
     paths:
       - ".github/workflows/cherragon-images.yml"
@@ -23,7 +31,10 @@ concurrency:
 
 jobs:
   images:
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.qualification_candidate) ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/airbyte-shared-infrastructure' && inputs.qualification_candidate)
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -35,7 +46,12 @@ jobs:
           persist-credentials: false
 
       - name: Name this build
-        run: echo "TAG=${GITHUB_SHA::12}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
+        env:
+          QUALIFICATION: ${{ github.event_name == 'workflow_dispatch' && inputs.qualification_candidate }}
+        run: |
+          prefix=""
+          if [ "$QUALIFICATION" = "true" ]; then prefix="qualification-"; fi
+          echo "TAG=${prefix}${GITHUB_SHA::12}-${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_ENV"
 
       - name: Free disk space
         run: |
@@ -46,6 +62,32 @@ jobs:
         with:
           distribution: corretto
           java-version: "21"
+
+      - name: Install Helm for ABR qualification
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification_candidate
+        uses: azure/setup-helm@b9e51907a09c216f16ebe8536097933489208112 # v4.3.0
+        with:
+          version: 'v3.18.6'
+
+      - name: Verify shared deployment chart
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification_candidate
+        run: |
+          python3 -m venv "$RUNNER_TEMP/abr-venv"
+          "$RUNNER_TEMP/abr-venv/bin/python" -m pip install PyYAML==6.0.2
+          chart_dir="$RUNNER_TEMP/abr-chart"
+          mkdir -p "$chart_dir"
+          helm package charts/v2/airbyte --destination "$chart_dir"
+          charts=("$chart_dir"/*.tgz)
+          test "${#charts[@]}" -eq 1
+          (cd "$chart_dir" && sha256sum ./*.tgz > SHA256SUMS && cat SHA256SUMS)
+          AIRBYTE_TEST_CHART="${charts[0]}" "$RUNNER_TEMP/abr-venv/bin/python" -m unittest discover -s tools/cherragon/airbyte/shared/tests -v
+
+      - name: Verify shared storage and job credential bindings
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification_candidate
+        run: |
+          ./gradlew --no-scan --no-daemon --max-workers=3 -Dorg.gradle.jvmargs="-Xmx6g -Xss4m" \
+            :oss:airbyte-commons-storage:test --tests 'io.airbyte.commons.storage.S3StorageConfigTest' \
+            :oss:airbyte-workload-launcher:test --tests 'config.EnvVarConfigBeanFactoryTest'
 
       # Compiling needs Docker as well: jOOQ reads the schema from a PostgreSQL container.
       - name: Build the applications
@@ -77,7 +119,10 @@ jobs:
           trap 'docker logout ghcr.io' EXIT
           REVISION="$GITHUB_SHA" docker buildx bake --file tools/cherragon/images.hcl --push --metadata-file images.json
           {
-            echo "Set these in Cherragon Contexts to install this build:"
+            echo "Use this exact immutable build only in its approved environment:"
+            if [[ "$TAG" == qualification-* ]]; then
+              echo "**Qualification-only candidate: not approved for production.**"
+            fi
             echo
             echo '```'
             echo "AIRBYTE_IMAGE_REGISTRY=ghcr.io/cherragon"
@@ -88,3 +133,17 @@ jobs:
             echo "|---|---|"
             jq -r 'to_entries[] | select(.value | type == "object" and has("image.name")) | "| \(.value["image.name"]) | \(.value["containerimage.digest"]) |"' images.json
           } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$TAG" == qualification-* ]]; then
+            cp images.json "$RUNNER_TEMP/abr-chart/images.json"
+            printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/abr-chart/source-sha.txt"
+            printf '%s\n' "$TAG" > "$RUNNER_TEMP/abr-chart/image-tag.txt"
+          fi
+
+      - name: Retain exact qualification chart and image receipt
+        if: github.event_name == 'workflow_dispatch' && inputs.qualification_candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: abr-qualification-${{ env.TAG }}
+          path: ${{ runner.temp }}/abr-chart/
+          if-no-files-found: error
+          retention-days: 7

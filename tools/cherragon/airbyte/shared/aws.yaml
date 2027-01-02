@@ -1,0 +1,27 @@
+# Set actual private database routes, names, CA mounts, storage names/region,
+# and an approved scoped credential delivery mechanism in the site overlay.
+global:
+  sharedInfrastructureProfile: aws
+  storage:
+    # The platform, workload API and launcher take temporary credentials from the
+    # role of their service account. Job Pods still need airbyte-job-storage.
+    secretName: ""
+    s3:
+      authenticationType: instanceProfile
+      endpoint: ""
+      pathStyleAccess: false
+# These three need no S3 access, so they use an account without the storage role.
+cron:
+  serviceAccountName: airbyte-runtime
+manifestServer:
+  serviceAccountName: airbyte-runtime
+temporal:
+  serviceAccountName: airbyte-runtime
+  database:
+    tlsEnabled: true
+    tlsDisableHostVerification: false
+    sqlTlsEnabled: true
+    sqlHostVerification: true
+  # Preserve SKIP_DB_CREATE when adding site DB names and TLS settings.
+  extraEnv:
+    - {name: SKIP_DB_CREATE, value: "true"}

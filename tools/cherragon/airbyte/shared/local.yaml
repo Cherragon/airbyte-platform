@@ -1,0 +1,26 @@
+# Operator confirms these dev service addresses from the existing cluster.
+global:
+  sharedInfrastructureProfile: local
+  database:
+    host: postgres
+    port: 5432
+    name: cherragon_airbyte_db
+  storage:
+    s3:
+      authenticationType: credentials
+      region: us-east-1
+      endpoint: http://floci:4566
+      pathStyleAccess: true
+temporal:
+  database:
+    host: postgres
+    port: "5432"
+    tlsEnabled: false
+    tlsDisableHostVerification: false
+    sqlTlsEnabled: false
+    sqlHostVerification: false
+  # Preserve these entries if the site overlay also sets extraEnv.
+  extraEnv:
+    - {name: DBNAME, value: cherragon_airbyte_temporal_db}
+    - {name: VISIBILITY_DBNAME, value: cherragon_airbyte_temporal_visibility_db}
+    - {name: SKIP_DB_CREATE, value: "true"}

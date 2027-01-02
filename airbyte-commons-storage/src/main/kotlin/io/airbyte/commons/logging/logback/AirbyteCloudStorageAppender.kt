@@ -107,6 +107,8 @@ internal fun buildStorageClient(
             accessKey = storageConfig[EnvVar.AWS_ACCESS_KEY_ID]!!,
             secretAccessKey = storageConfig[EnvVar.AWS_SECRET_ACCESS_KEY]!!,
             region = storageConfig[EnvVar.AWS_DEFAULT_REGION]!!,
+            endpoint = storageConfig[EnvVar.AIRBYTE_S3_ENDPOINT].orEmpty(),
+            pathStyleAccess = storageConfig[EnvVar.AIRBYTE_S3_PATH_STYLE_ACCESS].toBoolean(),
           ),
         type = documentType,
       )
@@ -142,4 +144,6 @@ private fun buildStorageConfig(): Map<EnvVar, String> =
     EnvVar.AWS_SECRET_ACCESS_KEY to EnvVar.AWS_SECRET_ACCESS_KEY.fetchNotNull(),
     EnvVar.AWS_DEFAULT_REGION to EnvVar.AWS_DEFAULT_REGION.fetchNotNull(),
     EnvVar.MINIO_ENDPOINT to EnvVar.MINIO_ENDPOINT.fetchNotNull(),
+    EnvVar.AIRBYTE_S3_ENDPOINT to EnvVar.AIRBYTE_S3_ENDPOINT.fetchNotNull(),
+    EnvVar.AIRBYTE_S3_PATH_STYLE_ACCESS to EnvVar.AIRBYTE_S3_PATH_STYLE_ACCESS.fetchNotNull(),
   )

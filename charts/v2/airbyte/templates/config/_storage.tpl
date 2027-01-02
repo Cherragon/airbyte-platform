@@ -143,6 +143,42 @@ Renders the storage.s3.region environment variable
 {{- end }}
 
 {{/*
+Renders the global.storage.s3.endpoint value
+*/}}
+{{- define "airbyte.storage.s3.endpoint" }}
+    {{- .Values.global.storage.s3.endpoint | default "" }}
+{{- end }}
+
+{{/*
+Renders the storage.s3.endpoint environment variable
+*/}}
+{{- define "airbyte.storage.s3.endpoint.env" }}
+- name: AIRBYTE_S3_ENDPOINT
+  valueFrom:
+    configMapKeyRef:
+      name: {{ .Release.Name }}-airbyte-env
+      key: AIRBYTE_S3_ENDPOINT
+{{- end }}
+
+{{/*
+Renders the global.storage.s3.pathStyleAccess value
+*/}}
+{{- define "airbyte.storage.s3.pathStyleAccess" }}
+    {{- .Values.global.storage.s3.pathStyleAccess | default false }}
+{{- end }}
+
+{{/*
+Renders the storage.s3.pathStyleAccess environment variable
+*/}}
+{{- define "airbyte.storage.s3.pathStyleAccess.env" }}
+- name: AIRBYTE_S3_PATH_STYLE_ACCESS
+  valueFrom:
+    configMapKeyRef:
+      name: {{ .Release.Name }}-airbyte-env
+      key: AIRBYTE_S3_PATH_STYLE_ACCESS
+{{- end }}
+
+{{/*
 Renders the global.storage.s3.authenticationType value
 */}}
 {{- define "airbyte.storage.s3.authenticationType" }}
@@ -417,9 +453,13 @@ Renders the set of all storage environment variables
 
 {{- if eq $opt "s3" }}
 {{- include "airbyte.storage.s3.region.env" . }}
+{{- include "airbyte.storage.s3.pathStyleAccess.env" . }}
+{{- include "airbyte.storage.s3.endpoint.env" . }}
 {{- include "airbyte.storage.s3.authenticationType.env" . }}
+{{- if ne (include "airbyte.storage.s3.authenticationType" .) "instanceProfile" }}
 {{- include "airbyte.storage.s3.accessKeyId.env" . }}
 {{- include "airbyte.storage.s3.secretAccessKey.env" . }}
+{{- end }}
 {{- end }}
 
 {{- if eq $opt "local" }}
@@ -454,6 +494,8 @@ S3_PATH_STYLE_ACCESS: {{ include "airbyte.storage.minio.s3PathStyleAccess" . | q
 
 {{- if eq $opt "s3" }}
 AWS_DEFAULT_REGION: {{ include "airbyte.storage.s3.region" . | quote }}
+AIRBYTE_S3_PATH_STYLE_ACCESS: {{ include "airbyte.storage.s3.pathStyleAccess" . | quote }}
+AIRBYTE_S3_ENDPOINT: {{ include "airbyte.storage.s3.endpoint" . | quote }}
 AWS_AUTHENTICATION_TYPE: {{ include "airbyte.storage.s3.authenticationType" . | quote }}
 {{- end }}
 
@@ -482,8 +524,10 @@ AWS_SECRET_ACCESS_KEY: {{ include "airbyte.storage.minio.secretAccessKey" . | qu
 {{- end }}
 
 {{- if eq $opt "s3" }}
+{{- if ne (include "airbyte.storage.s3.authenticationType" .) "instanceProfile" }}
 AWS_ACCESS_KEY_ID: {{ include "airbyte.storage.s3.accessKeyId" . | quote }}
 AWS_SECRET_ACCESS_KEY: {{ include "airbyte.storage.s3.secretAccessKey" . | quote }}
+{{- end }}
 {{- end }}
 
 {{- if eq $opt "local" }}

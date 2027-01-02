@@ -53,6 +53,8 @@ class ProfilerContainerFactory(
         "MINIO_ENDPOINT",
         "AWS_SECRET_ACCESS_KEY",
         "AWS_DEFAULT_REGION",
+        "AIRBYTE_S3_ENDPOINT",
+        "AIRBYTE_S3_PATH_STYLE_ACCESS",
       )
   }
 

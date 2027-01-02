@@ -92,6 +92,8 @@ spec:
             setup() {
               db="$1"; schema="$2"
               set -- --plugin "$DB" --ep "$POSTGRES_SEEDS" -u "$POSTGRES_USER" -p "$DB_PORT" --db "$db" --tls="${POSTGRES_TLS_ENABLED:-false}" --tls-disable-host-verification="${POSTGRES_TLS_DISABLE_HOST_VERIFICATION:-false}"
+              if [ -n "${SQL_CA:-}" ]; then set -- "$@" --tls-ca-file "$SQL_CA"; fi
+              if [ -n "${SQL_HOST_NAME:-}" ]; then set -- "$@" --tls-server-name "$SQL_HOST_NAME"; fi
               if [ "$db" != "$POSTGRES_USER" ] && [ "${SKIP_DB_CREATE:-false}" != "true" ]; then
                 temporal-sql-tool "$@" create
               fi
@@ -102,6 +104,9 @@ spec:
             setup "${VISIBILITY_DBNAME:-temporal_visibility}" visibility
         {{- if .Values.temporal.containerSecurityContext }}
         securityContext: {{- toYaml .Values.temporal.containerSecurityContext | nindent 10 }}
+        {{- end }}
+        {{- if .Values.temporal.extraVolumeMounts }}
+        volumeMounts: {{- toYaml .Values.temporal.extraVolumeMounts | nindent 10 }}
         {{- end }}
         {{- if .Values.temporal.adminTools.resources }}
         resources: {{- toYaml .Values.temporal.adminTools.resources | nindent 10 }}

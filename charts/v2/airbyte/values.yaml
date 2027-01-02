@@ -151,6 +151,13 @@ global:
     # -- The database port
     port:
 
+    # -- Optional JDBC URL with connection options. Never put credentials in this URL.
+    url: ""
+
+    # -- Optional JDBC URL that only the bootloader uses. Flyway holds a session lock while it migrates,
+    # so a route through a transaction-mode pooler needs a session-mode route here.
+    migrationUrl: ""
+
     # -- The database name
     name: ""
 
@@ -203,6 +210,8 @@ global:
     # S3
     #s3:
     #  region: "" ## e.g. us-east-1
+    #  endpoint: "" ## optional private S3-compatible service
+    #  pathStyleAccess: false
     #  authenticationType: credentials ## Use "credentials" or "instanceProfile"
     #  accessKeyId: ""
     #  secretAccessKey: ""
@@ -268,6 +277,10 @@ global:
     waitBetweenSyncResultsQueriesSeconds:
 
   workloads:
+    # -- Apply an operator-qualified ResourceQuota to the dedicated jobs namespace.
+    namespaceQuota:
+      enabled: false
+      hard: {}
     secretName: ""
     namespace: jobs
 
@@ -1829,6 +1842,13 @@ temporal:
 
   database:
     engine: postgres12
+    # -- If set, use this existing Secret for Temporal instead of the platform DB Secret.
+    secretName: ""
+    # Set these explicitly for a private endpoint with verified TLS.
+    # tlsEnabled: true
+    # tlsDisableHostVerification: false
+    # sqlTlsEnabled: true
+    # sqlHostVerification: true
     host: ""
     port: ""
     user: ""

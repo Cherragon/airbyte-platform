@@ -1,0 +1,164 @@
+{{- $profile := .Values.global.sharedInfrastructureProfile | default "" }}
+{{- if $profile }}
+{{- if not (has $profile (list "local" "aws")) }}
+  {{- fail "global.sharedInfrastructureProfile must be local or aws" }}
+{{- end }}
+{{- $database := .Values.global.database }}
+{{- $storage := .Values.global.storage }}
+{{- $temporal := .Values.temporal.database }}
+{{- if or .Values.postgresql.enabled .Values.minio.enabled (ne $database.type "external") (ne $storage.type "s3") }}
+  {{- fail "Shared infrastructure requires external PostgreSQL and S3 and disables the bundled stores" }}
+{{- end }}
+{{- if or (ne .Values.global.edition "community") (ne (include "airbyte.cluster.type" .) "hybrid") (not .Values.global.auth.enabled) }}
+  {{- fail "Shared infrastructure requires the authorized community/hybrid deployment" }}
+{{- end }}
+{{- if or (not .Values.server.enabled) (not .Values.worker.enabled) (not .Values.cron.enabled) (not .Values.manifestServer.enabled) (not .Values.workloadApiServer.enabled) (not .Values.workloadLauncher.enabled) (not .Values.temporal.enabled) (not .Values.temporal.autoSetup) (not .Values.airbyteBootloader.enabled) }}
+  {{- fail "Shared infrastructure requires the warm platform, Temporal setup and bootloader" }}
+{{- end }}
+{{- if or (eq (include "airbyte.temporal.cloud.enabled" .) "true") (eq (include "airbyte.database.cloudSqlProxy.enabled" .) "true") }}
+  {{- fail "Shared infrastructure requires the local Temporal service and explicit PostgreSQL routes" }}
+{{- end }}
+{{- range $role := list "server" "worker" "cron" "manifestServer" "workloadApiServer" "workloadLauncher" "temporal" }}
+  {{- if lt (int (get $.Values $role).replicaCount) 1 }}
+    {{- fail (printf "Shared infrastructure requires at least one warm %s replica" $role) }}
+  {{- end }}
+{{- end }}
+{{- if .Values.global.local }}
+  {{- fail "Shared profiles require operator-provided workload Secrets instead of generated local Secrets" }}
+{{- end }}
+{{- if or .Values.serviceAccount.create (empty .Values.global.serviceAccountName) (empty .Values.global.jobs.kube.serviceAccount) (empty .Values.workloadLauncher.serviceAccountName) (empty .Values.airbyteBootloader.serviceAccountName) }}
+  {{- fail "Shared infrastructure requires pre-provisioned component and job service accounts" }}
+{{- end }}
+{{- $accounts := list .Values.global.serviceAccountName .Values.workloadLauncher.serviceAccountName .Values.airbyteBootloader.serviceAccountName .Values.global.jobs.kube.serviceAccount }}
+{{- if or (has "" $accounts) (has "default" $accounts) (has "airbyte-admin" $accounts) (ne (len (uniq $accounts)) 4) }}
+  {{- fail "Shared platform, bootloader, launcher and job identities must be explicit and distinct" }}
+{{- end }}
+{{- range $role := list "server" "worker" "cron" "manifestServer" "workloadApiServer" "temporal" }}
+  {{- $account := (get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName }}
+  {{- if has $account (list "default" "airbyte-admin" $.Values.workloadLauncher.serviceAccountName $.Values.airbyteBootloader.serviceAccountName $.Values.global.jobs.kube.serviceAccount) }}
+    {{- fail (printf "%s must not share a privileged bootstrap/launcher or job identity" $role) }}
+  {{- end }}
+{{- end }}
+{{- $jobAccount := .Values.global.jobs.kube.serviceAccount }}
+{{- if or (has $jobAccount (list "default" "airbyte-admin" .Values.global.serviceAccountName .Values.workloadLauncher.serviceAccountName .Values.airbyteBootloader.serviceAccountName)) (eq (include "airbyte.jobs.kube.namespace" .) (include "airbyte.namespace" .)) }}
+  {{- fail "Job account and namespace must be separate from the platform" }}
+{{- end }}
+{{- if or (empty $database.host) (empty $database.name) (empty $database.secretName) (empty $temporal.host) (empty $temporal.port) (empty $temporal.secretName) (eq $database.secretName $temporal.secretName) }}
+  {{- fail "Set explicit external database coordinates and separate existing database Secrets" }}
+{{- end }}
+{{- if or $database.user $database.password (dig "replica" "user" "" $database) (dig "replica" "password" "" $database) $temporal.user $temporal.password }}
+  {{- fail "Database credentials must come from existing Secrets" }}
+{{- end }}
+{{- if or (empty .Values.global.auth.secretName) (eq .Values.global.auth.secretName .Values.global.auth.managedSecretName) (empty .Values.global.auth.managedSecretName) }}
+  {{- fail "Use separate bootstrap and managed authentication Secrets" }}
+{{- end }}
+{{- if or .Values.global.auth.instanceAdmin.password .Values.global.auth.instanceAdmin.clientSecret .Values.global.auth.security.jwtSignatureSecret }}
+  {{- fail "Put bootstrap credentials in the existing authentication Secret" }}
+{{- end }}
+{{- $dataPlane := .Values.workloadLauncher.dataPlane }}
+{{- if or (empty $dataPlane.clientIdSecretName) (empty $dataPlane.clientSecretSecretName) $dataPlane.clientId $dataPlane.clientSecret (eq $dataPlane.clientIdSecretName .Values.global.auth.managedSecretName) (eq $dataPlane.clientSecretSecretName .Values.global.auth.managedSecretName) }}
+  {{- fail "Use explicit job-namespace data-plane credential Secret references, not platform auth or inline credentials" }}
+{{- end }}
+{{- $protected := list "API_AUTHORIZATION_ENABLED" "MICRONAUT_SECURITY_ENABLED" "AB_KUBERNETES_SECRET_NAME" "DATAPLANE_CLIENT_ID" "DATAPLANE_CLIENT_SECRET" "DATAPLANE_CLIENT_ID_SECRET_NAME" "DATAPLANE_CLIENT_ID_SECRET_KEY" "DATAPLANE_CLIENT_SECRET_SECRET_NAME" "DATAPLANE_CLIENT_SECRET_SECRET_KEY" "JOB_KUBE_NAMESPACE" "JOB_KUBE_SERVICEACCOUNT" "STORAGE_TYPE" "STORAGE_BUCKET_LOG" "STORAGE_BUCKET_AUDIT_LOGGING" "STORAGE_BUCKET_STATE" "STORAGE_BUCKET_WORKLOAD_OUTPUT" "STORAGE_BUCKET_ACTIVITY_PAYLOAD" "AWS_DEFAULT_REGION" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "AWS_AUTHENTICATION_TYPE" "AIRBYTE_S3_ENDPOINT" "AIRBYTE_S3_PATH_STYLE_ACCESS" "DATABASE_HOST" "DATABASE_PORT" "DATABASE_DB" "DATABASE_URL" "DATABASE_USER" "DATABASE_PASSWORD" "CONFIG_DATABASE_REPLICA_URL" "CONFIG_DATABASE_REPLICA_USER" "CONFIG_DATABASE_REPLICA_PASSWORD" "POSTGRES_SEEDS" "POSTGRES_USER" "POSTGRES_PWD" "DB_PORT" "POSTGRES_TLS_ENABLED" "POSTGRES_TLS_DISABLE_HOST_VERIFICATION" "SQL_TLS_ENABLED" "SQL_HOST_VERIFICATION" "VISIBILITY_POSTGRES_SEEDS" "VISIBILITY_DB_PORT" "VISIBILITY_POSTGRES_USER" "VISIBILITY_POSTGRES_PWD" "SKIP_SCHEMA_SETUP" "DB" "AUTO_SETUP" "TEMPORAL_HOST" }}
+{{- $temporalExtraOnly := list "DBNAME" "VISIBILITY_DBNAME" "SKIP_DB_CREATE" "SQL_HOST_NAME" "SQL_CA" }}
+{{- $jobStorageKey := "AIRBYTE_WORKLOAD_S3_SECRET_NAME" }}
+{{- range $role := list "global" "server" "worker" "cron" "manifestServer" "workloadApiServer" "workloadLauncher" "temporal" "airbyteBootloader" }}
+  {{- $component := get $.Values $role }}
+  {{- range $key := keys ($component.env_vars | default dict) ($component.secrets | default dict) }}
+    {{- if or (has $key $protected) (has $key $temporalExtraOnly) (and (eq $key $jobStorageKey) (or (ne $role "workloadLauncher") (hasKey ($component.secrets | default dict) $key))) }}
+      {{- fail (printf "Set %s through native shared profile values, not environment or Secret overrides" $key) }}
+    {{- end }}
+  {{- end }}
+  {{- range $component.extraEnv }}
+    {{- if or (has .name $protected) (and (has .name $temporalExtraOnly) (ne $role "temporal")) (eq .name $jobStorageKey) }}
+      {{- fail (printf "Set %s through native shared profile values, not extraEnv" .name) }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $databaseUrls := list (include "airbyte.database.url" .) (include "airbyte.database.replica.url" .) }}
+{{- with $database.migrationUrl }}
+  {{- $databaseUrls = append $databaseUrls . }}
+{{- end }}
+{{- range $url := $databaseUrls }}
+  {{- if or (not (hasPrefix "jdbc:postgresql://" $url)) (regexMatch "(?i)[?&](user|password|sslhostnameverifier)=" $url) (contains "@" $url) }}
+    {{- fail "Use credential-free PostgreSQL URLs with native hostname verification" }}
+  {{- end }}
+{{- end }}
+{{- $bucketNames := list }}
+{{- range $key := list "log" "auditLogging" "state" "workloadOutput" "activityPayload" }}
+  {{- $value := get $storage.bucket $key }}
+  {{- if or (not $value) (has $value (list "airbyte-bucket" "airbyte-storage")) (has $value $bucketNames) }}
+    {{- fail "Set five distinct, installation-scoped internal S3 bucket names" }}
+  {{- end }}
+  {{- $bucketNames = append $bucketNames $value }}
+{{- end }}
+{{- $s3 := $storage.s3 | default dict }}
+{{- $jobStorageSecret := .Values.workloadLauncher.env_vars.AIRBYTE_WORKLOAD_S3_SECRET_NAME }}
+{{- if or (empty $s3.region) $s3.accessKeyId $s3.secretAccessKey (empty $jobStorageSecret) }}
+  {{- fail "Set the S3 region and an existing Secret for workload credentials" }}
+{{- end }}
+{{- /* A role reaches every container of a Pod, so job Pods keep their own Secret beside a third-party connector. */}}
+{{- $authentication := $s3.authenticationType | default "" }}
+{{- if eq $authentication "instanceProfile" }}
+  {{- if or (ne $profile "aws") $storage.secretName }}
+    {{- fail "Only the aws profile can use a platform role for S3, and then without a platform storage Secret" }}
+  {{- end }}
+  {{- $storageAccounts := list .Values.workloadLauncher.serviceAccountName }}
+  {{- range $role := list "server" "worker" "workloadApiServer" }}
+    {{- $storageAccounts = append $storageAccounts ((get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName) }}
+  {{- end }}
+  {{- range $role := list "cron" "manifestServer" "temporal" }}
+    {{- if has ((get $.Values $role).serviceAccountName | default $.Values.global.serviceAccountName) $storageAccounts }}
+      {{- fail (printf "%s needs no S3 access, so it must not use a service account with the storage role" $role) }}
+    {{- end }}
+  {{- end }}
+{{- else if or (ne $authentication "credentials") (empty $storage.secretName) (eq $storage.secretName $jobStorageSecret) }}
+  {{- fail "Use separate existing Secrets for platform and workload S3 credentials" }}
+{{- end }}
+{{- if eq $profile "local" }}
+  {{- if or (empty $s3.endpoint) (not $s3.pathStyleAccess) }}
+    {{- fail "Local shared S3 requires an explicit private endpoint and path-style addressing" }}
+  {{- end }}
+{{- else }}
+  {{- if or (not (regexMatch "[?&]sslmode=verify-full(&|$)" ($database.url | default ""))) (ne (include "airbyte.temporal.database.tlsEnabled" .) "true") (ne (include "airbyte.temporal.database.tlsDisableHostVerification" .) "false") (ne (include "airbyte.temporal.database.sqlTlsEnabled" .) "true") (ne (include "airbyte.temporal.database.sqlHostVerification" .) "true") $s3.endpoint }}
+    {{- fail "AWS profile requires verified database TLS and the native AWS S3 endpoint" }}
+  {{- end }}
+{{- end }}
+{{- if eq $profile "aws" }}
+  {{- $expected := printf "jdbc:postgresql://%s:%s/%s?" $database.host (include "airbyte.database.port" .) $database.name }}
+  {{- if not (hasPrefix $expected ($database.url | default "")) }}
+    {{- fail "The platform JDBC URL must match the specified host, port and database" }}
+  {{- end }}
+  {{- $server := printf "jdbc:postgresql://%s:%s/" $database.host (include "airbyte.database.port" .) }}
+  {{- if and $database.migrationUrl (not (hasPrefix $server $database.migrationUrl)) }}
+    {{- fail "The migration JDBC URL must use the platform's database host and port" }}
+  {{- end }}
+  {{- range $url := $databaseUrls }}
+    {{- if or (ne (len (regexFindAll "(?i)[?&]sslmode=" $url -1)) 1) (not (regexMatch "[?&]sslmode=verify-full(&|$)" $url)) (and (regexMatch "(?i)[?&]sslfactory=" $url) (not (regexMatch "[?&]sslfactory=org[.]postgresql[.]ssl[.]DefaultJavaSSLFactory(&|$)" $url))) }}
+      {{- fail "Require verified JDBC TLS on platform, replica and migration routes" }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- $extra := dict }}
+{{- range .Values.temporal.extraEnv }}
+  {{- if hasKey $extra .name }}
+    {{- fail "Temporal environment keys must be unique" }}
+  {{- end }}
+  {{- $_ := set $extra .name .value }}
+{{- end }}
+{{- if and (eq $profile "aws") (ne (get $extra "SQL_HOST_NAME") $temporal.host) }}
+  {{- fail "Set Temporal SQL_HOST_NAME to the verified database TLS endpoint" }}
+{{- end }}
+{{- if or (ne (get $extra "SKIP_DB_CREATE") "true") (empty (get $extra "DBNAME")) (empty (get $extra "VISIBILITY_DBNAME")) (eq (get $extra "DBNAME") (get $extra "VISIBILITY_DBNAME")) (eq $database.name (get $extra "DBNAME")) (eq $database.name (get $extra "VISIBILITY_DBNAME")) }}
+  {{- fail "Temporal requires two explicit pre-provisioned stores and SKIP_DB_CREATE=true" }}
+{{- end }}
+{{- if not (regexMatch "^[0-9]+[.][0-9]+[.][0-9]+([-+][0-9A-Za-z.+-]+)?$" (.Values.global.version | default "")) }}
+  {{- fail "Set global.version to the approved Airbyte compatibility version, independent of the image tag" }}
+{{- end }}
+{{- if or (empty .Values.global.image.tag) (has .Values.global.image.tag (list "latest" "dev")) }}
+  {{- fail "Set the approved platform image tag in global.image.tag" }}
+{{- end }}
+{{- if or (eq .Values.server.service.type "LoadBalancer") (eq .Values.server.service.type "NodePort") (eq .Values.workloadApiServer.service.type "LoadBalancer") (eq .Values.workloadApiServer.service.type "NodePort") (eq .Values.temporal.service.type "LoadBalancer") (eq .Values.temporal.service.type "NodePort") (ne .Values.manifestServer.service.type "ClusterIP") }}
+  {{- fail "Shared infrastructure requires internal Services" }}
+{{- end }}
+{{- end }}

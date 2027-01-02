@@ -624,7 +624,7 @@ Renders the temporal.database secret name
 {{- if .Values.temporal.database.secretName }}
     {{- .Values.temporal.database.secretName }}
 {{- else }}
-    {{- .Values.global.secretName | default (printf "%s-airbyte-secrets" .Release.Name) }}
+    {{- include "airbyte.database.secretName" . }}
 {{- end }}
 {{- end }}
 
@@ -650,7 +650,7 @@ Renders the temporal.database.engine environment variable
 Renders the temporal.database.host value
 */}}
 {{- define "airbyte.temporal.database.host" }}
-    {{- .Values.temporal.database.host }}
+    {{- .Values.temporal.database.host | default (include "airbyte.database.host" .) }}
 {{- end }}
 
 {{/*
@@ -661,14 +661,14 @@ Renders the temporal.database.host environment variable
   valueFrom:
     configMapKeyRef:
       name: {{ .Release.Name }}-airbyte-env
-      key: DATABASE_HOST
+      key: POSTGRES_SEEDS
 {{- end }}
 
 {{/*
 Renders the temporal.database.port value
 */}}
 {{- define "airbyte.temporal.database.port" }}
-    {{- .Values.temporal.database.port }}
+    {{- .Values.temporal.database.port | default (include "airbyte.database.port" .) }}
 {{- end }}
 
 {{/*
@@ -679,7 +679,7 @@ Renders the temporal.database.port environment variable
   valueFrom:
     configMapKeyRef:
       name: {{ .Release.Name }}-airbyte-env
-      key: DATABASE_PORT
+      key: DB_PORT
 {{- end }}
 
 {{/*
@@ -703,7 +703,7 @@ Renders the temporal.database.user environment variable
 - name: POSTGRES_USER
   valueFrom:
     secretKeyRef:
-      name: {{ include "airbyte.database.secretName" . }}
+      name: {{ include "airbyte.temporal.database.secretName" . }}
       key: {{ include "airbyte.temporal.database.user.secretKey" . }}
 {{- end }}
 
@@ -728,7 +728,7 @@ Renders the temporal.database.password environment variable
 - name: POSTGRES_PWD
   valueFrom:
     secretKeyRef:
-      name: {{ include "airbyte.database.secretName" . }}
+      name: {{ include "airbyte.temporal.database.secretName" . }}
       key: {{ include "airbyte.temporal.database.password.secretKey" . }}
 {{- end }}
 
@@ -736,7 +736,7 @@ Renders the temporal.database.password environment variable
 Renders the temporal.database.tlsEnabled value
 */}}
 {{- define "airbyte.temporal.database.tlsEnabled" }}
-    {{- ternary "true" "false" (eq .Values.global.database.type "external") }}
+    {{- dig "tlsEnabled" (eq .Values.global.database.type "external") .Values.temporal.database }}
 {{- end }}
 
 {{/*
@@ -754,7 +754,7 @@ Renders the temporal.database.tlsEnabled environment variable
 Renders the temporal.database.tlsDisableHostVerification value
 */}}
 {{- define "airbyte.temporal.database.tlsDisableHostVerification" }}
-    {{- ternary "true" "false" (eq .Values.global.database.type "external") }}
+    {{- dig "tlsDisableHostVerification" (eq .Values.global.database.type "external") .Values.temporal.database }}
 {{- end }}
 
 {{/*
@@ -772,7 +772,7 @@ Renders the temporal.database.tlsDisableHostVerification environment variable
 Renders the temporal.database.sqlTlsEnabled value
 */}}
 {{- define "airbyte.temporal.database.sqlTlsEnabled" }}
-    {{- ternary "true" "false" (eq .Values.global.database.type "external") }}
+    {{- dig "sqlTlsEnabled" (eq .Values.global.database.type "external") .Values.temporal.database }}
 {{- end }}
 
 {{/*
@@ -787,21 +787,21 @@ Renders the temporal.database.sqlTlsEnabled environment variable
 {{- end }}
 
 {{/*
-Renders the temporal.database.sqlTlsDisableHostVerification value
+Renders the temporal.database.sqlHostVerification value
 */}}
-{{- define "airbyte.temporal.database.sqlTlsDisableHostVerification" }}
-    {{- ternary "true" "false" (eq .Values.global.database.type "external") }}
+{{- define "airbyte.temporal.database.sqlHostVerification" }}
+    {{- dig "sqlHostVerification" false .Values.temporal.database }}
 {{- end }}
 
 {{/*
-Renders the temporal.database.sqlTlsDisableHostVerification environment variable
+Renders the temporal.database.sqlHostVerification environment variable
 */}}
-{{- define "airbyte.temporal.database.sqlTlsDisableHostVerification.env" }}
-- name: SQL_TLS_DISABLE_HOST_VERIFICATION
+{{- define "airbyte.temporal.database.sqlHostVerification.env" }}
+- name: SQL_HOST_VERIFICATION
   valueFrom:
     configMapKeyRef:
       name: {{ .Release.Name }}-airbyte-env
-      key: SQL_TLS_DISABLE_HOST_VERIFICATION
+      key: SQL_HOST_VERIFICATION
 {{- end }}
 
 {{/*
@@ -816,7 +816,7 @@ Renders the set of all temporal.database environment variables
 {{- include "airbyte.temporal.database.tlsEnabled.env" . }}
 {{- include "airbyte.temporal.database.tlsDisableHostVerification.env" . }}
 {{- include "airbyte.temporal.database.sqlTlsEnabled.env" . }}
-{{- include "airbyte.temporal.database.sqlTlsDisableHostVerification.env" . }}
+{{- include "airbyte.temporal.database.sqlHostVerification.env" . }}
 {{- end }}
 
 {{/*
@@ -824,10 +824,12 @@ Renders the set of all temporal.database config map variables
 */}}
 {{- define "airbyte.temporal.database.configVars" }}
 DB: {{ include "airbyte.temporal.database.engine" . | quote }}
+POSTGRES_SEEDS: {{ include "airbyte.temporal.database.host" . | quote }}
+DB_PORT: {{ include "airbyte.temporal.database.port" . | quote }}
 POSTGRES_TLS_ENABLED: {{ include "airbyte.temporal.database.tlsEnabled" . | quote }}
 POSTGRES_TLS_DISABLE_HOST_VERIFICATION: {{ include "airbyte.temporal.database.tlsDisableHostVerification" . | quote }}
 SQL_TLS_ENABLED: {{ include "airbyte.temporal.database.sqlTlsEnabled" . | quote }}
-SQL_TLS_DISABLE_HOST_VERIFICATION: {{ include "airbyte.temporal.database.sqlTlsDisableHostVerification" . | quote }}
+SQL_HOST_VERIFICATION: {{ include "airbyte.temporal.database.sqlHostVerification" . | quote }}
 {{- end }}
 
 {{/*

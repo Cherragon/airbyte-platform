@@ -9,7 +9,7 @@
 Renders the global.jobs.kube.serviceAccount value
 */}}
 {{- define "airbyte.jobs.kube.serviceAccount" }}
-    {{- .Values.global.serviceAccountName }}
+    {{- .Values.global.jobs.kube.serviceAccount | default .Values.global.serviceAccountName }}
 {{- end }}
 
 {{/*
@@ -27,7 +27,7 @@ Renders the jobs.kube.serviceAccount environment variable
 Renders the global.jobs.kube.namespace value
 */}}
 {{- define "airbyte.jobs.kube.namespace" }}
-    {{- .Values.global.jobs.kube.namespace }}
+    {{- .Values.global.jobs.kube.namespace | default (include "airbyte.namespace" .) }}
 {{- end }}
 
 {{/*
@@ -36,9 +36,9 @@ Renders the jobs.kube.namespace environment variable
 {{- define "airbyte.jobs.kube.namespace.env" }}
 - name: JOB_KUBE_NAMESPACE
   valueFrom:
-    fieldRef:
-      fieldPath: metadata.namespace
-    
+    configMapKeyRef:
+      name: {{ .Release.Name }}-airbyte-env
+      key: JOB_KUBE_NAMESPACE
 {{- end }}
 
 {{/*

@@ -589,7 +589,17 @@ internal fun AirbyteStorageConfig.MinioStorageConfig.s3Client(): S3Client =
  * @receiver [AirbyteStorageConfig.S3StorageConfig]
  */
 internal fun AirbyteStorageConfig.S3StorageConfig.s3Client(): S3Client {
-  val builder = S3Client.builder().region(Region.of(this.region))
+  val builder = S3Client.builder().region(Region.of(region))
+  if (endpoint.isNotBlank()) {
+    val uri = URI.create(endpoint)
+    require(uri.scheme in setOf("https", "http") && uri.host != null && uri.userInfo == null && uri.rawQuery == null && uri.rawFragment == null) {
+      "Airbyte S3 endpoint must be an absolute HTTP(S) URL without credentials, query or fragment"
+    }
+    builder.endpointOverride(uri)
+  }
+  if (pathStyleAccess) {
+    builder.forcePathStyle(true)
+  }
 
   // If credentials are part of this config, specify them. Otherwise, let the SDK default credential provider take over.
   if (this.accessKey.isNotBlank()) {

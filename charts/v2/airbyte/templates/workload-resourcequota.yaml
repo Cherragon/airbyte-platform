@@ -1,0 +1,28 @@
+{{- $profile := .Values.global.sharedInfrastructureProfile | default "" }}
+{{- $quota := .Values.global.workloads.namespaceQuota | default dict }}
+{{- if $quota.enabled }}
+{{- if not (has $profile (list "local" "aws")) }}
+  {{- fail "Workload quota requires a shared profile and its dedicated jobs namespace" }}
+{{- end }}
+{{- $hard := $quota.hard | default dict }}
+{{- range $key := list "pods" "requests.cpu" "requests.memory" "limits.cpu" "limits.memory" "requests.ephemeral-storage" "limits.ephemeral-storage" }}
+  {{- if empty (get $hard $key) }}
+    {{- fail (printf "Workload quota requires %s from the qualified capacity budget" $key) }}
+  {{- end }}
+{{- end }}
+{{- if not (regexMatch "^[1-9][0-9]*$" (toString (get $hard "pods"))) }}
+  {{- fail "Workload pods quota must be a positive integer" }}
+{{- end }}
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: {{ .Release.Name }}-workload-budget
+  namespace: {{ include "airbyte.jobs.kube.namespace" . }}
+  labels:
+    {{- include "airbyte.labels" . | nindent 4 }}
+spec:
+  hard:
+    {{- range $key, $quantity := $hard }}
+    {{ $key }}: {{ $quantity | quote }}
+    {{- end }}
+{{- end }}

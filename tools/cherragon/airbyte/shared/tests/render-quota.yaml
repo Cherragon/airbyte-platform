@@ -1,0 +1,13 @@
+# Synthetic fixture values. Do not install.
+global:
+  workloads:
+    namespaceQuota:
+      enabled: true
+      hard:
+        pods: "3"
+        requests.cpu: "1"
+        requests.memory: 1Gi
+        requests.ephemeral-storage: 5Gi
+        limits.cpu: "2"
+        limits.memory: 2Gi
+        limits.ephemeral-storage: 10Gi

@@ -116,6 +116,7 @@ class EnvVarConfigBeanFactory {
   @Named("sideCarEnvVars")
   fun sideCarEnvVars(
     storageEnvironmentVariableProvider: StorageEnvironmentVariableProvider,
+    @Named("workloadStorageSecretsEnvMap") workloadStorageSecretsEnvMap: Map<String, EnvVarSource>,
     @Named("apiClientEnvMap") apiClientEnvMap: Map<String, String>,
     @Named("loggingEnvVars") loggingEnvMap: Map<String, String>,
     @Named("micronautEnvMap") micronautEnvMap: Map<String, String>,
@@ -146,9 +147,9 @@ class EnvVarConfigBeanFactory {
     // Airbyte metadata
     envMap.putAll(airbyteMetadataEnvMap)
 
-    val envVars = envMap.toEnvVarList()
+    val envVars = (envMap - workloadStorageSecretsEnvMap.keys).toEnvVarList()
 
-    val secretEnvVars = dataplaneCredentialsSecretsEnvMap.toRefEnvVarList()
+    val secretEnvVars = (dataplaneCredentialsSecretsEnvMap + workloadStorageSecretsEnvMap).toRefEnvVarList()
 
     return envVars + secretEnvVars
   }
@@ -295,7 +296,19 @@ class EnvVarConfigBeanFactory {
   @Named("orchestratorSecretsEnvMap")
   fun orchestratorSecretsEnvMap(
     @Named("awsAssumedRoleSecretEnv") awsAssumedRoleSecretEnv: Map<String, EnvVarSource>,
-  ): Map<String, EnvVarSource> = awsAssumedRoleSecretEnv
+    @Named("workloadStorageSecretsEnvMap") workloadStorageSecretsEnvMap: Map<String, EnvVarSource>,
+  ): Map<String, EnvVarSource> = awsAssumedRoleSecretEnv + workloadStorageSecretsEnvMap
+
+  @Singleton
+  @Named("workloadStorageSecretsEnvMap")
+  fun workloadStorageSecretsEnvMap(
+    @Value("\${AIRBYTE_WORKLOAD_S3_SECRET_NAME:}") secretName: String,
+  ): Map<String, EnvVarSource> =
+    if (secretName.isBlank()) {
+      emptyMap()
+    } else {
+      listOf(AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY).associateWith { key -> createEnvVarSource(secretName, key) }
+    }
 
   private fun createEnvVarSource(
     secretName: String,

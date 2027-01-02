@@ -56,7 +56,7 @@ Renders the database.port environment variable
 Renders the global.database.url value
 */}}
 {{- define "airbyte.database.url" }}
-    {{- (printf "jdbc:postgresql://%s:%d/%s" (include "airbyte.database.host" .) (int (include "airbyte.database.port" .)) (include "airbyte.database.name" .)) }}
+    {{- .Values.global.database.url | default (printf "jdbc:postgresql://%s:%d/%s" (include "airbyte.database.host" .) (int (include "airbyte.database.port" .)) (include "airbyte.database.name" .)) }}
 {{- end }}
 
 {{/*

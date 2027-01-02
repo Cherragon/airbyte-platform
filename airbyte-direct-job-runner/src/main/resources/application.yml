@@ -98,6 +98,8 @@ airbyte:
         access-key: ${AWS_ACCESS_KEY_ID:}
         region: ${AWS_DEFAULT_REGION:}
         secret-access-key: ${AWS_SECRET_ACCESS_KEY:}
+        endpoint: ${AIRBYTE_S3_ENDPOINT:}
+        path-style-access: ${AIRBYTE_S3_PATH_STYLE_ACCESS:false}
   manifest-server-api:
     base-path: ${MANIFEST_SERVER_API_HOST:}
     signature-secret: ${AB_JWT_SIGNATURE_SECRET:}

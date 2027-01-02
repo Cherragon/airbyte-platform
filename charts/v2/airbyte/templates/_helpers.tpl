@@ -193,7 +193,7 @@ Usage:
   {{- range $secrets }}
     {{- $names = append $names .name }}
   {{- end }}
-  {{- $all := concat $names $extra }}
+  {{- $all := concat $names $extra | compact | uniq }}
   {{- join "," $all }}
 {{- end }}
 
