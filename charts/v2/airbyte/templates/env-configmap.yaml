@@ -19,6 +19,9 @@ data:
   {{- include "airbyte.connectorRollout.configVars" . | nindent 2 }}
   {{- include "airbyte.cron.configVars" . | nindent 2 }}
   {{- include "airbyte.database.configVars" . | nindent 2 }}
+  {{- with .Values.global.database.migrationUrl }}
+  DATABASE_MIGRATION_URL: {{ . | quote }}
+  {{- end }}
   {{- include "airbyte.database.migrations.configVars" . | nindent 2 }}
   {{- include "airbyte.dataplaneGroups.configVars" . | nindent 2 }}
   {{- include "airbyte.featureFlags.configVars" . | nindent 2 }}

@@ -154,6 +154,10 @@ global:
     # -- Optional JDBC URL with connection options. Never put credentials in this URL.
     url: ""
 
+    # -- Optional JDBC URL that only the bootloader uses. Flyway holds a session lock while it migrates,
+    # so a route through a transaction-mode pooler needs a session-mode route here.
+    migrationUrl: ""
+
     # -- The database name
     name: ""
 

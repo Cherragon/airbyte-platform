@@ -70,9 +70,22 @@ trust-store factory). Temporal 1.30.8 uses `SQL_CA`, `SQL_HOST_NAME` and
 `SQL_HOST_VERIFICATION` for runtime; the schema init consumes the same CA and
 hostname through the SQL tool flags. Its port and credential references are
 shared with Temporal runtime, and both logical databases must be named in
-`temporal.extraEnv`. Direct/database TLS and authentication are qualified
-independently of any PgBouncer route. The local profile explicitly uses the
+`temporal.extraEnv`. The local profile explicitly uses the
 local PostgreSQL trust model and never supplies the AWS profile's defaults.
+
+### Through PgBouncer
+
+Tested with PgBouncer 1.26.2, PostgreSQL 19 and these images:
+
+- **Warm services:** transaction mode works. Their advisory locks end with the
+  transaction. PgBouncer needs `ignore_startup_parameters = extra_float_digits` for the
+  JDBC and Go drivers, and `max_prepared_statements` above zero.
+- **Bootloader:** it needs a session-mode route. Flyway holds its lock for the whole
+  session. In transaction mode a run failed with "Unable to release PostgreSQL advisory
+  lock". Set that route in `global.database.migrationUrl`.
+- **Temporal:** set `temporal.database.engine: postgres12_pgx`. The default `postgres12`
+  driver prepares and binds in separate round trips, and the server stopped with "bind
+  message supplies 2 parameters" in transaction mode.
 
 ## Verify the candidate
 

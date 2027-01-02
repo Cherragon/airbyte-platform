@@ -65,7 +65,11 @@ spec:
         {{- include "airbyte.auth.bootstrap.envs" . | nindent 8 }}
         {{- include "airbyte.common.version.env" . | nindent 8 }}
         {{- include "airbyte.connector.envs" . | nindent 8 }}
-        {{- include "airbyte.database.envs" . | nindent 8 }}
+        {{- $databaseEnvs := include "airbyte.database.envs" . }}
+        {{- if .Values.global.database.migrationUrl }}
+        {{- $databaseEnvs = replace "key: DATABASE_URL\n" "key: DATABASE_MIGRATION_URL\n" $databaseEnvs }}
+        {{- end }}
+        {{- $databaseEnvs | nindent 8 }}
         {{- include "airbyte.database.migrations.runAtStartup.env" . | nindent 8 }}
         {{- include "airbyte.dataplaneGroups.envs" . | nindent 8 }}
         {{- include "airbyte.featureFlags.envs" . | nindent 8 }}

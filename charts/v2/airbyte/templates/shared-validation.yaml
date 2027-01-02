@@ -75,7 +75,11 @@
     {{- end }}
   {{- end }}
 {{- end }}
-{{- range $url := list (include "airbyte.database.url" .) (include "airbyte.database.replica.url" .) }}
+{{- $databaseUrls := list (include "airbyte.database.url" .) (include "airbyte.database.replica.url" .) }}
+{{- with $database.migrationUrl }}
+  {{- $databaseUrls = append $databaseUrls . }}
+{{- end }}
+{{- range $url := $databaseUrls }}
   {{- if or (not (hasPrefix "jdbc:postgresql://" $url)) (regexMatch "(?i)[?&](user|password|sslhostnameverifier)=" $url) (contains "@" $url) }}
     {{- fail "Use credential-free PostgreSQL URLs with native hostname verification" }}
   {{- end }}
@@ -125,9 +129,13 @@
   {{- if not (hasPrefix $expected ($database.url | default "")) }}
     {{- fail "The platform JDBC URL must match the specified host, port and database" }}
   {{- end }}
-  {{- range $url := list (include "airbyte.database.url" .) (include "airbyte.database.replica.url" .) }}
+  {{- $server := printf "jdbc:postgresql://%s:%s/" $database.host (include "airbyte.database.port" .) }}
+  {{- if and $database.migrationUrl (not (hasPrefix $server $database.migrationUrl)) }}
+    {{- fail "The migration JDBC URL must use the platform's database host and port" }}
+  {{- end }}
+  {{- range $url := $databaseUrls }}
     {{- if or (ne (len (regexFindAll "(?i)[?&]sslmode=" $url -1)) 1) (not (regexMatch "[?&]sslmode=verify-full(&|$)" $url)) (and (regexMatch "(?i)[?&]sslfactory=" $url) (not (regexMatch "[?&]sslfactory=org[.]postgresql[.]ssl[.]DefaultJavaSSLFactory(&|$)" $url))) }}
-      {{- fail "Require verified JDBC TLS on platform and replica routes" }}
+      {{- fail "Require verified JDBC TLS on platform, replica and migration routes" }}
     {{- end }}
   {{- end }}
 {{- end }}

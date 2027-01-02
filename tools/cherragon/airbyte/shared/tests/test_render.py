@@ -140,6 +140,22 @@ class SharedChart(unittest.TestCase):
                     self.assertEqual("false", config["POSTGRES_TLS_DISABLE_HOST_VERIFICATION"])
                     self.assertEqual("db-ca", temporal["initContainers"][0]["volumeMounts"][0]["name"])
 
+    def test_only_the_bootloader_uses_the_migration_route(self):
+        url = "jdbc:postgresql://pg.example.internal:5432/airbyte_migrations?sslmode=verify-full"
+        for flags, key in ([], "DATABASE_URL"), (["--set", f"global.database.migrationUrl={url}"], "DATABASE_MIGRATION_URL"):
+            result = render("aws", *flags)
+            self.assertEqual(0, result.returncode, result.stderr)
+            docs = resources(result.stdout)
+            config = docs["ConfigMap", "airbyte-airbyte-env"]["data"]
+            self.assertEqual(url if flags else None, config.get("DATABASE_MIGRATION_URL"))
+            self.assertIn("/airbyte?", config["DATABASE_URL"])
+            boot_env = pod_env(docs["Pod", "airbyte-bootloader"]["spec"]["containers"][0])
+            self.assertEqual(key, boot_env["DATABASE_URL"]["valueFrom"]["configMapKeyRef"]["key"])
+            for role in ("server", "worker", "workload-api-server", "cron"):
+                spec = docs["Deployment", f"airbyte-{role}"]["spec"]["template"]["spec"]
+                env = pod_env(spec["containers"][0])
+                self.assertEqual("DATABASE_URL", env["DATABASE_URL"]["valueFrom"]["configMapKeyRef"]["key"])
+
     def test_job_pull_secrets_have_no_blank_or_repeated_name(self):
         for flags in ([], ["--set", "global.jobs.kube.mainContainerImagePullSecret=registry-login"]):
             result = render("local", "--set", "global.imagePullSecrets[0].name=registry-login", *flags)
@@ -220,6 +236,9 @@ class SharedChart(unittest.TestCase):
             ("local", "global.local=true"),
             ("aws", "global.database.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=verify-full&sslmode=require"),
             ("aws", "global.database.replica.url=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=require"),
+            ("aws", "global.database.migrationUrl=jdbc:postgresql://pg.example.internal:5432/airbyte?sslmode=require"),
+            ("aws", "global.database.migrationUrl=jdbc:postgresql://other.example.internal:5432/airbyte?sslmode=verify-full"),
+            ("local", "global.database.migrationUrl=jdbc:postgresql://pg/airbyte?password=x"),
             ("aws", "temporal.database.sqlHostVerification=false"),
             ("local", "global.storage.s3.authenticationType=instanceProfile"),
             ("aws", "global.storage.s3.authenticationType=credentials"),

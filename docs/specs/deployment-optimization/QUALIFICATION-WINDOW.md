@@ -34,9 +34,10 @@ Do not modify the active Mac installation or create substitute production state.
 3. Prepare fixtures and commands before starting compute. Select private
    PostgreSQL (Airbyte, Temporal and Resonate logical stores/roles), shared
    object storage, Resonate and the seven warm Airbyte deployments, native
-   bootloader/Temporal helpers, and scoped on-demand connector pods. Add
-   PgBouncer only if the existing site has it and its route is qualified;
-   direct DB routes remain the fallback for schema migrations/Temporal.
+   bootloader/Temporal helpers, and scoped on-demand connector pods. All
+   Airbyte, Temporal and Resonate traffic goes through the site's PgBouncer, with
+   a session pool for the bootloader. The owner decided this on 2 January 2027.
+   There is no direct fallback.
    Other dependencies needed for a test must be reachable and authorized.
    Without Account and Contexts, native synthetic ingestion can be exercised
    but end-to-end Cherragon settlement cannot be claimed.
